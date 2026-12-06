@@ -429,7 +429,6 @@ pub fn repo_summary(repo: &str, stars: u64) -> RepoSummary {
         stars,
         forks: stars / 20,
         language: Some("Rust".into()),
-        language_color: Some("#dea584".into()),
         pushed_at: Some("2026-10-02T12:00:00Z".into()),
         ..Default::default()
     }
@@ -512,7 +511,6 @@ pub fn overview() -> RepoOverview {
         id: NodeId::new("R_ghtui"),
         has_issues: true,
         has_discussions: true,
-        has_wiki: true,
         branches: 14,
         tags: 9,
         pinned_issues: vec![Linked {
@@ -807,7 +805,6 @@ pub fn team() -> TeamDetail {
     TeamDetail {
         team: team_summary("core", "Core", false),
         parent: Some(team_summary("maintainers", "Maintainers", false)),
-        can_admin: false,
         maintainers: vec!["octocat".into()],
         members: Capped::new(
             vec![

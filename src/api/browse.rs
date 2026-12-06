@@ -32,8 +32,6 @@ pub struct RepoSummary {
     pub stars: u64,
     pub forks: u64,
     pub language: Option<String>,
-    /// `#rrggbb`.
-    pub language_color: Option<String>,
     /// ISO 8601.
     pub pushed_at: Option<String>,
     pub private: bool,
@@ -143,14 +141,10 @@ pub struct RepoOverview {
     pub starred: bool,
     /// You may push to it, and re-run and cancel its workflows.
     pub can_write: bool,
-    /// You administer it: its Settings tab is yours.
-    #[serde(default)]
-    pub can_admin: bool,
     /// Node ID, for starring.
     pub id: NodeId,
     pub has_issues: bool,
     pub has_discussions: bool,
-    pub has_wiki: bool,
     pub branches: u64,
     pub tags: u64,
     /// The issues pinned at the top of its Issues tab.
@@ -706,18 +700,11 @@ pub struct RepoCard {
     pub description: Option<String>,
     pub stargazer_count: u64,
     pub fork_count: u64,
-    pub primary_language: Option<Language>,
+    pub primary_language: Option<Named>,
     pub pushed_at: Option<DateTime>,
     pub is_private: bool,
     pub is_fork: bool,
     pub is_archived: bool,
-}
-
-#[derive(serde::Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct Language {
-    pub name: String,
-    pub color: Option<String>,
 }
 
 /// What a revision or a ref names, where only a commit will do (not a
@@ -761,7 +748,6 @@ pub struct RepoFull {
     pub viewer_permission: Option<crate::api::queries::RepositoryPermission>,
     pub has_issues_enabled: bool,
     pub has_discussions_enabled: bool,
-    pub has_wiki_enabled: bool,
     pub branch_count: Option<Total>,
     pub tag_count: Option<Total>,
     /// The issues pinned at the top of its Issues tab (GitHub pins up to 3).
@@ -2846,9 +2832,6 @@ pub struct TeamRepo {
 pub struct TeamDetail {
     pub team: TeamSummary,
     pub parent: Option<TeamSummary>,
-    /// You may change its members and repositories: you maintain it, or
-    /// own its organization.
-    pub can_admin: bool,
     pub members: Capped<UserSummary>,
     /// Those of its members listed who maintain it.
     pub maintainers: Vec<String>,
@@ -2911,8 +2894,6 @@ pub(crate) mod wire_teams {
     pub struct Detail {
         #[serde(flatten)]
         pub team: Team,
-        #[serde(default)]
-        pub viewer_can_administer: bool,
         pub parent_team: Option<Team>,
         #[serde(rename = "memberList")]
         pub member_list: Edged<MemberEdge>,
@@ -2966,7 +2947,6 @@ impl wire_teams::Detail {
         TeamDetail {
             team: self.team.into_summary(),
             parent: self.parent_team.map(wire_teams::Team::into_summary),
-            can_admin: self.viewer_can_administer,
             members: Capped::new(people, members.total_count),
             maintainers,
             repos: Capped::new(repos, self.repo_list.total_count),
@@ -3942,14 +3922,12 @@ impl CommitCard {
 
 impl RepoCard {
     pub fn into_summary(self) -> Option<RepoSummary> {
-        let (language, color) = self.primary_language.map(|l| (l.name, l.color)).unzip();
         Some(RepoSummary {
             repo: RepoId::parse(&self.name_with_owner)?,
             description: self.description.filter(|d| !d.trim().is_empty()),
             stars: self.stargazer_count,
             forks: self.fork_count,
-            language,
-            language_color: color.flatten(),
+            language: self.primary_language.map(|l| l.name),
             pushed_at: self.pushed_at,
             private: self.is_private,
             fork: self.is_fork,
@@ -4012,12 +3990,9 @@ impl RepoFull {
             parent: self.parent.map(|p| p.name_with_owner),
             starred: self.viewer_has_starred,
             can_write: crate::api::queries::RepositoryPermission::writes(self.viewer_permission),
-            can_admin: self.viewer_permission
-                == Some(crate::api::queries::RepositoryPermission::Admin),
             id: self.id,
             has_issues: self.has_issues_enabled,
             has_discussions: self.has_discussions_enabled,
-            has_wiki: self.has_wiki_enabled,
             branches: self.branch_count.map_or(0, |c| c.total_count),
             tags: self.tag_count.map_or(0, |c| c.total_count),
             pinned_issues: (self.pinned_issues)

@@ -380,11 +380,7 @@ pub enum Section {
     Pulls,
     Discussions,
     Actions,
-    Projects,
-    Wiki,
     Security,
-    Insights,
-    Settings,
 }
 
 /// A comparison's tabs: its commits, and (once its ends are known) the

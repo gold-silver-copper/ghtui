@@ -289,8 +289,7 @@ impl State {
         if let Route::Search(search::Notifications { query }) = route {
             out.push(toggle(query, "unread/read"));
         }
-        // A word cursor moves along a line of code; in a file, code
-        // navigation goes from a name to its definition and references.
+        // A word cursor moves along a line of code.
         if file || job {
             let no_word = p.word_cursor().is_none();
             let word = |action: Action| {
@@ -298,7 +297,6 @@ impl State {
                 row.unavailable_if(no_word, "no line of code is selected")
             };
             out.extend([Action::WordNext, Action::WordPrev, Action::SearchWord].map(word));
-            let _ = file;
         }
         if let Some(query) = &list {
             // Open, closed and sorting are issues', pull requests' and

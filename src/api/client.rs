@@ -61,7 +61,7 @@ pub enum ApiError {
     /// missing and how to add it.
     #[error("{0}")]
     Denied(String),
-    /// Reading through git (a wiki) failed.
+    /// Reading through git failed.
     #[error("git: {0}")]
     Git(String),
     #[error("GitHub returned {status}: {message}")]
@@ -70,10 +70,6 @@ pub enum ApiError {
     GraphQl(Vec<String>),
     #[error("network error: {0}")]
     Network(String),
-    /// GitHub couldn't be reached, and nothing was sent
-    /// ([`crate::api::reach`]).
-    #[error("GitHub can't be reached ({0})")]
-    Offline(String),
     #[error("unexpected response from GitHub: {0}")]
     Decode(String),
     #[error("could not start HTTP client: {0}")]
@@ -81,9 +77,6 @@ pub enum ApiError {
     /// A bug in ghtui, not a problem with GitHub.
     #[error("internal error: {0}")]
     Internal(String),
-    /// The Enterprise Server doesn't have it, said as what and which.
-    #[error("{0}")]
-    Unsupported(String),
 }
 
 impl From<serde_json::Error> for ApiError {

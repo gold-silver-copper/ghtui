@@ -1,10 +1,9 @@
 //! The composer: text typed for whatever asked for it. That's a review's
 //! comment ([`crate::review`]), a comment on a conversation or a commit,
 //! an edit of one ([`crate::edit`]), a discussion's ([`crate::discuss`],
-//! [`crate::manage`]), a project's draft issue ([`crate::projects`]), a
-//! repository's setting ([`crate::settings`]), or a form's text on its
-//! page ([`crate::forms`]). Each says the composer's title, what ctrl-s
-//! does, and where the text goes.
+//! [`crate::manage`]), or a form's text on its page ([`crate::forms`]).
+//! Each says the composer's title, what ctrl-s does, and where the text
+//! goes.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui_textarea::TextArea;
