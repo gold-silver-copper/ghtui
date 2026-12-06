@@ -982,7 +982,7 @@ pub struct IssueFull {
     pub created_at: DateTime,
     pub labels: Option<Counted<Label>>,
     pub assignees: Counted<Actor>,
-    pub milestone: Option<crate::api::queries::MilestoneName>,
+    pub milestone: Option<MilestoneRef>,
     pub comments: Total,
     pub timeline_items: Counted<timeline::TimelineItem>,
     pub closed_by_pull_requests_references: Option<Counted<timeline::LinkedPr>>,
@@ -4134,7 +4134,7 @@ impl IssueFull {
             created_at: self.created_at,
             labels: labels(self.labels),
             assignees: self.assignees.into_capped(|u| u.login),
-            milestone: self.milestone.map(MilestoneRef::from_wire),
+            milestone: self.milestone,
             timeline: timeline::issue_timeline(self.timeline_items),
             comment_count: self.comments.total_count,
             closed_by: (self.closed_by_pull_requests_references)

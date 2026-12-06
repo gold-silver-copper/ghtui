@@ -321,13 +321,7 @@ pub fn is_markdown(path: &str) -> bool {
 
 /// Each name once, in order.
 fn unique<'a>(names: impl IntoIterator<Item = &'a String>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for name in names {
-        if !out.contains(name) {
-            out.push(name.clone());
-        }
-    }
-    out
+    crate::unique(names).into_iter().cloned().collect()
 }
 
 /// `word` with its first letter a capital.

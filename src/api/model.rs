@@ -480,15 +480,6 @@ pub struct MilestoneRef {
     pub title: String,
 }
 
-impl MilestoneRef {
-    pub(crate) fn from_wire(m: q::MilestoneName) -> Self {
-        Self {
-            number: m.number,
-            title: m.title,
-        }
-    }
-}
-
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ViewedState {
@@ -676,7 +667,7 @@ impl PrDetail {
                 state: e.state,
             }),
             labels: labels(pr.labels),
-            milestone: pr.milestone.map(MilestoneRef::from_wire),
+            milestone: pr.milestone,
             assignees: pr.assignees.into_capped(|u| u.login),
             editable: Editable {
                 id: pr.id,

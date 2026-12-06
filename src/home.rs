@@ -382,14 +382,8 @@ pub fn edit_file(
 impl State {
     /// What Home fetches: each section's search, once.
     pub fn home_needs(&self) -> Vec<DataKey> {
-        let mut keys: Vec<DataKey> = Vec::new();
-        for s in self.home.iter().filter_map(|s| s.search.as_ref().ok()) {
-            let key = s.key();
-            if !keys.contains(&key) {
-                keys.push(key);
-            }
-        }
-        keys
+        let searches = self.home.iter().filter_map(|s| s.search.as_ref().ok());
+        crate::unique(searches.map(Search::key))
     }
 
     /// The repositories Home's sections list, for the search box.

@@ -487,13 +487,8 @@ impl Commit {
     /// trailer for each author but you.
     async fn message(&self, cx: &Cx) -> String {
         let mut message = headline(&self.suggestions);
-        let mut authors: Vec<&str> = Vec::new();
-        for s in &self.suggestions {
-            let theirs = Some(s.author.as_str()) != self.viewer.as_deref();
-            if theirs && !authors.contains(&s.author.as_str()) {
-                authors.push(&s.author);
-            }
-        }
+        let authors = self.suggestions.iter().map(|s| s.author.as_str());
+        let authors = crate::unique(authors.filter(|a| Some(*a) != self.viewer.as_deref()));
         if !authors.is_empty() {
             message.push('\n');
         }

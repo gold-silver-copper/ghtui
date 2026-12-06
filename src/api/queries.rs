@@ -143,13 +143,6 @@ fragments! { name_with_owner: String; RepositoryName }
 
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
-pub struct MilestoneName {
-    pub number: u64,
-    pub title: String,
-}
-
-#[derive(serde::Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
 pub struct CommitRollupNode {
     pub commit: CommitRollup,
 }
@@ -242,7 +235,7 @@ pub struct PrDetail {
     pub is_merge_queue_enabled: bool,
     pub merge_queue_entry: Option<MergeQueueEntry>,
     pub labels: Option<Counted<Label>>,
-    pub milestone: Option<MilestoneName>,
+    pub milestone: Option<crate::api::model::MilestoneRef>,
     pub viewer_can_react: bool,
     pub viewer_can_label: bool,
     pub viewer_can_assign: bool,

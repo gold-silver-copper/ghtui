@@ -58,16 +58,11 @@ const MOST_LINES: usize = 40;
 /// clone, or git can't, the threads show GitHub's diff hunks).
 pub fn want_lines(state: &mut State, pr: &PrRef) -> Cmds {
     let Some(activity) = state.activity(pr) else { return Cmds::new() };
-    let mut keys: Vec<DataKey> = Vec::new();
-    for t in activity.threads.iter().filter(|t| !t.file_level) {
-        let Some(commit) = t.comments.first().and_then(|c| c.original_commit.clone()) else {
-            continue;
-        };
-        let key = DataKey::Lines(pr.repo.clone(), commit, t.path.clone());
-        if !keys.contains(&key) {
-            keys.push(key);
-        }
-    }
+    let threads = activity.threads.iter().filter(|t| !t.file_level);
+    let mut keys = crate::unique(threads.filter_map(|t| {
+        let commit = t.comments.first()?.original_commit.clone()?;
+        Some(DataKey::Lines(pr.repo.clone(), commit, t.path.clone()))
+    }));
     keys.truncate(MOST_LINES);
     keys.into_iter()
         .flat_map(|key| state.ensure(key, false))

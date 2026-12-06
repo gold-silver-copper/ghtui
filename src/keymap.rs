@@ -277,13 +277,8 @@ impl Action {
 
     /// Where it works by default, for when it's used elsewhere.
     pub fn not_here(self) -> String {
-        let mut places: Vec<&str> = Vec::new();
-        for key in self.defaults() {
-            let place = scoped(key, self.context()).1.place();
-            if !places.contains(&place) {
-                places.push(place);
-            }
-        }
+        let places = self.defaults().iter();
+        let mut places = crate::unique(places.map(|key| scoped(key, self.context()).1.place()));
         if places.is_empty() {
             places.push(self.context().place());
         }
