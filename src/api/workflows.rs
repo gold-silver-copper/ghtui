@@ -201,14 +201,14 @@ pub struct WireSpan {
     pub end: WirePosition,
 }
 
-fragments! { line: i32; WirePosition }
+fragments! { line: i64; WirePosition }
 
 impl From<WireAnnotation> for Annotation {
     fn from(a: WireAnnotation) -> Self {
         Annotation::new(Raw {
             path: a.path,
-            start: a.location.start.line.into(),
-            end: a.location.end.line.into(),
+            start: a.location.start.line,
+            end: a.location.end.line,
             level: a.annotation_level.unwrap_or(Level::Notice),
             title: a.title.unwrap_or_default(),
             message: a.message,

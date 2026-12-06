@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::edit::{Editable, SidebarPermits, WireReactionGroup, reactions};
 use crate::api::model::{
     Capped, ChecksState, Label, MilestoneRef, NodeId, PrStatus, RepoId, ReviewDecision, author,
-    count, labels,
+    labels,
 };
 pub use crate::api::queries::{Actor, Named};
 use crate::api::queries::{
@@ -339,13 +339,13 @@ impl<T> Results<T> {
     /// A page of a connection: its total, its cursor, and the nodes `item`
     /// makes something of.
     pub(crate) fn from_page<N>(
-        total: i32,
+        total: u64,
         page: PageInfo,
         list: Option<Vec<Option<N>>>,
         item: impl FnMut(N) -> Option<T>,
     ) -> Self {
         Self {
-            total: count(total),
+            total,
             items: nodes(list).filter_map(item).collect(),
             next: page.next(),
         }
@@ -719,8 +719,8 @@ pub struct Contributed {
 pub struct RepoCard {
     pub name_with_owner: String,
     pub description: Option<String>,
-    pub stargazer_count: i32,
-    pub fork_count: i32,
+    pub stargazer_count: u64,
+    pub fork_count: u64,
     pub primary_language: Option<Language>,
     pub pushed_at: Option<DateTime>,
     pub is_private: bool,
@@ -850,8 +850,8 @@ pub struct WireEntry {
     pub path: Option<String>,
     #[serde(rename = "type")]
     pub kind: String,
-    pub mode: i32,
-    pub size: i32,
+    pub mode: u64,
+    pub size: u64,
 }
 
 #[derive(serde::Deserialize, Debug)]
@@ -859,7 +859,7 @@ pub struct WireEntry {
 pub struct BlobObject {
     pub text: Option<String>,
     pub is_binary: Option<bool>,
-    pub byte_size: i32,
+    pub byte_size: u64,
     pub is_truncated: bool,
 }
 
@@ -880,9 +880,9 @@ pub enum SearchType {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowseSearchConnection {
-    pub issue_count: i32,
-    pub repository_count: i32,
-    pub user_count: i32,
+    pub issue_count: u64,
+    pub repository_count: u64,
+    pub user_count: u64,
     pub page_info: PageInfo,
     pub nodes: Option<Vec<Option<BrowseItem>>>,
 }
@@ -909,7 +909,7 @@ pub enum BrowseItem {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct IssueCard {
-    pub number: i32,
+    pub number: u64,
     pub title: String,
     pub state: WireIssueState,
     pub state_reason: Option<StateReason>,
@@ -926,7 +926,7 @@ pub struct IssueCard {
 pub struct PrCard {
     /// For its checks, read apart (see `GitHub::search`).
     pub id: NodeId,
-    pub number: i32,
+    pub number: u64,
     pub title: String,
     #[serde(flatten)]
     pub status: PrStatus,
@@ -988,7 +988,7 @@ pub enum IssueOrPr {
 #[serde(rename_all = "camelCase")]
 pub struct IssueFull {
     pub id: NodeId,
-    pub number: i32,
+    pub number: u64,
     pub title: String,
     pub body: String,
     pub state: WireIssueState,
@@ -1098,9 +1098,9 @@ pub struct WireCommit {
     pub author: Option<GitActor>,
     pub committer: Option<GitActor>,
     pub parents: Counted<CommitOid>,
-    pub additions: i32,
-    pub deletions: i32,
-    pub changed_files_if_available: Option<i32>,
+    pub additions: u64,
+    pub deletions: u64,
+    pub changed_files_if_available: Option<u64>,
     pub signature: Option<WireSignature>,
 }
 
@@ -3622,7 +3622,7 @@ pub struct WireContributions {
     pub contribution_calendar: WireCalendar,
     /// The 10 repositories with the most, and how many there are.
     pub commit_contributions_by_repository: Vec<WireRepoCommits>,
-    pub total_repositories_with_contributed_commits: i32,
+    pub total_repositories_with_contributed_commits: u64,
     // These lists are newest first, so `first` is the newest.
     pub pull_request_contributions: Counted<WirePrContribution>,
     pub issue_contributions: Counted<WireIssueContribution>,
@@ -3632,7 +3632,7 @@ pub struct WireContributions {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct WireCalendar {
-    pub total_contributions: i32,
+    pub total_contributions: u64,
     pub weeks: Vec<WireWeek>,
 }
 
@@ -3670,7 +3670,7 @@ pub struct WireRepoCommits {
 #[serde(rename_all = "camelCase")]
 pub struct WireCommitContribution {
     pub occurred_at: DateTime,
-    pub commit_count: i32,
+    pub commit_count: u64,
 }
 
 #[derive(serde::Deserialize, Debug)]
@@ -3697,7 +3697,7 @@ pub struct WireReviewContribution {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ContributedPr {
-    pub number: i32,
+    pub number: u64,
     pub title: String,
     pub repository: RepositoryName,
 }
@@ -3705,7 +3705,7 @@ pub struct ContributedPr {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ContributedIssue {
-    pub number: i32,
+    pub number: u64,
     pub title: String,
     pub repository: RepositoryName,
 }
@@ -3750,16 +3750,16 @@ impl WireContributions {
             short.commits = short.commits.max(cut(repo.contributions.total_count, at));
             let name = repo.repository.name_with_owner;
             for c in contributions {
-                let (m, n) = (month_of(&mut months, &c.occurred_at), count(c.commit_count));
+                let (m, n) = (month_of(&mut months, &c.occurred_at), c.commit_count);
                 match m.commits.iter_mut().find(|(r, _)| *r == name) {
                     Some((_, total)) => *total += n,
                     None => m.commits.push((name.clone(), n)),
                 }
             }
         }
-        let item = |repo: RepositoryName, number: i32, title: String| Contributed {
+        let item = |repo: RepositoryName, number: u64, title: String| Contributed {
             repo: repo.name_with_owner,
-            number: count(number),
+            number,
             title,
         };
         let pulls: Vec<_> = nodes(self.pull_request_contributions.nodes).collect();
@@ -3800,7 +3800,7 @@ impl WireContributions {
                 .sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         }
         Contributions {
-            total: count(calendar.total_contributions),
+            total: calendar.total_contributions,
             weeks,
             activity: months,
             short,
@@ -3827,7 +3827,7 @@ fn month_of<'m>(
 
 /// A list cut short has all of its kind from its oldest month on; in that
 /// month and before, there may be more: that month, if `total` says so.
-fn cut<'a>(total: i32, at: impl Iterator<Item = &'a DateTime>) -> Option<String> {
+fn cut<'a>(total: u64, at: impl Iterator<Item = &'a DateTime>) -> Option<String> {
     let at: Vec<&DateTime> = at.collect();
     let oldest = at.iter().min_by(|a, b| a.0.cmp(&b.0));
     oldest
@@ -4050,9 +4050,9 @@ impl WireCommit {
             committer,
             committed_at: self.committed_date.0,
             parents: self.parents.into_capped(|p| p.oid.0),
-            additions: count(self.additions),
-            deletions: count(self.deletions),
-            changed_files: self.changed_files_if_available.map(count),
+            additions: self.additions,
+            deletions: self.deletions,
+            changed_files: self.changed_files_if_available,
             verified: self.signature.map(|s| s.is_valid),
         }
     }
@@ -4075,8 +4075,8 @@ impl RepoCard {
         Some(RepoSummary {
             repo: RepoId::parse(&self.name_with_owner)?,
             description: self.description.filter(|d| !d.trim().is_empty()),
-            stars: count(self.stargazer_count),
-            forks: count(self.fork_count),
+            stars: self.stargazer_count,
+            forks: self.fork_count,
             language,
             language_color: color.flatten(),
             pushed_at: self.pushed_at.map(|d| d.0),
@@ -4102,7 +4102,7 @@ pub(crate) fn entries(tree: Tree) -> Vec<TreeEntry> {
             TreeEntry {
                 path: e.path.unwrap_or_else(|| e.name.clone()),
                 name: e.name,
-                size: (kind == EntryKind::File).then(|| count(e.size)),
+                size: (kind == EntryKind::File).then_some(e.size),
                 kind,
             }
         })
@@ -4116,7 +4116,7 @@ impl RepoFull {
     pub(crate) fn into_overview(self) -> Option<RepoOverview> {
         let (default_branch, head) = self.default_branch_ref.map(|r| (r.name, r.target)).unzip();
         let (last_commit, commits) = match head.flatten() {
-            Some(OnCommit::Commit(c)) => (Some(c.commit.into_info()), count(c.history.total_count)),
+            Some(OnCommit::Commit(c)) => (Some(c.commit.into_info()), c.history.total_count),
             _ => (None, 0),
         };
         let entries = match self.object {
@@ -4126,11 +4126,11 @@ impl RepoFull {
         Some(RepoOverview {
             summary: self.card.into_summary()?,
             homepage: self.homepage_url.map(|u| u.0).filter(|u| !u.is_empty()),
-            watchers: count(self.watchers.total_count),
-            open_issues: count(self.issues.total_count),
-            open_prs: count(self.pull_requests.total_count),
-            closed_issues: count(self.closed_issues.total_count),
-            closed_prs: count(self.closed_pull_requests.total_count),
+            watchers: self.watchers.total_count,
+            open_issues: self.issues.total_count,
+            open_prs: self.pull_requests.total_count,
+            closed_issues: self.closed_issues.total_count,
+            closed_prs: self.closed_pull_requests.total_count,
             license: self
                 .license_info
                 .map(|l| l.spdx_id.filter(|s| s != "NOASSERTION").unwrap_or(l.name)),
@@ -4147,8 +4147,8 @@ impl RepoFull {
             has_issues: self.has_issues_enabled,
             has_discussions: self.has_discussions_enabled,
             has_wiki: self.has_wiki_enabled,
-            branches: self.branch_count.map_or(0, |c| count(c.total_count)),
-            tags: self.tag_count.map_or(0, |c| count(c.total_count)),
+            branches: self.branch_count.map_or(0, |c| c.total_count),
+            tags: self.tag_count.map_or(0, |c| c.total_count),
             pinned_issues: (self.pinned_issues)
                 .map_or_else(Capped::default, timeline::pinned_issues),
             entries,
@@ -4162,12 +4162,12 @@ impl BrowseItem {
             ($i:ident, $kind:expr) => {
                 IssueSummary {
                     repo: RepoId::parse(&$i.repository.name_with_owner)?,
-                    number: count($i.number),
+                    number: $i.number,
                     kind: $kind,
                     title: $i.title,
                     author: author($i.author),
                     updated_at: $i.updated_at.0,
-                    comments: count($i.comments.total_count),
+                    comments: $i.comments.total_count,
                     labels: labels($i.labels),
                     created_at: $i.created_at.0,
                 }
@@ -4214,7 +4214,7 @@ impl IssueFull {
     pub(crate) fn into_detail(self) -> Option<IssueDetail> {
         Some(IssueDetail {
             repo: RepoId::parse(&self.repository.name_with_owner)?,
-            number: count(self.number),
+            number: self.number,
             title: self.title,
             body: self.body,
             state: issue_state(self.state, self.state_reason),
@@ -4224,7 +4224,7 @@ impl IssueFull {
             assignees: self.assignees.into_capped(|u| u.login),
             milestone: self.milestone.map(MilestoneRef::from_wire),
             timeline: timeline::issue_timeline(self.timeline_items),
-            comment_count: count(self.comments.total_count),
+            comment_count: self.comments.total_count,
             closed_by: (self.closed_by_pull_requests_references)
                 .map_or_else(Capped::default, timeline::linked_prs),
             branches: timeline::branches(self.linked_branches),
@@ -4291,7 +4291,7 @@ impl WirePrActivity {
         PrActivity {
             id: self.id,
             timeline: timeline::pr_timeline(self.timeline_items, self.pending_review),
-            comment_count: count(self.comments.total_count),
+            comment_count: self.comments.total_count,
             commits: self.commits.into_capped(|n| n.commit.into_info()),
             requested: timeline::requested(self.review_requests),
             latest: timeline::latest(self.latest_reviews),
@@ -4316,7 +4316,7 @@ pub(crate) fn repo_list(list: Counted<RepoCard>) -> Capped<RepoSummary> {
     let repos = nodes(list.nodes)
         .filter_map(RepoCard::into_summary)
         .collect();
-    Capped::new(repos, count(list.total_count))
+    Capped::new(repos, list.total_count)
 }
 
 fn readme_text(object: Option<ReadmeObject>) -> Option<String> {
@@ -4354,11 +4354,11 @@ impl ProfileQuery {
                 company: u.company.filter(|c| !c.is_empty()),
                 location: u.location.filter(|l| !l.is_empty()),
                 website: u.website_url.map(|w| w.0).filter(|w| !w.is_empty()),
-                followers: Some(count(u.followers.total_count)),
-                following: Some(count(u.following.total_count)),
+                followers: Some(u.followers.total_count),
+                following: Some(u.following.total_count),
                 pinned: pinned(u.pinned_items),
                 repos: repo_list(u.repositories),
-                star_count: count(u.starred_repositories.total_count),
+                star_count: u.starred_repositories.total_count,
                 ..Profile::default()
             });
         }

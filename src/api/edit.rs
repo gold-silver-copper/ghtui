@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::api::browse::wire::Counted;
 use crate::api::client::{ApiError, GitHub};
-use crate::api::model::{Capped, NodeId, RepoId, count};
+use crate::api::model::{Capped, NodeId, RepoId};
 use crate::api::queries::Total;
 use crate::api::raw;
 
@@ -353,7 +353,7 @@ pub(crate) fn reactions(groups: Option<Vec<WireReactionGroup>>) -> Vec<Reaction>
     (groups.into_iter().flatten())
         .map(|g| Reaction {
             content: g.content,
-            count: count(g.reactors.total_count),
+            count: g.reactors.total_count,
             mine: g.viewer_has_reacted,
         })
         .filter(|r| r.count > 0 || r.mine)

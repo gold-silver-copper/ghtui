@@ -32,11 +32,11 @@ impl<T> Capped<T> {
     /// From a connection's total and nodes; its null nodes (ones your
     /// token can't see) count as left out.
     pub(crate) fn from_nodes<N>(
-        total: i32,
+        total: u64,
         list: Option<Vec<Option<N>>>,
         f: impl FnMut(N) -> T,
     ) -> Self {
-        Self::new(nodes(list).map(f).collect(), count(total))
+        Self::new(nodes(list).map(f).collect(), total)
     }
 
     /// Each item made another by `f`, of the same total.
@@ -493,7 +493,7 @@ pub struct MilestoneRef {
 impl MilestoneRef {
     pub(crate) fn from_wire(m: q::MilestoneName) -> Self {
         Self {
-            number: count(m.number),
+            number: m.number,
             title: m.title,
         }
     }
@@ -638,10 +638,6 @@ pub(crate) fn labels(labels: Option<q::Counted<Label>>) -> Capped<Label> {
     labels.map_or_else(Capped::default, |l| l.into_capped(|label| label))
 }
 
-pub(crate) fn count(n: i32) -> u64 {
-    u64::try_from(n).unwrap_or(0)
-}
-
 impl PrDetail {
     pub(crate) fn from_wire(repo: q::RepositoryWithPr) -> Option<Self> {
         let default = repo.viewer_default_merge_method;
@@ -663,8 +659,8 @@ impl PrDetail {
             author: author(pr.summary.author),
             state: pr.summary.status.into(),
             updated_at: pr.summary.updated_at.0,
-            additions: count(pr.summary.additions),
-            deletions: count(pr.summary.deletions),
+            additions: pr.summary.additions,
+            deletions: pr.summary.deletions,
             review: pr.summary.review_decision,
             checks: checks(&pr.summary.commits),
             body: pr.body,
@@ -674,7 +670,7 @@ impl PrDetail {
             base_oid: pr.base_ref_oid.0,
             head_oid: pr.head_ref_oid.0,
             head_repo: pr.head_repository.map(|r| r.name_with_owner),
-            changed_files: count(pr.changed_files),
+            changed_files: pr.changed_files,
             mergeable: pr.mergeable,
             merge_state: pr.merge_state_status,
             behind_by: None,
@@ -686,7 +682,7 @@ impl PrDetail {
             }),
             merge_queue: pr.is_merge_queue_enabled,
             queued: pr.merge_queue_entry.map(|e| Queued {
-                position: count(e.position),
+                position: e.position,
                 state: e.state,
             }),
             labels: labels(pr.labels),
@@ -732,17 +728,16 @@ impl PrDetail {
 
 impl ReviewThread {
     pub(crate) fn from_wire(t: q::ReviewThread) -> Self {
-        let line = |n: Option<i32>| n.and_then(|n| u32::try_from(n).ok());
         let mut diff_hunk = String::new();
         Self {
             id: t.id,
             path: t.path,
             side: t.diff_side,
             start_side: t.start_diff_side,
-            line: line(t.line),
-            start_line: line(t.start_line),
-            original_line: line(t.original_line),
-            original_start_line: line(t.original_start_line),
+            line: t.line,
+            start_line: t.start_line,
+            original_line: t.original_line,
+            original_start_line: t.original_start_line,
             outdated: t.is_outdated,
             resolved: t.is_resolved,
             file_level: t.subject_type == q::ThreadSubjectType::File,
@@ -781,7 +776,7 @@ impl ReviewThread {
                         .map(comment)
                         .filter(|c| first.as_ref() != Some(&c.id)),
                 );
-                Capped::new(items, count(t.comments.total_count))
+                Capped::new(items, t.comments.total_count)
             },
             diff_hunk,
         }

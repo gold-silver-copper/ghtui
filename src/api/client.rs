@@ -1321,7 +1321,7 @@ impl GitHub {
             browse::GitObject::Blob(b) => Ok(browse::Blob {
                 path: path.to_owned(),
                 text: b.text.filter(|_| b.is_binary != Some(true)),
-                size: crate::api::model::count(b.byte_size),
+                size: b.byte_size,
                 truncated: b.is_truncated,
             }),
             _ => Err(ApiError::NotFound(format!("{repo}/{path}"))),
@@ -1596,10 +1596,9 @@ impl GitHub {
             (self.graphql_json(raw::BROWSE_SEARCH, vars, "the search", "/search")).await?;
         let next = conn.page_info.next();
         let items = nodes(conn.nodes);
-        let count = crate::api::model::count;
         Ok(match kind {
             Kind::Repos => SearchResults::Repos(Results {
-                total: count(conn.repository_count),
+                total: conn.repository_count,
                 items: items
                     .filter_map(|i| match i {
                         BrowseItem::Repository(r) => r.into_summary(),
@@ -1609,13 +1608,13 @@ impl GitHub {
                 next,
             }),
             Kind::Issues | Kind::Pulls => SearchResults::Issues(Results {
-                total: count(conn.issue_count),
+                total: conn.issue_count,
                 items: items.filter_map(BrowseItem::into_issue).collect(),
                 next,
             }),
             Kind::Users | Kind::Discussions | Kind::Commits | Kind::Code => {
                 SearchResults::Users(Results {
-                    total: count(conn.user_count),
+                    total: conn.user_count,
                     items: items.filter_map(BrowseItem::into_user).collect(),
                     next,
                 })

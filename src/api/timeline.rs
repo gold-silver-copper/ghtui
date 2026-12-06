@@ -14,7 +14,6 @@ use crate::api::browse::{
 use crate::api::edit::{Editable, WireReactionGroup, reactions};
 use crate::api::model::{
     Capped, IssueState, Label, NodeId, PrState, PrStatus, RepoId, ReviewState, Status, author,
-    count,
 };
 use crate::api::queries::{
     Actor, BigInt, CommitOid, Counted, DateTime, Named, RepositoryName, Total, fragments, nodes,
@@ -365,7 +364,7 @@ events! {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedIssue {
-    pub number: i32,
+    pub number: u64,
     pub title: String,
     pub state: WireIssueState,
     pub state_reason: Option<StateReason>,
@@ -376,7 +375,7 @@ pub struct LinkedIssue {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedPr {
-    pub number: i32,
+    pub number: u64,
     pub title: String,
     #[serde(flatten)]
     pub status: PrStatus,
@@ -518,8 +517,8 @@ pub struct WireLinkedBranch {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct WireProgress {
-    pub completed: i32,
-    pub total: i32,
+    pub completed: u64,
+    pub total: u64,
 }
 
 #[derive(serde::Deserialize, Debug)]
@@ -589,7 +588,7 @@ impl LinkedIssue {
     pub(crate) fn into_linked(self) -> Option<Linked> {
         Some(Linked {
             repo: RepoId::parse(&self.repository.name_with_owner)?,
-            number: count(self.number),
+            number: self.number,
             title: self.title,
             state: LinkedState::Issue(crate::api::browse::issue_state(
                 self.state,
@@ -603,7 +602,7 @@ impl LinkedPr {
     pub(crate) fn into_linked(self) -> Option<Linked> {
         Some(Linked {
             repo: RepoId::parse(&self.repository.name_with_owner)?,
-            number: count(self.number),
+            number: self.number,
             title: self.title,
             state: LinkedState::Pr(self.status.into()),
         })
@@ -656,7 +655,7 @@ impl WireReview {
             body: self.body,
             at: self.submitted_at.unwrap_or(self.created_at).0,
             commit: oid(self.commit),
-            comments: count(self.comments.total_count),
+            comments: self.comments.total_count,
             editable: Editable {
                 id: self.id,
                 can_update: self.viewer_can_update,
@@ -790,20 +789,20 @@ impl TimelineItem {
 
 /// The nodes `f` makes items, of a connection's `total`.
 fn capped<N, T>(
-    total: i32,
+    total: u64,
     list: Option<Vec<Option<N>>>,
     f: impl FnMut(N) -> Option<T>,
 ) -> Capped<T> {
-    Capped::new(nodes(list).filter_map(f).collect(), count(total))
+    Capped::new(nodes(list).filter_map(f).collect(), total)
 }
 
 /// A timeline's items, oldest first, of how many there are in all: what
 /// ghtui doesn't show isn't left out.
-fn timeline(total: i32, list: Option<Vec<Option<TimelineItem>>>) -> Capped<Item> {
+fn timeline(total: u64, list: Option<Vec<Option<TimelineItem>>>) -> Capped<Item> {
     let fetched = list.as_ref().map_or(0, Vec::len) as u64;
     let items: Vec<Item> = (nodes(list).filter_map(TimelineItem::into_item)).collect();
     let unshown = fetched.saturating_sub(items.len() as u64);
-    Capped::new(items, count(total).saturating_sub(unshown))
+    Capped::new(items, total.saturating_sub(unshown))
 }
 
 /// A pull request's timeline. Your pending review, which the timeline may
@@ -840,9 +839,9 @@ pub(crate) fn branches(b: Counted<WireLinkedBranch>) -> Capped<String> {
 }
 
 pub(crate) fn progress(p: &WireProgress) -> Option<Progress> {
-    (p.total > 0).then(|| Progress {
-        done: count(p.completed),
-        total: count(p.total),
+    (p.total > 0).then_some(Progress {
+        done: p.completed,
+        total: p.total,
     })
 }
 

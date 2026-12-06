@@ -29,7 +29,7 @@ pub(crate) fn nodes<T>(list: Option<Vec<Option<T>>>) -> impl Iterator<Item = T> 
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Total {
-    pub total_count: i32,
+    pub total_count: u64,
 }
 
 /// A list's nodes.
@@ -42,7 +42,7 @@ pub struct Nodes<T> {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Counted<T> {
-    pub total_count: i32,
+    pub total_count: u64,
     pub nodes: Option<Vec<Option<T>>>,
 }
 
@@ -57,7 +57,7 @@ impl<N> Counted<N> {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Paged<T> {
-    pub total_count: i32,
+    pub total_count: u64,
     pub page_info: PageInfo,
     pub nodes: Option<Vec<Option<T>>>,
 }
@@ -87,7 +87,7 @@ pub struct Named {
 /// An issue or pull request, by its number alone.
 #[derive(serde::Deserialize, Debug)]
 pub struct Numbered {
-    pub number: i32,
+    pub number: u64,
 }
 
 /// Wire types of a single field, each its own type.
@@ -116,8 +116,8 @@ pub struct PrSummary {
     pub status: crate::api::model::PrStatus,
     pub updated_at: DateTime,
     pub author: Option<Actor>,
-    pub additions: i32,
-    pub deletions: i32,
+    pub additions: u64,
+    pub deletions: u64,
     pub review_decision: Option<ReviewDecision>,
     pub commits: Nodes<CommitRollupNode>,
 }
@@ -127,7 +127,7 @@ fragments! { name_with_owner: String; RepositoryName }
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct MilestoneName {
-    pub number: i32,
+    pub number: u64,
     pub title: String,
 }
 
@@ -209,7 +209,7 @@ pub struct PrDetail {
     pub base_ref_oid: GitObjectId,
     pub head_ref_oid: GitObjectId,
     pub head_repository: Option<RepositoryName>,
-    pub changed_files: i32,
+    pub changed_files: u64,
     pub mergeable: Mergeable,
     pub merge_state_status: MergeState,
     pub viewer_can_close: bool,
@@ -247,7 +247,7 @@ pub struct AutoMergeRequest {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeQueueEntry {
-    pub position: i32,
+    pub position: u64,
     pub state: crate::api::model::QueueState,
 }
 
@@ -281,10 +281,10 @@ pub struct ReviewThread {
     pub path: String,
     pub diff_side: Side,
     pub start_diff_side: Option<Side>,
-    pub line: Option<i32>,
-    pub start_line: Option<i32>,
-    pub original_line: Option<i32>,
-    pub original_start_line: Option<i32>,
+    pub line: Option<u32>,
+    pub start_line: Option<u32>,
+    pub original_line: Option<u32>,
+    pub original_start_line: Option<u32>,
     pub is_outdated: bool,
     pub is_resolved: bool,
     pub subject_type: ThreadSubjectType,
