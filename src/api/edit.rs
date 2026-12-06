@@ -75,6 +75,7 @@ pub struct SidebarPermits {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Named {
     pub id: NodeId,
+    #[serde(alias = "login", alias = "title", alias = "combinedSlug")]
     pub name: String,
 }
 
@@ -323,14 +324,14 @@ impl GitHub {
         // only this.
         if let Some(org) = org {
             let teams = self
-                .graphql_json::<Counted<wire_sidebar::WireNamed>>(
+                .graphql_json::<Counted<Named>>(
                     raw::ORG_TEAMS,
                     json!({ "org": org }),
                     &org,
                     "/organization/teams",
                 )
                 .await
-                .map(|t| t.into_capped(std::convert::Into::into))
+                .map(|t| t.into_capped(|n| n))
                 .map_err(|err| err.to_string());
             sidebar.teams = Some(teams);
         }
@@ -368,22 +369,7 @@ mod wire_sidebar {
     use super::{Named, Requested, Sidebar};
     use crate::api::browse::wire::Counted;
     use crate::api::model::{Capped, NodeId};
-
-    #[derive(Deserialize)]
-    pub struct WireNamed {
-        pub id: NodeId,
-        #[serde(alias = "login", alias = "title", alias = "combinedSlug")]
-        pub name: String,
-    }
-
-    impl From<WireNamed> for Named {
-        fn from(n: WireNamed) -> Self {
-            Named {
-                id: n.id,
-                name: n.name,
-            }
-        }
-    }
+    use crate::api::queries::Actor;
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -391,11 +377,6 @@ mod wire_sidebar {
         pub id: NodeId,
         pub name: String,
         pub is_enabled: bool,
-    }
-
-    #[derive(Deserialize)]
-    pub struct Actor {
-        pub login: String,
     }
 
     #[derive(Deserialize)]
@@ -407,9 +388,9 @@ mod wire_sidebar {
     #[derive(Deserialize)]
     #[serde(tag = "__typename")]
     pub enum Reviewer {
-        User(WireNamed),
-        Bot(WireNamed),
-        Team(WireNamed),
+        User(Named),
+        Bot(Named),
+        Team(Named),
         #[serde(other)]
         Other,
     }
@@ -419,16 +400,16 @@ mod wire_sidebar {
     pub enum Subject {
         #[serde(rename_all = "camelCase")]
         Issue {
-            labels: Option<Counted<WireNamed>>,
-            assignees: Counted<WireNamed>,
-            milestone: Option<WireNamed>,
-            issue_type: Option<WireNamed>,
+            labels: Option<Counted<Named>>,
+            assignees: Counted<Named>,
+            milestone: Option<Named>,
+            issue_type: Option<Named>,
         },
         #[serde(rename_all = "camelCase")]
         PullRequest {
-            labels: Option<Counted<WireNamed>>,
-            assignees: Counted<WireNamed>,
-            milestone: Option<WireNamed>,
+            labels: Option<Counted<Named>>,
+            assignees: Counted<Named>,
+            milestone: Option<Named>,
             review_requests: Option<Counted<Request>>,
             author: Option<Actor>,
         },
@@ -450,15 +431,15 @@ mod wire_sidebar {
     #[serde(rename_all = "camelCase")]
     pub struct Repo {
         pub issue_or_pull_request: Option<Subject>,
-        pub labels: Option<Counted<WireNamed>>,
-        pub assignable_users: Counted<WireNamed>,
-        pub milestones: Option<Counted<WireNamed>>,
+        pub labels: Option<Counted<Named>>,
+        pub assignable_users: Counted<Named>,
+        pub milestones: Option<Counted<Named>>,
         pub issue_types: Option<Counted<IssueTypeOption>>,
         pub owner: Owner,
     }
 
-    fn named_list(list: Option<Counted<WireNamed>>) -> Capped<Named> {
-        list.map_or_else(Capped::default, |l| l.into_capped(std::convert::Into::into))
+    fn named_list(list: Option<Counted<Named>>) -> Capped<Named> {
+        list.map_or_else(Capped::default, |l| l.into_capped(|n| n))
     }
 
     impl Repo {
@@ -495,9 +476,9 @@ mod wire_sidebar {
                 {
                     shown += 1;
                     match asked {
-                        Reviewer::User(u) => requested.users.push(u.into()),
-                        Reviewer::Bot(b) => requested.bots.push(b.into()),
-                        Reviewer::Team(t) => requested.teams.push(t.into()),
+                        Reviewer::User(u) => requested.users.push(u),
+                        Reviewer::Bot(b) => requested.bots.push(b),
+                        Reviewer::Team(t) => requested.teams.push(t),
                         Reviewer::Other => shown -= 1,
                     }
                 }
@@ -529,16 +510,16 @@ mod wire_sidebar {
             };
             let sidebar = Sidebar {
                 labels: named_list(labels),
-                assignees: assignees.into_capped(std::convert::Into::into),
-                milestone: milestone.map(Named::from),
+                assignees: assignees.into_capped(|n| n),
+                milestone,
                 requested,
                 author,
                 all_labels: named_list(self.labels),
-                users: self.assignable_users.into_capped(std::convert::Into::into),
+                users: self.assignable_users.into_capped(|n| n),
                 milestones: named_list(self.milestones),
                 teams: None,
                 issue_types,
-                issue_type: issue_type.map(Named::from),
+                issue_type,
             };
             Some((sidebar, org))
         }

@@ -149,27 +149,15 @@ fn glob(pattern: &str, name: &str) -> bool {
 }
 
 #[derive(Deserialize)]
-struct WireError {
-    line: u32,
-    column: u32,
-    kind: String,
-    message: String,
-    suggestion: Option<String>,
-}
-
-#[derive(Deserialize)]
 struct WireOwners {
-    errors: Vec<WireError>,
+    errors: Vec<OwnersError>,
 }
 
 fn errors(owners: Option<WireOwners>) -> Vec<OwnersError> {
     (owners.into_iter().flat_map(|o| o.errors))
-        .map(|e| OwnersError {
-            line: e.line,
-            column: e.column,
-            kind: e.kind,
-            message: e.message,
-            suggestion: e.suggestion.filter(|s| !s.is_empty()),
+        .map(|mut e| {
+            e.suggestion = e.suggestion.filter(|s| !s.is_empty());
+            e
         })
         .collect()
 }

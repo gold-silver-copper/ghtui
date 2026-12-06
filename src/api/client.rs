@@ -988,14 +988,7 @@ impl GitHub {
         #[derive(Deserialize)]
         struct WirePr {
             id: NodeId,
-            files: Option<WireFiles>,
-        }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct WireFiles {
-            page_info: browse::wire::PageInfo,
-            #[serde(default)]
-            nodes: Option<Vec<Option<WireFile>>>,
+            files: Option<queries::Page<WireFile>>,
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -1013,16 +1006,9 @@ impl GitHub {
             let files: WirePr = self
                 .graphql_json(raw::PR_FILES, vars, pr, "/repository/pullRequest")
                 .await?;
-            let states = files.files.map(|page| {
-                let states = page
-                    .nodes
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .map(|f| (f.path, f.viewer_viewed_state))
-                    .collect();
-                browse::Results::uncounted(states, page.page_info.next())
-            });
+            let states = files
+                .files
+                .map(|page| page.into_results(|f| (f.path, f.viewer_viewed_state)));
             Ok::<_, ApiError>((files.id, states.unwrap_or_default()))
         };
         let (pull_request_id, first) = page(None).await?;
@@ -1058,7 +1044,7 @@ impl GitHub {
     pub async fn review_threads(&self, pr: &PrRef) -> Result<Vec<ReviewThread>, ApiError> {
         let page = move |after: Option<String>| async move {
             let vars = page_vars(pr, after.as_deref())?;
-            let page: queries::ThreadConnection = self
+            let page: queries::Page<queries::ReviewThread> = self
                 .graphql_json(
                     raw::THREADS,
                     vars,
@@ -1066,8 +1052,7 @@ impl GitHub {
                     "/repository/pullRequest/reviewThreads",
                 )
                 .await?;
-            let threads = nodes(page.nodes).map(ReviewThread::from_wire).collect();
-            Ok(browse::Results::uncounted(threads, page.page_info.next()))
+            Ok(page.into_results(ReviewThread::from_wire))
         };
         let what = format!("{pr}'s review threads");
         let threads = self.more_pages(what, page(None).await?, FILE_PAGES, page);
@@ -1105,12 +1090,8 @@ impl GitHub {
         #[derive(Deserialize)]
         struct WireReview {
             id: NodeId,
-            commit: Option<Oid>,
+            commit: Option<queries::CommitOid>,
             comments: browse::wire::Total,
-        }
-        #[derive(Deserialize)]
-        struct Oid {
-            oid: String,
         }
         let vars = json!({ "owner": pr.repo.owner, "name": pr.repo.name, "number": pr.number });
         let pr_node: WirePr = self
@@ -1142,11 +1123,7 @@ impl GitHub {
         #[derive(Deserialize)]
         struct WireReview {
             state: crate::api::model::ReviewState,
-            commit: Option<Oid>,
-        }
-        #[derive(Deserialize)]
-        struct Oid {
-            oid: String,
+            commit: Option<queries::CommitOid>,
         }
         let vars = json!({
             "owner": pr.repo.owner,
@@ -1175,11 +1152,7 @@ impl GitHub {
         pull_request_id: &NodeId,
         commit: &str,
     ) -> Result<NodeId, ApiError> {
-        #[derive(serde::Deserialize)]
-        struct Id {
-            id: NodeId,
-        }
-        let r: Id = self
+        let r: queries::Id = self
             .mutate_at(
                 raw::START_REVIEW,
                 json!({ "pullRequestId": pull_request_id, "commit": commit }),
@@ -1196,10 +1169,6 @@ impl GitHub {
         review_id: &NodeId,
         thread: &NewThread,
     ) -> Result<NodeId, ApiError> {
-        #[derive(serde::Deserialize)]
-        struct Id {
-            id: NodeId,
-        }
         let mut input = serde_json::Map::new();
         input.insert("pullRequestReviewId".into(), json!(review_id));
         input.insert("path".into(), json!(thread.path));
@@ -1217,7 +1186,7 @@ impl GitHub {
                 input.insert("startSide".into(), json!(side));
             }
         }
-        let t: Id = self
+        let t: queries::Id = self
             .mutate_at(
                 raw::ADD_REVIEW_THREAD,
                 json!({ "input": input }),
@@ -1660,12 +1629,10 @@ impl GitHub {
     pub async fn reviews(&self, pr: &PrRef) -> Result<Capped<timeline::Review>, ApiError> {
         let page = move |after: Option<String>| async move {
             let vars = page_vars(pr, after.as_deref())?;
-            let page: timeline::ReviewsPage = self
+            let page: queries::Page<timeline::WireReview> = self
                 .graphql_json(raw::REVIEWS, vars, pr, "/repository/pullRequest/reviews")
                 .await?;
-            let reviews = nodes(page.nodes).map(timeline::WireReview::into_review);
-            let reviews = reviews.collect();
-            Ok(browse::Results::uncounted(reviews, page.page_info.next()))
+            Ok(page.into_results(timeline::WireReview::into_review))
         };
         let what = format!("{pr}'s reviews");
         let reviews = self.more_pages(what, page(None).await?, FILE_PAGES, page);
@@ -1872,7 +1839,7 @@ impl GitHub {
         let query = raw::users(root, field);
         let of = ("/node/list", 30, field);
         (self.page_of(&query, vars, &who, of, |w| {
-            Some(browse::wire::Person::into_summary(w))
+            Some(browse::UserCard::into_summary(w))
         }))
         .await
     }

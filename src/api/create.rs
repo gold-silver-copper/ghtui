@@ -2,7 +2,6 @@
 //! assignees, milestones, templates, and what you may set), the commits a
 //! pull request would hold, and the mutations that make them.
 
-use serde::Deserialize;
 use serde_json::json;
 
 use crate::api::client::{ApiError, GitHub};
@@ -243,10 +242,6 @@ impl GitHub {
 
     /// Opens an issue; its number.
     pub async fn create_issue(&self, new: &NewIssue) -> Result<u64, ApiError> {
-        #[derive(Deserialize)]
-        struct Num {
-            number: u64,
-        }
         let vars = json!({
             "repo": new.repo,
             "title": new.title,
@@ -255,7 +250,7 @@ impl GitHub {
             "assignees": new.assignees,
             "milestone": new.milestone,
         });
-        let made: Num = self
+        let made: crate::api::queries::Numbered = self
             .mutate_at(raw::CREATE_ISSUE, vars, "/createIssue/issue")
             .await?;
         Ok(made.number)
@@ -263,10 +258,6 @@ impl GitHub {
 
     /// Opens a pull request; its number.
     pub async fn create_pull_request(&self, new: &NewPr) -> Result<u64, ApiError> {
-        #[derive(Deserialize)]
-        struct Num {
-            number: u64,
-        }
         let vars = json!({
             "repo": new.repo,
             "base": new.base,
@@ -275,7 +266,7 @@ impl GitHub {
             "body": new.body,
             "draft": new.draft,
         });
-        let made: Num = self
+        let made: crate::api::queries::Numbered = self
             .mutate_at(raw::CREATE_PR, vars, "/createPullRequest/pullRequest")
             .await?;
         Ok(made.number)

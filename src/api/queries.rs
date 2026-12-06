@@ -62,6 +62,21 @@ impl<N> Counted<N> {
     }
 }
 
+/// A page of a list's nodes, without a total count.
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Page<T> {
+    pub page_info: PageInfo,
+    pub nodes: Option<Vec<Option<T>>>,
+}
+
+impl<N> Page<N> {
+    /// The page as uncounted results, each node made an item by `item`.
+    pub fn into_results<T>(self, item: impl FnMut(N) -> T) -> Results<T> {
+        Results::uncounted(nodes(self.nodes).map(item).collect(), self.page_info.next())
+    }
+}
+
 /// A page of a list's nodes, and how many there are in all (a search's
 /// count of discussions included).
 #[derive(serde::Deserialize, Debug)]
@@ -122,7 +137,7 @@ pub(crate) use fragments;
 // Node IDs.
 fragments! {
     id: NodeId;
-    RefId,
+    Id,
 }
 
 #[derive(serde::Deserialize, Debug)]
@@ -241,7 +256,7 @@ pub struct PrDetail {
     pub viewer_can_assign: bool,
     pub reaction_groups: Option<Vec<crate::api::edit::WireReactionGroup>>,
     pub assignees: Counted<Actor>,
-    pub head_ref: Option<RefId>,
+    pub head_ref: Option<Id>,
     pub viewer_can_delete_head_ref: bool,
     pub locked: bool,
     pub active_lock_reason: Option<crate::api::timeline::LockReason>,
@@ -276,13 +291,6 @@ impl PageInfo {
 }
 
 // ---- review threads ----------------------------------------------------------
-
-#[derive(serde::Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct ThreadConnection {
-    pub page_info: PageInfo,
-    pub nodes: Option<Vec<Option<ReviewThread>>>,
-}
 
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]

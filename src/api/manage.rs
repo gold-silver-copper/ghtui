@@ -233,16 +233,11 @@ pub struct Categories {
     pub categories: Capped<Category>,
 }
 
-#[derive(Deserialize)]
-struct Id {
-    id: NodeId,
-}
-
 impl GitHub {
     /// An issue's node ID.
     async fn issue_id(&self, at: &IssueAt) -> Result<NodeId, ApiError> {
         let vars = json!({ "owner": at.repo.owner, "name": at.repo.name, "number": at.number });
-        let found: Id = (self.graphql_json(
+        let found: crate::api::queries::Id = (self.graphql_json(
             raw::ISSUE_OR_PR_ID,
             vars,
             at,

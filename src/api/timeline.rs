@@ -826,16 +826,6 @@ pub(crate) fn requested(r: Option<Counted<WireRequest>>) -> Capped<Requested> {
     })
 }
 
-// ---- a pull request's reviews ----------------------------------------------------------
-
-/// A page of a pull request's reviews, oldest first.
-#[derive(serde::Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewsPage {
-    pub page_info: crate::api::queries::PageInfo,
-    pub nodes: Option<Vec<Option<WireReview>>>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

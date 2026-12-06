@@ -934,6 +934,19 @@ pub struct UserCard {
     pub bio: Option<String>,
 }
 
+impl UserCard {
+    /// A blank name or bio is none.
+    pub(crate) fn into_summary(self) -> UserSummary {
+        let text = |s: Option<String>| s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+        UserSummary {
+            login: self.login,
+            name: text(self.name),
+            bio: text(self.bio),
+            is_org: false,
+        }
+    }
+}
+
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgCard {
@@ -1133,13 +1146,7 @@ pub struct WireRollup {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextsCommit {
-    pub status_check_rollup: Option<ContextsRollup>,
-}
-
-#[derive(serde::Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct ContextsRollup {
-    pub contexts: Paged<RollupContext>,
+    pub status_check_rollup: Option<WireRollup>,
 }
 
 #[derive(serde::Deserialize, Debug)]
@@ -2111,30 +2118,7 @@ pub(crate) mod wire {
         }
     }
 
-    /// Someone in a list of people (stargazers, followers, members).
-    #[derive(Deserialize)]
-    pub struct Person {
-        pub login: String,
-        pub name: Option<String>,
-        pub bio: Option<String>,
-    }
-
-    impl Person {
-        /// A blank name or bio is none.
-        pub fn into_summary(self) -> super::UserSummary {
-            let text = |s: Option<String>| s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
-            super::UserSummary {
-                login: self.login,
-                name: text(self.name),
-                bio: text(self.bio),
-                is_org: false,
-            }
-        }
-    }
-
-    pub use crate::api::queries::{PageInfo, RepositoryName as RepoName};
-
-    pub use crate::api::queries::{Counted, Nodes, Paged, Total};
+    pub use crate::api::queries::{Counted, Nodes, Paged, RepositoryName as RepoName, Total};
 }
 
 pub(crate) mod rest_actions {
@@ -3486,21 +3470,11 @@ impl wire_discussions::Detail {
 
 // ---- profiles ------------------------------------------------------------------------
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
-#[serde(transparent)]
-pub struct Date(pub String);
-
 /// A profile README: `<login>/<login>`'s for a user, `.github`'s
 /// `profile/README.md` for an organization.
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
-pub struct UserReadmeRepo {
-    pub object: Option<ReadmeObject>,
-}
-
-#[derive(serde::Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct OrgReadmeRepo {
+pub struct ReadmeRepo {
     pub object: Option<ReadmeObject>,
 }
 
@@ -3540,7 +3514,7 @@ pub struct WireContributions {
     // These lists are newest first, so `first` is the newest.
     pub pull_request_contributions: Counted<WirePrContribution>,
     pub issue_contributions: Counted<WireIssueContribution>,
-    pub pull_request_review_contributions: Counted<WireReviewContribution>,
+    pub pull_request_review_contributions: Counted<WirePrContribution>,
 }
 
 #[derive(serde::Deserialize, Debug)]
@@ -3559,7 +3533,7 @@ pub struct WireWeek {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct WireDay {
-    pub date: Date,
+    pub date: String,
     pub contribution_level: ContributionLevel,
 }
 
@@ -3591,34 +3565,19 @@ pub struct WireCommitContribution {
 #[serde(rename_all = "camelCase")]
 pub struct WirePrContribution {
     pub occurred_at: DateTime,
-    pub pull_request: ContributedPr,
+    pub pull_request: ContributedItem,
 }
 
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct WireIssueContribution {
     pub occurred_at: DateTime,
-    pub issue: ContributedIssue,
+    pub issue: ContributedItem,
 }
 
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
-pub struct WireReviewContribution {
-    pub occurred_at: DateTime,
-    pub pull_request: ContributedPr,
-}
-
-#[derive(serde::Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct ContributedPr {
-    pub number: u64,
-    pub title: String,
-    pub repository: RepositoryName,
-}
-
-#[derive(serde::Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct ContributedIssue {
+pub struct ContributedItem {
     pub number: u64,
     pub title: String,
     pub repository: RepositoryName,
@@ -3634,7 +3593,7 @@ impl WireContributions {
             .weeks
             .into_iter()
             .filter_map(|w| {
-                let start = w.contribution_days.first()?.date.0.clone();
+                let start = w.contribution_days.first()?.date.clone();
                 let days = w
                     .contribution_days
                     .iter()
@@ -3754,8 +3713,8 @@ fn cut<'a>(total: u64, at: impl Iterator<Item = &'a DateTime>) -> Option<String>
 pub struct ProfileQuery {
     pub user: Option<UserFull>,
     pub organization: Option<OrgFull>,
-    pub user_readme: Option<UserReadmeRepo>,
-    pub org_readme: Option<OrgReadmeRepo>,
+    pub user_readme: Option<ReadmeRepo>,
+    pub org_readme: Option<ReadmeRepo>,
 }
 
 #[derive(serde::Deserialize, Debug)]
@@ -4105,12 +4064,7 @@ impl BrowseItem {
 
     pub(crate) fn into_user(self) -> Option<UserSummary> {
         match self {
-            BrowseItem::User(u) => Some(UserSummary {
-                login: u.login,
-                name: u.name,
-                bio: u.bio.filter(|b| !b.trim().is_empty()),
-                is_org: false,
-            }),
+            BrowseItem::User(u) => Some(u.into_summary()),
             BrowseItem::Organization(o) => Some(UserSummary {
                 login: o.login,
                 name: o.name,
