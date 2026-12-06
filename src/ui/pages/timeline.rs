@@ -7,7 +7,6 @@ use std::collections::{HashMap, HashSet};
 use super::*;
 use crate::api::commit_comments::CommitComment;
 use crate::api::model::NodeId;
-use crate::api::project::InProject;
 use crate::api::timeline::{Closer, Event, Item, Latest, Linked, Requested, Review, What};
 use crate::ui::page::ReviewLink;
 
@@ -305,26 +304,6 @@ fn events(page: &mut Page, talk: &Conversation<'_>, place: &Place<'_>, run: &[&E
                     segs.push(strong(title.clone()));
                     segs.push(meta(to));
                 }
-            }
-        }
-        What::Project { .. } | What::ProjectStatus { .. } => {
-            icon = ("▦", Role::Meta);
-            match &last.what {
-                What::Project { added: true } => segs.push(meta(" added this to a project")),
-                What::Project { added: false } => {
-                    segs.push(meta(" removed this from a project"));
-                }
-                What::ProjectStatus { from, to } if from.is_empty() => {
-                    segs.push(meta(" set its status in a project to "));
-                    segs.push(strong(to.clone()));
-                }
-                What::ProjectStatus { from, to } => {
-                    segs.push(meta(" moved this in a project from "));
-                    segs.push(strong(from.clone()));
-                    segs.push(meta(" to "));
-                    segs.push(strong(to.clone()));
-                }
-                _ => {}
             }
         }
         What::ReviewRequested { .. } => {
@@ -684,70 +663,71 @@ pub(super) fn review(
         right.push(space());
     }
     right.push(state_chip_of(r.state));
-    page.box_top(
+    page.boxed(
         vec![Seg::new(format!("{}  ", icon.0), icon.1), who, meta(what)],
         right,
-    );
-    if pending && mine {
-        let comments = plural(r.comments, "comment");
-        let text = format!(
-            "Your pending review on GitHub, with {comments}: submitting your review in Files changed sends it; deleting it here throws it away."
-        );
-        page.wrapped(vec![meta(text)], 0, Frame::Body);
-        page.box_gap();
-    }
-    if !r.body.trim().is_empty() {
-        markdown::render(page, &r.body, Some(&talk.base), Frame::Body);
-    }
-    reaction_chips(page, &r.editable.reactions);
-    // The summary (and the box's top) is the review: `>` quotes it, `,e`
-    // edits it.
-    let quote = page.link(Link::Quote {
-        author: r.author.clone(),
-        at: r.at.clone(),
-        body: r.body.clone(),
-    });
-    page.item(start, quote);
-    let anchor = r.anchor().unwrap_or_default();
-    let folds = started.len() > FOLD_AFTER && !marks.unfolded.contains(&anchor);
-    let shown = if folds { FOLD_AFTER - 1 } else { started.len() };
-    for t in started.iter().take(shown) {
-        page.box_rule();
-        thread(page, place, t, marks, talk.now);
-    }
-    if started.len() > FOLD_AFTER {
-        page.box_rule();
-        let hidden = started.len().saturating_sub(shown) as u64;
-        let (label, hint) = if folds {
-            let threads = noun(hidden, "thread");
-            (
-                format!("▸ {hidden} more {threads} in this review"),
-                " · ↵ shows them",
-            )
-        } else {
-            ("▾ Fold this review's threads".to_owned(), " · ↵")
-        };
-        let fold = Link::Review(ReviewLink::Fold(anchor));
-        item(page, fold, |page, link| {
-            body(page, vec![Seg::linked(label, Role::Link, link), meta(hint)]);
-        });
-    }
-    if !replied.is_empty() {
-        page.box_rule();
-        for t in replied {
-            let at = super::review::place(&t.path, t.line.or(t.original_line));
-            let target = t
-                .comments
-                .first()
-                .map(|c| c.url.clone())
-                .unwrap_or_default();
-            item(page, target, |page, link| {
-                let at = Seg::linked(at, Role::Link, link);
-                body(page, vec![meta("↳ replied in "), at]);
+        |page| {
+            if pending && mine {
+                let comments = plural(r.comments, "comment");
+                let text = format!(
+                    "Your pending review on GitHub, with {comments}: submitting your review in Files changed sends it; deleting it here throws it away."
+                );
+                page.wrapped(vec![meta(text)], 0, Frame::Body);
+                page.box_gap();
+            }
+            if !r.body.trim().is_empty() {
+                markdown::render(page, &r.body, Some(&talk.base), Frame::Body);
+            }
+            reaction_chips(page, &r.editable.reactions);
+            // The summary (and the box's top) is the review: `>` quotes it, `,e`
+            // edits it.
+            let quote = page.link(Link::Quote {
+                author: r.author.clone(),
+                at: r.at.clone(),
+                body: r.body.clone(),
             });
-        }
-    }
-    page.box_bottom();
+            page.item(start, quote);
+            let anchor = r.anchor().unwrap_or_default();
+            let folds = started.len() > FOLD_AFTER && !marks.unfolded.contains(&anchor);
+            let shown = if folds { FOLD_AFTER - 1 } else { started.len() };
+            for t in started.iter().take(shown) {
+                page.box_rule();
+                thread(page, place, t, marks, talk.now);
+            }
+            if started.len() > FOLD_AFTER {
+                page.box_rule();
+                let hidden = started.len().saturating_sub(shown) as u64;
+                let (label, hint) = if folds {
+                    let threads = noun(hidden, "thread");
+                    (
+                        format!("▸ {hidden} more {threads} in this review"),
+                        " · ↵ shows them",
+                    )
+                } else {
+                    ("▾ Fold this review's threads".to_owned(), " · ↵")
+                };
+                let fold = Link::Review(ReviewLink::Fold(anchor));
+                item(page, fold, |page, link| {
+                    body(page, vec![Seg::linked(label, Role::Link, link), meta(hint)]);
+                });
+            }
+            if !replied.is_empty() {
+                page.box_rule();
+                for t in replied {
+                    let at = super::review::place(&t.path, t.line.or(t.original_line));
+                    let target = t
+                        .comments
+                        .first()
+                        .map(|c| c.url.clone())
+                        .unwrap_or_default();
+                    item(page, target, |page, link| {
+                        let at = Seg::linked(at, Role::Link, link);
+                        body(page, vec![meta("↳ replied in "), at]);
+                    });
+                }
+            }
+        },
+    );
 }
 
 /// A thread inside a review: where it is (opening it in Files changed),
@@ -1075,167 +1055,15 @@ pub fn pinned_issues(page: &mut Page, repo: &RepoId, pinned: &Capped<Linked>, ic
     if pinned.is_empty() {
         return;
     }
-    page.box_top(vec![strong("Pinned issues")], Vec::new());
-    for l in pinned {
-        item(page, l.url(), |page, _| {
-            let segs = linked_segs(page, icons, repo, l);
-            hanging(page, meta("⚲ "), segs, Frame::Body);
-        });
-    }
-    page.box_bottom();
+    page.boxed(vec![strong("Pinned issues")], Vec::new(), |page| {
+        for l in pinned {
+            item(page, l.url(), |page, _| {
+                let segs = linked_segs(page, icons, repo, l);
+                hanging(page, meta("⚲ "), segs, Frame::Body);
+            });
+        }
+    });
     page.blank();
-}
-
-/// The projects an issue or pull request is in, with its status and its
-/// other fields' values in each (`,f` sets one here; each opens the
-/// project); or why they can't be read (a token without read:project).
-pub(super) fn projects_aside(page: &mut Page, projects: Fetched<'_, Capped<InProject>>) {
-    aside_heading(page, "Projects");
-    #[expect(clippy::disallowed_methods, reason = "said in the sidebar's row")]
-    match projects.text("the projects") {
-        Ok(list) if list.is_empty() => say(page, "None yet", Role::Meta),
-        Ok(list) => {
-            for p in list {
-                let title = link_seg(page, p.title.clone(), p.url.clone(), Role::Link);
-                let mut segs = vec![meta("▦ "), title];
-                if let Some(status) = p.status() {
-                    segs.push(meta(" · "));
-                    segs.push(strong(status.to_owned()));
-                }
-                page.wrapped(segs, 2, Frame::None);
-                let others: Vec<String> = (p.others())
-                    .map(|(name, v)| format!("{name}: {}", v.text()))
-                    .collect();
-                if !others.is_empty() {
-                    page.wrapped(vec![meta(others.join(" · "))], 2, Frame::None);
-                }
-            }
-            if list.left_out() > 0 {
-                let more = left_out_text(list.left_out(), "more", "more");
-                say(page, more, Role::Meta);
-            }
-        }
-        Err(why) => say(page, why, Role::Meta),
-    }
-}
-
-/// The projects on a page too narrow for a sidebar.
-pub(super) fn projects_inline(page: &mut Page, projects: Fetched<'_, Capped<InProject>>) {
-    // Said once loaded, or once it failed; while it loads, nothing.
-    #[expect(clippy::disallowed_methods, reason = "a failure is said in its row")]
-    let list = match projects.text("the projects") {
-        Ok(list) => list,
-        Err(why) if why.starts_with("Loading") => return,
-        Err(why) => {
-            // A missing scope's words start with what it guards: Projects.
-            let why = why
-                .strip_prefix("Projects: ")
-                .map_or(why.clone(), str::to_owned);
-            return inline(page, "Projects", vec![meta(why)]);
-        }
-    };
-    let mut segs = Vec::new();
-    for p in list {
-        sep(&mut segs, ", ");
-        segs.push(link_seg(page, p.title.clone(), p.url.clone(), Role::Link));
-        let said: Vec<String> = (p.status().map(str::to_owned).into_iter())
-            .chain(p.others().map(|(name, v)| format!("{name}: {}", v.text())))
-            .collect();
-        if !said.is_empty() {
-            segs.push(meta(format!(" ({})", said.join(" · "))));
-        }
-    }
-    inline(page, "Projects", segs);
-}
-
-/// `Heading: ` then `segs`, wrapped under it: a sidebar's section on a
-/// page too narrow for one.
-fn inline(page: &mut Page, heading: &str, segs: Vec<Seg>) {
-    if segs.is_empty() {
-        return;
-    }
-    hanging(page, meta(format!("{heading}: ")), segs, Frame::None);
-}
-
-/// A pull request's sidebar on a narrow page: its reviewers, and the
-/// issues it closes.
-pub(super) fn pr_inline(page: &mut Page, icons: Icons, pr: &PrRef, d: &PrDetail, a: &PrActivity) {
-    let mut segs = Vec::new();
-    for l in a.latest.iter().filter(|l| l.author != d.author) {
-        sep(&mut segs, " · ");
-        let ((mark, role), ..) = review_said(l.state);
-        segs.push(Seg::new(format!("{mark} "), role));
-        segs.push(login_seg(page, &l.author, Role::Link));
-        if stale(l, &d.head_oid) {
-            segs.push(meta(" (before the last push)"));
-        }
-    }
-    for r in &a.requested {
-        sep(&mut segs, " · ");
-        let (name, target) = reviewer_link(&r.who);
-        segs.push(Seg::new("● ", Role::Accent));
-        segs.push(link_seg(page, name, target, Role::Link));
-        segs.push(meta(if r.code_owner {
-            " asked (code owner)"
-        } else {
-            " asked"
-        }));
-    }
-    inline(page, "Reviewers", segs);
-    let mut closes = Vec::new();
-    for l in &a.closing {
-        sep(&mut closes, ", ");
-        closes.extend(linked_segs(page, icons, &pr.repo, l));
-    }
-    inline(page, "Closes", closes);
-    if let Some(oid) = &a.merge_commit {
-        let sha = sha_seg(page, &pr.repo, oid, Role::Link);
-        inline(page, "Merge commit", vec![sha]);
-    }
-}
-
-/// An issue's place among others on a narrow page.
-pub(super) fn relations_inline(page: &mut Page, icons: Icons, d: &IssueDetail) {
-    if let Some(t) = &d.issue_type {
-        inline(page, "Type", vec![chip(t, Bg::SecondaryContainer)]);
-    }
-    if let Some(parent) = &d.parent {
-        let segs = linked_segs(page, icons, &d.repo, parent);
-        inline(page, "Parent", segs);
-    }
-    if let Some(p) = d.progress {
-        let mut segs = vec![meta(format!("{} of {} done", p.done, p.total))];
-        for l in &d.sub_issues {
-            segs.push(meta(" · "));
-            segs.extend(linked_segs(page, icons, &d.repo, l));
-        }
-        inline(page, "Sub-issues", segs);
-    }
-    for (name, list) in [("Blocked by", &d.blocked_by), ("Blocking", &d.blocking)] {
-        if list.is_empty() {
-            continue;
-        }
-        let mut segs = Vec::new();
-        for l in list {
-            sep(&mut segs, ", ");
-            segs.extend(linked_segs(page, icons, &d.repo, l));
-        }
-        if list.left_out() > 0 {
-            segs.push(meta(format!(" and {} more", list.left_out())));
-        }
-        inline(page, name, segs);
-    }
-    let mut dev = Vec::new();
-    for l in &d.closed_by {
-        sep(&mut dev, ", ");
-        dev.extend(linked_segs(page, icons, &d.repo, l));
-    }
-    for b in &d.branches {
-        sep(&mut dev, ", ");
-        dev.push(meta("⌥ "));
-        dev.push(branch_seg(page, &d.repo, b, Role::Link));
-    }
-    inline(page, "Development", dev);
 }
 
 #[cfg(test)]

@@ -49,9 +49,7 @@ impl Family for Page {
     }
 
     fn needs(&self) -> Vec<DataKey> {
-        // The inbox lists the invitations sent to you first.
-        let invited = matches!(self, Notifications { .. }).then_some(DataKey::Invitations);
-        invited.into_iter().chain(self.paged()).collect()
+        self.paged().into_iter().collect()
     }
 
     fn paged(&self) -> Option<DataKey> {
@@ -121,8 +119,7 @@ impl Family for Page {
                 pages::search(page, *kind, query, results, cx.icons, cx.keys, now);
             }
             Notifications { query } => {
-                let invited = b.state.picked(&DataKey::Invitations);
-                pages::notifications(page, query, b.list(self.paged()), invited, cx);
+                pages::notifications(page, query, b.list(self.paged()), cx);
             }
         }
     }

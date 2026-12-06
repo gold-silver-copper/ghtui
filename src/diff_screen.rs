@@ -157,19 +157,45 @@ pub struct DiffPrefs {
     pub wrap: bool,
 }
 
+/// The view's toggles, and what each one's hint offers while it's off,
+/// then on.
+const TOGGLES: [(Action, &str, &str); 5] = [
+    (Action::ToggleSplit, "split", "unified"),
+    (Action::BySyntax, "syntax", "lines"),
+    (Action::WrapLines, "wrap", "unwrap"),
+    (Action::IgnoreWhitespace, "no-ws", "ws"),
+    (Action::ToggleTree, "tree", "hide tree"),
+];
+
 impl DiffPrefs {
-    /// How diffs are compared, for the status bar.
+    /// Each toggle and what it would do now, in a diff shown `split` or not.
+    pub fn toggles(self, split: bool) -> impl Iterator<Item = (Action, &'static str)> {
+        TOGGLES.into_iter().map(move |(toggle, off, on)| {
+            let is_on = match toggle {
+                Action::ToggleSplit => split,
+                Action::BySyntax => self.by_syntax,
+                Action::WrapLines => self.wrap,
+                Action::IgnoreWhitespace => self.ignore_whitespace,
+                _ => self.tree_visible,
+            };
+            (toggle, if is_on { on } else { off })
+        })
+    }
+
+    /// Compact summary of active diff view modes, for the status bar.
     pub fn label(&self) -> String {
-        let by = if self.by_syntax {
-            "By syntax"
-        } else {
-            "By lines"
-        };
-        if self.ignore_whitespace {
-            format!("{by}, ignoring whitespace")
-        } else {
-            by.to_owned()
+        let mut parts = Vec::new();
+        if let Some(split) = self.split_override {
+            parts.push(if split { "split" } else { "unified" });
         }
+        parts.push(if self.by_syntax { "syntax" } else { "lines" });
+        if self.wrap {
+            parts.push("wrap");
+        }
+        if self.ignore_whitespace {
+            parts.push("no-ws");
+        }
+        parts.join(" · ")
     }
 
     /// What a new diff screen `width` wide starts with.
@@ -1329,13 +1355,8 @@ pub(crate) fn on_job(state: &mut State, of: &DiffOf, msg: JobMsg) -> Cmds {
             change(state, of, |d| d.set_files(*files));
         }
         JobMsg::File(index, file) => {
-            // A conflict already resolved shows as it is.
-            let resolved = crate::conflicts::as_resolved(state, of, index);
             if let Some(diff) = state.diffs.get_mut(of) {
-                match resolved {
-                    Some((meta, now)) => diff.set_change(index, meta, Arc::new(now)),
-                    None => diff.set_file(index, file),
-                }
+                diff.set_file(index, file);
             }
         }
         JobMsg::Moves(moves) => {
@@ -1457,7 +1478,6 @@ pub(crate) fn update(state: &mut State, of: &DiffOf, msg: DiffMsg) -> Cmds {
                 state.error(format!("Couldn't load review threads: {err}"));
             }
             edit(state, of, |i| i.threads.finish(result));
-            crate::live::threads_loaded(state, &pr);
         }
         DiffMsg::PatchesLoaded(Ok(patches)) => {
             let commentable = |f: PatchFile| Some((f.filename, Commentable::from_patch(&f.patch?)));

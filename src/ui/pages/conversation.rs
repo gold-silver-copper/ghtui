@@ -79,14 +79,14 @@ impl<'a> Conversation<'a> {
         let who = login_seg(page, author, Role::Strong);
         let ago = time::ago_iso(when, self.now);
         let right = Vec::from_iter(chip);
-        page.box_top(vec![who, meta(format!(" {verb} {ago}"))], right);
-        if body.trim().is_empty() {
-            empty_row(page, "No description provided.");
-        } else {
-            markdown::render(page, body, Some(&self.base), Frame::Body);
-        }
-        reaction_chips(page, reactions);
-        page.box_bottom();
+        page.boxed(vec![who, meta(format!(" {verb} {ago}"))], right, |page| {
+            if body.trim().is_empty() {
+                empty_row(page, "No description provided.");
+            } else {
+                markdown::render(page, body, Some(&self.base), Frame::Body);
+            }
+            reaction_chips(page, reactions);
+        });
         // The whole comment is a row: Enter quote-replies, as GitHub's `r` does.
         let quote = page.link(Link::Quote {
             author: author.to_owned(),
@@ -141,13 +141,17 @@ impl<'a> Conversation<'a> {
         item(page, fold, |page, link| {
             let who = login_seg(page, &c.author, Role::Strong);
             let ago = time::ago_iso(&c.created_at, self.now);
-            page.box_top(vec![who, meta(format!(" {verb} {ago}"))], Vec::new());
-            let segs = vec![
-                Seg::linked(format!("▸ {hidden}"), Role::Link, link),
-                meta(" · ↵ shows it"),
-            ];
-            body(page, segs);
-            page.box_bottom();
+            page.boxed(
+                vec![who, meta(format!(" {verb} {ago}"))],
+                Vec::new(),
+                |page| {
+                    let segs = vec![
+                        Seg::linked(format!("▸ {hidden}"), Role::Link, link),
+                        meta(" · ↵ shows it"),
+                    ];
+                    body(page, segs);
+                },
+            );
         });
     }
 }
@@ -197,9 +201,13 @@ pub(super) fn add_comment(page: &mut Page, keys: Keys<'_>) {
 fn comment_box(page: &mut Page, title: &str, press: String) {
     connector(page);
     item(page, Link::Comment, |page, link| {
-        page.box_top(vec![Seg::linked(title, Role::Strong, link)], Vec::new());
-        body(page, vec![Seg::linked(press, Role::Meta, link)]);
-        page.box_bottom();
+        page.boxed(
+            vec![Seg::linked(title, Role::Strong, link)],
+            Vec::new(),
+            |page| {
+                body(page, vec![Seg::linked(press, Role::Meta, link)]);
+            },
+        );
     });
 }
 
@@ -276,6 +284,44 @@ pub(super) fn milestone_aside(page: &mut Page, repo: &RepoId, m: Option<&Milesto
     }
 }
 
+/// Compact one-line metadata for narrow terminals (without a sidebar).
+pub(super) fn inline_meta(
+    page: &mut Page,
+    repo: &RepoId,
+    assignees: &[String],
+    milestone: Option<&MilestoneRef>,
+    issue_type: Option<&str>,
+    lbls: Option<&Capped<Label>>,
+) {
+    let mut segs = Vec::new();
+    if !assignees.is_empty() {
+        segs.push(meta("Assignees: "));
+        for (i, login) in assignees.iter().enumerate() {
+            if i > 0 {
+                segs.push(meta(", "));
+            }
+            segs.push(login_seg(page, login, Role::Body));
+        }
+        segs.push(meta("  "));
+    }
+    if let Some(m) = milestone {
+        segs.push(meta("Milestone: "));
+        let target = format!("{}/milestone/{}", url::repo(repo), m.number);
+        segs.push(link_seg(page, m.title.clone(), target, Role::Link));
+        segs.push(meta("  "));
+    }
+    if let Some(t) = issue_type {
+        segs.push(chip(t, Bg::SecondaryContainer));
+        segs.push(meta("  "));
+    }
+    if let Some(l) = lbls {
+        labels(&mut segs, l);
+    }
+    if !segs.is_empty() {
+        page.wrapped(segs, 0, Frame::None);
+    }
+}
+
 pub(super) fn label_list(page: &mut Page, l: &Capped<Label>) {
     aside_heading(page, "Labels");
     if l.is_empty() {
@@ -293,25 +339,19 @@ fn numbered_title(page: &mut Page, title: &str, number: u64) {
     page.wrapped(segs, 0, Frame::None);
 }
 
-pub fn issue(
-    page: &mut Page,
-    d: &IssueDetail,
-    projects: Fetched<'_, Capped<crate::api::project::InProject>>,
-    marks: Marks<'_>,
-    cx: PageCtx<'_>,
-) {
+pub fn issue(page: &mut Page, d: &IssueDetail, marks: Marks<'_>, cx: PageCtx<'_>) {
     let PageCtx { icons, keys, now } = cx;
     let participants = unique(std::iter::once(&d.author).chain(d.comments().map(|c| &c.author)));
-    let aside = page.build_aside(|a| {
+    let sidebar = |a: &mut Page| {
         assignees(a, &d.assignees);
         label_list(a, &d.labels);
         milestone_aside(a, &d.repo, d.milestone.as_ref());
         timeline::relations_aside(a, icons, d);
-        timeline::projects_aside(a, projects);
         // Found in its comments: its earlier ones weren't loaded.
         let others = (d.timeline.left_out() > 0).then_some("and maybe others, earlier on GitHub");
         people(a, "Participants", &participants, others, "");
-    });
+    };
+    let aside = page.build_aside(sidebar);
     numbered_title(page, &d.title, d.number);
     let author = login_seg(page, &d.author, Role::Strong);
     let mut segs = vec![
@@ -332,27 +372,17 @@ pub fn issue(
         segs.push(Seg::new("  ", Role::Body));
         segs.push(chip(locked_said(locked), Bg::TertiaryContainer));
     }
-    if !aside {
-        labels(&mut segs, &d.labels);
-        if let Some(m) = &d.milestone {
-            let target = format!("{}/milestone/{}", url::repo(&d.repo), m.number);
-            segs.push(meta("  "));
-            segs.push(link_seg(page, format!("◷ {}", m.title), target, Role::Link));
-        }
-    }
     page.wrapped(segs, 0, Frame::None);
-    if aside || d.assignees.is_empty() {
-        page.rule(0, Frame::None);
-    }
-    if !aside && !d.assignees.is_empty() {
-        let mut segs = vec![meta("Assignees: ")];
-        segs.extend(login_list(page, ", ", &d.assignees));
-        more_chips(&mut segs, &d.assignees);
-        page.line(segs);
-    }
+    page.rule(0, Frame::None);
     if !aside {
-        timeline::relations_inline(page, icons, d);
-        timeline::projects_inline(page, projects);
+        inline_meta(
+            page,
+            &d.repo,
+            &d.assignees,
+            d.milestone.as_ref(),
+            d.issue_type.as_deref(),
+            Some(&d.labels),
+        );
     }
     let talk = Conversation::new(&d.repo, "HEAD", &d.author, now, marks.unfolded);
     let reactions = &d.editable.reactions;

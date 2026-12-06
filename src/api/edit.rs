@@ -3,17 +3,19 @@
 //! assignees, reviewers, milestone, an issue's type). Each edit is an [`Edit`], sent as a
 //! [`Change::Edit`](crate::api::change::Change::Edit) by [`GitHub::edit`].
 
-use crate::schema::schema;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
-use crate::api::change::{IdVariablesFields, mutations};
+use crate::api::browse::wire::Counted;
 use crate::api::client::{ApiError, GitHub};
 use crate::api::model::{Capped, NodeId, RepoId, count};
-use crate::api::queries::{NumberVariables, NumberVariablesFields, fragments, nodes};
+use crate::api::queries::Total;
+use crate::api::raw;
 
 words! {
     /// One of GitHub's eight reactions, in the order GitHub shows them.
-    #[derive(cynic::Enum, Hash)]
+    #[derive(serde::Serialize, serde::Deserialize, Hash)]
+    #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
     pub enum ReactionContent {
         pub fn emoji,
         /// Its name, as GitHub's reaction picker labels it.
@@ -179,8 +181,8 @@ pub struct Requested {
 }
 
 /// The node IDs of `list`.
-fn ids(list: &[Named]) -> Vec<cynic::Id> {
-    list.iter().map(|n| n.id.gql()).collect()
+fn ids(list: &[Named]) -> Vec<&NodeId> {
+    list.iter().map(|n| &n.id).collect()
 }
 
 impl GitHub {
@@ -188,55 +190,51 @@ impl GitHub {
     pub async fn edit(&self, edit: &Edit) -> Result<(), ApiError> {
         match edit {
             Edit::Body { of, id, body } => {
-                let vars = BodyVariables {
-                    id: id.gql(),
-                    body: body.clone(),
+                let q = match of {
+                    Written::Issue => raw::UPDATE_ISSUE_BODY,
+                    Written::Pr => raw::UPDATE_PR_BODY,
+                    Written::IssueComment => raw::UPDATE_ISSUE_COMMENT,
+                    Written::ReviewComment => raw::UPDATE_REVIEW_COMMENT,
+                    Written::Review => raw::UPDATE_REVIEW,
                 };
-                match of {
-                    Written::Issue => self.run::<UpdateIssueBody, _>(vars).await,
-                    Written::Pr => self.run::<UpdatePrBody, _>(vars).await,
-                    Written::IssueComment => self.run::<UpdateIssueComment, _>(vars).await,
-                    Written::ReviewComment => self.run::<UpdateReviewComment, _>(vars).await,
-                    Written::Review => self.run::<UpdateReview, _>(vars).await,
-                }
+                self.mutate_json(q, json!({ "id": id, "body": body })).await
             }
-            Edit::Delete { of, id } => match of {
-                Written::ReviewComment => self.run_on::<DeleteReviewComment>(id).await,
-                Written::Review => self.run_on::<DeleteReview>(id).await,
-                _ => self.run_on::<DeleteIssueComment>(id).await,
-            },
-            Edit::Title { pr, id, title } => {
-                let vars = TitleVariables {
-                    id: id.gql(),
-                    title: title.clone(),
+            Edit::Delete { of, id } => {
+                let q = match of {
+                    Written::ReviewComment => raw::DELETE_REVIEW_COMMENT,
+                    Written::Review => raw::DELETE_REVIEW,
+                    _ => raw::DELETE_ISSUE_COMMENT,
                 };
-                if *pr {
-                    self.run::<UpdatePrTitle, _>(vars).await
+                self.mutate_id(q, id).await
+            }
+            Edit::Title { pr, id, title } => {
+                let q = if *pr {
+                    raw::UPDATE_PR_TITLE
                 } else {
-                    self.run::<UpdateIssueTitle, _>(vars).await
-                }
+                    raw::UPDATE_ISSUE_TITLE
+                };
+                self.mutate_json(q, json!({ "id": id, "title": title }))
+                    .await
             }
             Edit::React {
                 subject,
                 content,
                 on,
             } => {
-                let vars = ReactVariables {
-                    subject: subject.gql(),
-                    content: *content,
-                };
-                if *on {
-                    self.run::<AddReaction, _>(vars).await
+                let q = if *on {
+                    raw::ADD_REACTION
                 } else {
-                    self.run::<RemoveReaction, _>(vars).await
-                }
+                    raw::REMOVE_REACTION
+                };
+                self.mutate_json(q, json!({ "subject": subject, "content": content }))
+                    .await
             }
             Edit::Labels {
                 subject,
                 add,
                 remove,
             } => {
-                self.add_remove::<AddLabels, RemoveLabels>(subject, add, remove)
+                self.add_remove(raw::ADD_LABELS, raw::REMOVE_LABELS, subject, add, remove)
                     .await
             }
             Edit::Assignees {
@@ -244,8 +242,14 @@ impl GitHub {
                 add,
                 remove,
             } => {
-                self.add_remove::<AddAssignees, RemoveAssignees>(subject, add, remove)
-                    .await
+                self.add_remove(
+                    raw::ADD_ASSIGNEES,
+                    raw::REMOVE_ASSIGNEES,
+                    subject,
+                    add,
+                    remove,
+                )
+                .await
             }
             Edit::Reviewers {
                 pr,
@@ -253,62 +257,55 @@ impl GitHub {
                 teams,
                 bots,
             } => {
-                self.run::<RequestReviews, _>(ReviewersVariables {
-                    pr: pr.gql(),
-                    users: Some(ids(users)),
-                    teams: Some(ids(teams)),
-                    bots: Some(ids(bots)),
-                })
+                self.mutate_json(
+                    raw::REQUEST_REVIEWS,
+                    json!({
+                        "pr": pr,
+                        "users": ids(users),
+                        "teams": ids(teams),
+                        "bots": ids(bots),
+                    }),
+                )
                 .await
             }
             Edit::Milestone { pr, id, milestone } => {
-                let vars = MilestoneVariables {
-                    id: id.gql(),
-                    milestone: milestone.as_ref().map(|m| m.id.gql()),
-                };
-                if *pr {
-                    self.run::<SetPrMilestone, _>(vars).await
+                let q = if *pr {
+                    raw::SET_PR_MILESTONE
                 } else {
-                    self.run::<SetIssueMilestone, _>(vars).await
-                }
+                    raw::SET_ISSUE_MILESTONE
+                };
+                let milestone = milestone.as_ref().map(|m| &m.id);
+                self.mutate_json(q, json!({ "id": id, "milestone": milestone }))
+                    .await
             }
             Edit::IssueType { issue, issue_type } => {
-                self.run::<SetIssueType, _>(IssueTypeVariables {
-                    issue: issue.gql(),
-                    issue_type: issue_type.as_ref().map(|t| t.id.gql()),
-                })
+                let issue_type = issue_type.as_ref().map(|t| &t.id);
+                self.mutate_json(
+                    raw::SET_ISSUE_TYPE,
+                    json!({ "issue": issue, "issueType": issue_type }),
+                )
                 .await
             }
         }
     }
 
-    /// Adds `add` to what `subject` has with `A`, and takes `remove` off
-    /// with `R`; an empty list sends nothing.
-    async fn add_remove<A, R>(
+    /// Adds `add` to what `subject` has with `add_q`, and takes `remove`
+    /// off with `remove_q`; an empty list sends nothing.
+    async fn add_remove(
         &self,
+        add_q: &str,
+        remove_q: &str,
         subject: &NodeId,
         add: &[Named],
         remove: &[Named],
-    ) -> Result<(), ApiError>
-    where
-        A: cynic::MutationBuilder<AddVariables> + serde::de::DeserializeOwned,
-        R: cynic::MutationBuilder<RemoveVariables> + serde::de::DeserializeOwned,
-    {
+    ) -> Result<(), ApiError> {
         if !add.is_empty() {
-            let ids = Some(ids(add));
-            self.run::<A, _>(AddVariables {
-                subject: subject.gql(),
-                ids,
-            })
-            .await?;
+            self.mutate_json(add_q, json!({ "subject": subject, "ids": ids(add) }))
+                .await?;
         }
         if !remove.is_empty() {
-            let ids = ids(remove);
-            self.run::<R, _>(RemoveVariables {
-                subject: subject.gql(),
-                ids,
-            })
-            .await?;
+            self.mutate_json(remove_q, json!({ "subject": subject, "ids": ids(remove) }))
+                .await?;
         }
         Ok(())
     }
@@ -316,24 +313,26 @@ impl GitHub {
     /// Issue or pull request `number`'s sidebar, and what its repository
     /// offers to put there. Not cached: it's read when a picker opens.
     pub async fn sidebar(&self, repo: &RepoId, number: u64) -> Result<Sidebar, ApiError> {
-        use cynic::QueryBuilder;
         let subject = format!("{repo}#{number}");
-        let op = SidebarQuery::build(NumberVariables {
-            owner: repo.owner.to_string(),
-            name: repo.name.to_string(),
-            number: i32::try_from(number).map_err(|_| ApiError::NotFound(subject.clone()))?,
-        });
-        let (mut sidebar, org) = self
-            .find(op, subject, |q| q.repository?.into_sidebar())
+        let vars = json!({ "owner": repo.owner, "name": repo.name, "number": number });
+        let wire: wire_sidebar::Repo = self
+            .graphql_json(raw::SIDEBAR, vars, &subject, "/repository")
             .await?;
+        let (mut sidebar, org) = wire.into_sidebar().ok_or(ApiError::NotFound(subject))?;
         // Asked apart: a token that can't read the organization fails
         // only this.
         if let Some(org) = org {
-            let op = TeamsQuery::build(TeamsVariables { org: org.clone() });
-            let teams = self.find(op, &org, |q| {
-                Some(q.organization?.teams.into_capped(Named::from))
-            });
-            sidebar.teams = Some(teams.await.map_err(|err| err.to_string()));
+            let teams = self
+                .graphql_json::<Counted<wire_sidebar::WireNamed>>(
+                    raw::ORG_TEAMS,
+                    json!({ "org": org }),
+                    &org,
+                    "/organization/teams",
+                )
+                .await
+                .map(|t| t.into_capped(|n| Some(n.into())))
+                .map_err(|err| err.to_string());
+            sidebar.teams = Some(teams);
         }
         Ok(sidebar)
     }
@@ -341,17 +340,12 @@ impl GitHub {
 
 // ---- reactions and permissions, as pages read them ---------------------------
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "ReactionGroup")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireReactionGroup {
     pub content: ReactionContent,
     pub viewer_has_reacted: bool,
-    pub reactors: ReactorCount,
-}
-
-fragments! {
-    total_count: i32;
-    ReactorCount = "ReactorConnection",
+    pub reactors: Total,
 }
 
 /// The reactions anyone gave, from GitHub's groups (which list all eight).
@@ -368,332 +362,188 @@ pub(crate) fn reactions(groups: Option<Vec<WireReactionGroup>>) -> Vec<Reaction>
 
 // ---- the sidebar --------------------------------------------------------------
 
-fragments! {
-    root "Query" repository(owner, name);
-    SidebarQuery("NumberVariables") => SidebarRepo,
-}
+mod wire_sidebar {
+    use serde::Deserialize;
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Repository", variables = "NumberVariables")]
-pub struct SidebarRepo {
-    #[arguments(number: $number)]
-    pub issue_or_pull_request: Option<SidebarOf>,
-    #[arguments(first: 100)]
-    pub labels: Option<LabelNames>,
-    #[arguments(first: 100)]
-    pub assignable_users: UserNames,
-    #[arguments(first: 100, states: [OPEN])]
-    pub milestones: Option<MilestoneNames>,
-    #[arguments(first: 100)]
-    pub issue_types: Option<IssueTypeNames>,
-    pub owner: SidebarOwner,
-}
+    use super::{Named, Requested, Sidebar};
+    use crate::api::browse::wire::Counted;
+    use crate::api::model::{Capped, NodeId};
 
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "IssueOrPullRequest")]
-pub enum SidebarOf {
-    Issue(SidebarIssue),
-    PullRequest(SidebarPr),
-    #[cynic(fallback)]
-    Other,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Issue")]
-pub struct SidebarIssue {
-    #[arguments(first: 100)]
-    pub labels: Option<LabelNames>,
-    #[arguments(first: 100)]
-    pub assignees: UserNames,
-    pub milestone: Option<MilestoneNamed>,
-    pub issue_type: Option<IssueTypeNamed>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequest")]
-pub struct SidebarPr {
-    #[arguments(first: 100)]
-    pub labels: Option<LabelNames>,
-    #[arguments(first: 100)]
-    pub assignees: UserNames,
-    pub milestone: Option<MilestoneNamed>,
-    #[arguments(first: 100)]
-    pub review_requests: Option<RequestNames>,
-    pub author: Option<crate::api::queries::Actor>,
-}
-
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "RepositoryOwner")]
-pub enum SidebarOwner {
-    Organization(crate::api::browse::OrgLogin),
-    #[cynic(fallback)]
-    Other,
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct TeamsVariables {
-    pub org: String,
-}
-
-/// An organization's teams, for asking them for reviews.
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Query", variables = "TeamsVariables")]
-pub struct TeamsQuery {
-    #[arguments(login: $org)]
-    pub organization: Option<OrgTeams>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Organization")]
-pub struct OrgTeams {
-    #[arguments(first: 100)]
-    pub teams: TeamNames,
-}
-
-fragments! {
-    counted:
-    LabelNames = "LabelConnection" => LabelNamed,
-    UserNames = "UserConnection" => UserNamed,
-    MilestoneNames = "MilestoneConnection" => MilestoneNamed,
-    TeamNames = "TeamConnection" => TeamNamed,
-    RequestNames = "ReviewRequestConnection" => RequestNamed,
-    IssueTypeNames = "IssueTypeConnection" => IssueTypeOption,
-}
-
-/// One of a repository's issue types, and whether it's turned on.
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "IssueType")]
-pub struct IssueTypeOption {
-    pub id: cynic::Id,
-    pub name: String,
-    pub is_enabled: bool,
-}
-
-/// The types turned on, of all a repository has.
-fn issue_types(list: Option<IssueTypeNames>) -> Capped<Named> {
-    let Some(list) = list else { return Capped::default() };
-    let all = list.into_capped(|t| t);
-    let off = all.items.iter().filter(|t| !t.is_enabled).count() as u64;
-    let total = all.total().saturating_sub(off);
-    let on = (all.items.into_iter())
-        .filter(|t| t.is_enabled)
-        .map(|t| Named {
-            id: t.id.into(),
-            name: t.name,
-        });
-    Capped::new(on.collect(), total)
-}
-
-/// Node IDs and the names they go by, each a [`Named`].
-macro_rules! named {
-    ($($name:ident = $graphql:literal.$field:ident),* $(,)?) => {$(
-        #[derive(cynic::QueryFragment, Debug)]
-        #[cynic(graphql_type = $graphql)]
-        pub struct $name {
-            pub id: cynic::Id,
-            pub $field: String,
-        }
-
-        impl From<$name> for Named {
-            fn from(n: $name) -> Named {
-                Named {
-                    id: n.id.into(),
-                    name: n.$field,
-                }
-            }
-        }
-    )*};
-}
-
-named! {
-    LabelNamed = "Label".name,
-    UserNamed = "User".login,
-    BotNamed = "Bot".login,
-    MilestoneNamed = "Milestone".title,
-    IssueTypeNamed = "IssueType".name,
-    // `org/slug`.
-    TeamNamed = "Team".combined_slug,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "ReviewRequest")]
-pub struct RequestNamed {
-    pub requested_reviewer: Option<RequestedNamed>,
-}
-
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "RequestedReviewer")]
-pub enum RequestedNamed {
-    User(UserNamed),
-    Bot(BotNamed),
-    Team(TeamNamed),
-    #[cynic(fallback)]
-    Other,
-}
-
-fn label_names(list: Option<LabelNames>) -> Capped<Named> {
-    list.map_or_else(Capped::default, |l| l.into_capped(Named::from))
-}
-
-impl SidebarRepo {
-    /// The sidebar, and for a pull request in an organization's
-    /// repository, the organization, whose teams it may ask.
-    fn into_sidebar(self) -> Option<(Sidebar, Option<String>)> {
-        let (labels, assignees, milestone, requests, author, issue_type) = match self
-            .issue_or_pull_request?
-        {
-            SidebarOf::Issue(i) => (i.labels, i.assignees, i.milestone, None, None, i.issue_type),
-            SidebarOf::PullRequest(p) => (
-                p.labels,
-                p.assignees,
-                p.milestone,
-                p.review_requests,
-                Some(crate::api::model::author(p.author)),
-                None,
-            ),
-            SidebarOf::Other => return None,
-        };
-        let mut requested = Requested::default();
-        if let Some(r) = requests {
-            let mut shown = 0;
-            for asked in nodes(r.nodes).filter_map(|r| r.requested_reviewer) {
-                shown += 1;
-                match asked {
-                    RequestedNamed::User(u) => requested.users.push(u.into()),
-                    RequestedNamed::Bot(b) => requested.bots.push(b.into()),
-                    RequestedNamed::Team(t) => requested.teams.push(t.into()),
-                    // One GitHub's types don't cover (an enterprise team).
-                    RequestedNamed::Other => shown -= 1,
-                }
-            }
-            requested.left_out = count(r.total_count).saturating_sub(shown);
-        }
-        let org = match self.owner {
-            SidebarOwner::Organization(o) if author.is_some() => Some(o.login),
-            _ => None,
-        };
-        // A pull request has an author here, and no type.
-        let pr = author.is_some();
-        let sidebar = Sidebar {
-            labels: label_names(labels),
-            assignees: assignees.into_capped(Named::from),
-            milestone: milestone.map(Named::from),
-            requested,
-            author,
-            all_labels: label_names(self.labels),
-            users: self.assignable_users.into_capped(Named::from),
-            milestones: (self.milestones)
-                .map_or_else(Capped::default, |m| m.into_capped(Named::from)),
-            teams: None,
-            issue_types: if pr {
-                Capped::default()
-            } else {
-                issue_types(self.issue_types)
-            },
-            issue_type: issue_type.map(Named::from),
-        };
-        Some((sidebar, org))
+    #[derive(Deserialize)]
+    pub struct WireNamed {
+        pub id: NodeId,
+        #[serde(alias = "login", alias = "title", alias = "combinedSlug")]
+        pub name: String,
     }
-}
 
-// ---- mutations ------------------------------------------------------------------
+    impl From<WireNamed> for Named {
+        fn from(n: WireNamed) -> Self {
+            Named {
+                id: n.id,
+                name: n.name,
+            }
+        }
+    }
 
-// Results of mutations that only need to succeed.
-fragments! {
-    client_mutation_id: Option<String>;
-    UpdateIssuePayload = "UpdateIssuePayload",
-    UpdatePrPayload = "UpdatePullRequestPayload",
-    UpdateIssueCommentPayload = "UpdateIssueCommentPayload",
-    UpdateReviewCommentPayload = "UpdatePullRequestReviewCommentPayload",
-    DeleteIssueCommentPayload = "DeleteIssueCommentPayload",
-    DeleteReviewCommentPayload = "DeletePullRequestReviewCommentPayload",
-    UpdateReviewPayload = "UpdatePullRequestReviewPayload",
-    DeleteReviewPayload = "DeletePullRequestReviewPayload",
-    AddReactionPayload = "AddReactionPayload",
-    RemoveReactionPayload = "RemoveReactionPayload",
-    AddLabelsPayload = "AddLabelsToLabelablePayload",
-    RemoveLabelsPayload = "RemoveLabelsFromLabelablePayload",
-    AddAssigneesPayload = "AddAssigneesToAssignablePayload",
-    RemoveAssigneesPayload = "RemoveAssigneesFromAssignablePayload",
-    RequestReviewsPayload = "RequestReviewsPayload",
-    UpdateIssueTypePayload = "UpdateIssueIssueTypePayload",
-}
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct IssueTypeOption {
+        pub id: NodeId,
+        pub name: String,
+        pub is_enabled: bool,
+    }
 
-#[derive(cynic::QueryVariables, Debug)]
-pub struct BodyVariables {
-    pub id: cynic::Id,
-    pub body: String,
-}
+    #[derive(Deserialize)]
+    pub struct Actor {
+        pub login: String,
+    }
 
-#[derive(cynic::QueryVariables, Debug)]
-pub struct TitleVariables {
-    pub id: cynic::Id,
-    pub title: String,
-}
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Request {
+        pub requested_reviewer: Option<Reviewer>,
+    }
 
-#[derive(cynic::QueryVariables, Debug)]
-pub struct ReactVariables {
-    pub subject: cynic::Id,
-    pub content: ReactionContent,
-}
+    #[derive(Deserialize)]
+    #[serde(tag = "__typename")]
+    pub enum Reviewer {
+        User(WireNamed),
+        Bot(WireNamed),
+        Team(WireNamed),
+        #[serde(other)]
+        Other,
+    }
 
-/// Labels or assignees to add.
-#[derive(cynic::QueryVariables, Debug)]
-pub struct AddVariables {
-    pub subject: cynic::Id,
-    pub ids: Option<Vec<cynic::Id>>,
-}
+    #[derive(Deserialize)]
+    #[serde(tag = "__typename")]
+    pub enum Subject {
+        #[serde(rename_all = "camelCase")]
+        Issue {
+            labels: Option<Counted<WireNamed>>,
+            assignees: Counted<WireNamed>,
+            milestone: Option<WireNamed>,
+            issue_type: Option<WireNamed>,
+        },
+        #[serde(rename_all = "camelCase")]
+        PullRequest {
+            labels: Option<Counted<WireNamed>>,
+            assignees: Counted<WireNamed>,
+            milestone: Option<WireNamed>,
+            review_requests: Option<Counted<Request>>,
+            author: Option<Actor>,
+        },
+        #[serde(other)]
+        Other,
+    }
 
-/// Labels or assignees to remove.
-#[derive(cynic::QueryVariables, Debug)]
-pub struct RemoveVariables {
-    pub subject: cynic::Id,
-    pub ids: Vec<cynic::Id>,
-}
+    #[derive(Deserialize)]
+    #[serde(tag = "__typename")]
+    pub enum Owner {
+        Organization {
+            login: String,
+        },
+        #[serde(other)]
+        Other,
+    }
 
-#[derive(cynic::QueryVariables, Debug)]
-pub struct ReviewersVariables {
-    pub pr: cynic::Id,
-    pub users: Option<Vec<cynic::Id>>,
-    pub teams: Option<Vec<cynic::Id>>,
-    pub bots: Option<Vec<cynic::Id>>,
-}
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Repo {
+        pub issue_or_pull_request: Option<Subject>,
+        pub labels: Option<Counted<WireNamed>>,
+        pub assignable_users: Counted<WireNamed>,
+        pub milestones: Option<Counted<WireNamed>>,
+        pub issue_types: Option<Counted<IssueTypeOption>>,
+        pub owner: Owner,
+    }
 
-#[derive(cynic::QueryVariables, Debug)]
-pub struct MilestoneVariables {
-    pub id: cynic::Id,
-    /// `None` clears it: sent as null.
-    pub milestone: Option<cynic::Id>,
-}
+    fn named_list(list: Option<Counted<WireNamed>>) -> Capped<Named> {
+        list.map_or_else(Capped::default, |l| l.into_capped(|n| Some(n.into())))
+    }
 
-#[derive(cynic::QueryVariables, Debug)]
-pub struct IssueTypeVariables {
-    pub issue: cynic::Id,
-    /// `None` clears it: sent as null.
-    pub issue_type: Option<cynic::Id>,
-}
-
-mutations! {
-    UpdateIssueBody("BodyVariables") update_issue: UpdateIssuePayload { id: $id, body: $body }
-    UpdatePrBody("BodyVariables") update_pull_request: UpdatePrPayload { pullRequestId: $id, body: $body }
-    UpdateIssueComment("BodyVariables") update_issue_comment: UpdateIssueCommentPayload { id: $id, body: $body }
-    UpdateReviewComment("BodyVariables") update_pull_request_review_comment: UpdateReviewCommentPayload { pullRequestReviewCommentId: $id, body: $body }
-    DeleteIssueComment("IdVariables") delete_issue_comment: DeleteIssueCommentPayload { id: $id }
-    DeleteReviewComment("IdVariables") delete_pull_request_review_comment: DeleteReviewCommentPayload { id: $id }
-    /// A review's summary.
-    UpdateReview("BodyVariables") update_pull_request_review: UpdateReviewPayload { pullRequestReviewId: $id, body: $body }
-    /// Your pending review, thrown away with its comments.
-    DeleteReview("IdVariables") delete_pull_request_review: DeleteReviewPayload { pullRequestReviewId: $id }
-    UpdateIssueTitle("TitleVariables") update_issue: UpdateIssuePayload { id: $id, title: $title }
-    UpdatePrTitle("TitleVariables") update_pull_request: UpdatePrPayload { pullRequestId: $id, title: $title }
-    AddReaction("ReactVariables") add_reaction: AddReactionPayload { subjectId: $subject, content: $content }
-    RemoveReaction("ReactVariables") remove_reaction: RemoveReactionPayload { subjectId: $subject, content: $content }
-    AddLabels("AddVariables") add_labels_to_labelable: AddLabelsPayload { labelableId: $subject, labelIds: $ids }
-    RemoveLabels("RemoveVariables") remove_labels_from_labelable: RemoveLabelsPayload { labelableId: $subject, labelIds: $ids }
-    AddAssignees("AddVariables") add_assignees_to_assignable: AddAssigneesPayload { assignableId: $subject, assigneeIds: $ids }
-    RemoveAssignees("RemoveVariables") remove_assignees_from_assignable: RemoveAssigneesPayload { assignableId: $subject, assigneeIds: $ids }
-    RequestReviews("ReviewersVariables") request_reviews: RequestReviewsPayload { pullRequestId: $pr, userIds: $users, teamIds: $teams, botIds: $bots }
-    SetIssueMilestone("MilestoneVariables") update_issue: UpdateIssuePayload { id: $id, milestoneId: $milestone }
-    SetPrMilestone("MilestoneVariables") update_pull_request: UpdatePrPayload { pullRequestId: $id, milestoneId: $milestone }
-    SetIssueType("IssueTypeVariables") update_issue_issue_type: UpdateIssueTypePayload { issueId: $issue, issueTypeId: $issue_type }
+    impl Repo {
+        pub fn into_sidebar(self) -> Option<(Sidebar, Option<String>)> {
+            let (labels, assignees, milestone, requests, author, issue_type) =
+                match self.issue_or_pull_request? {
+                    Subject::Issue {
+                        labels,
+                        assignees,
+                        milestone,
+                        issue_type,
+                    } => (labels, assignees, milestone, None, None, issue_type),
+                    Subject::PullRequest {
+                        labels,
+                        assignees,
+                        milestone,
+                        review_requests,
+                        author,
+                    } => (
+                        labels,
+                        assignees,
+                        milestone,
+                        review_requests,
+                        Some(author.map_or_else(|| "ghost".to_owned(), |a| a.login)),
+                        None,
+                    ),
+                    Subject::Other => return None,
+                };
+            let mut requested = Requested::default();
+            if let Some(r) = requests {
+                let mut shown = 0u64;
+                for asked in r
+                    .nodes
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r.requested_reviewer)
+                {
+                    shown += 1;
+                    match asked {
+                        Reviewer::User(u) => requested.users.push(u.into()),
+                        Reviewer::Bot(b) => requested.bots.push(b.into()),
+                        Reviewer::Team(t) => requested.teams.push(t.into()),
+                        Reviewer::Other => shown -= 1,
+                    }
+                }
+                requested.left_out = r.total_count.saturating_sub(shown);
+            }
+            let pr = author.is_some();
+            let org = match self.owner {
+                Owner::Organization { login } if pr => Some(login),
+                _ => None,
+            };
+            let issue_types = if pr {
+                Capped::default()
+            } else if let Some(list) = self.issue_types {
+                let all = list.into_capped(Some);
+                let off = all.items.iter().filter(|t| !t.is_enabled).count() as u64;
+                let total = all.total().saturating_sub(off);
+                let on = all
+                    .items
+                    .into_iter()
+                    .filter(|t| t.is_enabled)
+                    .map(|t| Named {
+                        id: t.id,
+                        name: t.name,
+                    })
+                    .collect();
+                Capped::new(on, total)
+            } else {
+                Capped::default()
+            };
+            let sidebar = Sidebar {
+                labels: named_list(labels),
+                assignees: assignees.into_capped(|n| Some(n.into())),
+                milestone: milestone.map(Named::from),
+                requested,
+                author,
+                all_labels: named_list(self.labels),
+                users: self.assignable_users.into_capped(|n| Some(n.into())),
+                milestones: named_list(self.milestones),
+                teams: None,
+                issue_types,
+                issue_type: issue_type.map(Named::from),
+            };
+            Some((sidebar, org))
+        }
+    }
 }

@@ -63,11 +63,6 @@ pub enum Link {
     Asset(String),
     /// Something a pull request's review leads to.
     Review(ReviewLink),
-    /// A row of a repository's Settings tab ([`crate::settings`]).
-    Setting(crate::ui::pages::SettingLink),
-    /// A write queued for GitHub, by its place in the queue
-    /// ([`crate::offline`]).
-    Queued(u64),
 }
 
 /// What a row about a review does.
@@ -512,16 +507,23 @@ impl Page {
     }
 
     /// Opens a box: `╭─ title ──── right ─╮`.
-    pub fn box_top(&mut self, title: Vec<Seg>, right: Vec<Seg>) {
+    fn box_top(&mut self, title: Vec<Seg>, right: Vec<Seg>) {
         self.blank_before_box();
         self.add(Frame::Top, 0, title, right);
+    }
+
+    /// A box (`╭─ title ──── right ─╮` … `╰───╯`) around what `f` adds.
+    pub fn boxed(&mut self, title: Vec<Seg>, right: Vec<Seg>, f: impl FnOnce(&mut Page)) {
+        self.box_top(title, right);
+        f(self);
+        self.box_bottom();
     }
 
     pub fn box_rule(&mut self) {
         self.add(Frame::Rule, 0, Vec::new(), Vec::new());
     }
 
-    pub fn box_bottom(&mut self) {
+    fn box_bottom(&mut self) {
         // No empty line just inside the bottom edge.
         while self
             .lines

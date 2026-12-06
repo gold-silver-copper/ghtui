@@ -95,7 +95,7 @@ fn versions() -> impl Strategy<Value = (String, String)> {
     })
 }
 
-#[expect(clippy::unwrap_used, reason = "a fixture's IDs are 40 hex digits")]
+#[allow(clippy::unwrap_used, reason = "a fixture's IDs are 40 hex digits")]
 fn modified(path: &str) -> ChangedFile {
     ChangedFile {
         status: FileStatus::Modified,

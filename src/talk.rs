@@ -23,13 +23,12 @@ pub struct Talk {
 
 /// What a conversation marks: what came in on the pull request watched
 /// since you started looking, the reviews you unfolded, and who you are.
-pub fn marks<'a>(state: &'a State, pr: Option<&PrRef>, lines: &'a LinesAt<'a>) -> Marks<'a> {
+pub fn marks<'a>(state: &'a State, _pr: Option<&PrRef>, lines: &'a LinesAt<'a>) -> Marks<'a> {
     let none = Marks::none();
-    let watch = pr.and_then(|pr| crate::live::fresh(state, pr));
     Marks {
-        comments: watch.map_or(none.comments, |w| &w.new_comments),
-        reviews: watch.map_or(none.reviews, |w| &w.new_reviews),
-        threads: watch.map_or(none.threads, |w| &w.new_threads),
+        comments: none.comments,
+        reviews: none.reviews,
+        threads: none.threads,
         unfolded: &state.talk.unfolded,
         viewer: state.viewer.as_deref(),
         lines,

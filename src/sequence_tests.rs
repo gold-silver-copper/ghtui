@@ -250,7 +250,7 @@ fn apply(state: &mut State, model: &mut Model, event: &Event) {
             let start = end.saturating_sub(u64::from(*overlap));
             let data = page(route, start, *len, FRESH + model.counter, *next);
             model.ends.insert(key.clone(), start + u64::from(*len));
-            update(state, Msg::FetchedMore(key, after, Ok(data), None));
+            update(state, Msg::FetchedMore(key, after, Ok(data)));
         }
         Event::Fail(route) => {
             let key = key_of(&routes[*route]);

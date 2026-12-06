@@ -72,7 +72,7 @@ impl CommitComment {
 pub(crate) struct Wire {
     id: u64,
     node_id: String,
-    user: Option<crate::api::browse::UserLogin>,
+    user: Option<crate::api::browse::Actor>,
     body: String,
     created_at: String,
     path: Option<String>,

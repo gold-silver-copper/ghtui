@@ -16,7 +16,6 @@ pub mod assets;
 use std::borrow::Cow;
 
 use crate::api::browse::{BranchInfo, Release, Results, TagInfo};
-use crate::api::housekeeping::RefKind;
 use crate::api::model::RepoId;
 use crate::api::release::{Made, NewRelease, Notes, TagLook};
 use crate::create::templates;
@@ -26,7 +25,6 @@ use crate::ui::page::{Link, Page};
 use crate::ui::pages::{Mark, TextBox, WriteFormView};
 
 use crate::data::DataKey;
-use crate::follow::{Expectation, Shown};
 use crate::forms::Answer;
 use crate::forms::{Fields, filling, form_row, say};
 use crate::keymap::Action;
@@ -186,80 +184,6 @@ pub struct Delete {
 pub struct DeleteTag {
     pub repo: RepoId,
     pub tag: String,
-}
-
-/// What a release's page, or the releases, show once GitHub has a change.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Expected {
-    /// A published release's page.
-    Release(RepoId, String),
-    /// A release's page, as it was edited.
-    Edited {
-        repo: RepoId,
-        tag: String,
-        name: String,
-        notes: String,
-        prerelease: bool,
-    },
-    /// A release no longer among the releases.
-    ReleaseGone(RepoId, String),
-    /// A release's page with its asset `name` (or without it).
-    Asset {
-        repo: RepoId,
-        tag: String,
-        name: String,
-        there: bool,
-    },
-    /// A draft among the releases.
-    Draft(RepoId, String),
-}
-
-impl Expectation for Expected {
-    fn waiting(&self) -> &'static str {
-        match self {
-            Expected::Release(..) | Expected::Draft(..) | Expected::Edited { .. } => {
-                "Waiting for GitHub to show the release"
-            }
-            Expected::ReleaseGone(..) => "Waiting for GitHub to show the release gone",
-            Expected::Asset { there: true, .. } => "Waiting for GitHub to show the asset",
-            Expected::Asset { .. } => "Waiting for GitHub to show the asset gone",
-        }
-    }
-
-    fn shown(&self, state: &State, _: &Route) -> Shown {
-        let release = |repo: &RepoId, tag: &String| {
-            state.picked::<Release>(&DataKey::Release(repo.clone(), tag.clone()))
-        };
-        let releases =
-            |repo: &RepoId| state.picked::<Results<Release>>(&DataKey::Releases(repo.clone()));
-        match self {
-            Expected::Release(repo, tag) => release(repo, tag).is_some(),
-            Expected::Edited {
-                repo,
-                tag,
-                name,
-                notes,
-                prerelease,
-            } => release(repo, tag).is_some_and(|r| {
-                r.name == *name
-                    && r.prerelease == *prerelease
-                    && r.notes.as_deref().unwrap_or_default().trim() == notes.trim()
-            }),
-            Expected::ReleaseGone(repo, tag) => {
-                releases(repo).is_some_and(|r| r.items.iter().all(|r| r.tag != *tag))
-            }
-            Expected::Asset {
-                repo,
-                tag,
-                name,
-                there,
-            } => assets::shows(state, repo, tag, name, *there),
-            Expected::Draft(repo, tag) => {
-                releases(repo).is_some_and(|r| r.items.iter().any(|r| r.tag == *tag && r.draft))
-            }
-        }
-        .into()
-    }
 }
 
 /// The release form on screen: its page, its repository, and the form
@@ -458,8 +382,9 @@ pub(crate) fn page(repo: RepoId, tag: String) -> Route {
 /// The repository a form's page is of.
 fn form_repo(route: &Route) -> Option<&RepoId> {
     match route {
-        Route::Releases(releases::NewRelease(repo))
-        | Route::Releases(releases::EditRelease { repo, .. }) => Some(repo),
+        Route::Releases(releases::NewRelease(repo) | releases::EditRelease { repo, .. }) => {
+            Some(repo)
+        }
         _ => None,
     }
 }
@@ -788,7 +713,12 @@ impl Job for DeleteTag {
     type Out = ();
 
     async fn run(&self, cx: &Cx) -> Result<(), Failure> {
-        let deleted = cx.gh.delete_ref(&self.repo, RefKind::Tag, &self.tag);
+        let encoded = crate::ui::pages::url::encode_path(&self.tag);
+        let path = format!(
+            "/repos/{}/{}/git/refs/tags/{encoded}",
+            self.repo.owner, self.repo.name
+        );
+        let deleted = cx.gh.rest_write(http::Method::DELETE, &path, None);
         Ok(deleted.await?)
     }
 
@@ -828,38 +758,24 @@ impl Job for Save {
                 let form: Form = crate::forms::done(state, route);
                 let tag = made.tag_name;
                 let editing = form.editing.is_some();
-                let (page, what, said) = if made.draft {
-                    let said = format!("Saved a draft release of {tag}");
+                let (target, said) = if made.draft {
                     (
-                        Route::Releases(releases::Releases(repo.clone())),
-                        Expected::Draft(repo, tag),
-                        said,
+                        Route::Releases(releases::Releases(repo)),
+                        format!("Saved a draft release of {tag}"),
                     )
                 } else {
-                    let (name, notes) = templates::split(&form.text);
-                    let what = if editing {
-                        Expected::Edited {
-                            repo: repo.clone(),
-                            tag: tag.clone(),
-                            name: if name.is_empty() { tag.clone() } else { name },
-                            notes,
-                            prerelease: form.prerelease,
-                        }
-                    } else {
-                        Expected::Release(repo.clone(), tag.clone())
-                    };
                     let said = if editing {
                         format!("Updated {tag}")
                     } else {
                         format!("Published {tag}")
                     };
-                    (page(repo, tag), what, said)
+                    (page(repo, tag), said)
                 };
                 state.info(said);
                 if state.route() != Some(route) {
                     return Cmds::new();
                 }
-                crate::follow::replace(state, page, what)
+                state.replace(target, true, None)
             }
             Err(why) => {
                 let why = format!("GitHub didn't save the release: {why}");
@@ -889,12 +805,12 @@ impl Job for Delete {
         });
         crate::forms::close_sender(state, &route);
         state.info(format!("Deleted the release of {tag}"));
-        let mut cmds = Cmds::new();
-        if state.route() == Some(&route) {
+        let cmds = if state.route() == Some(&route) {
             let list = Route::Releases(releases::Releases(repo.clone()));
-            let gone = Expected::ReleaseGone(repo.clone(), tag.to_owned());
-            cmds = crate::follow::replace(state, list, gone);
-        }
+            state.replace(list, true, None)
+        } else {
+            Cmds::new()
+        };
         if !tagged {
             return cmds;
         }

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::route::{
-    code, discussions, gists, issues, people, pulls, releases, runs, search, security, wiki,
+    code, discussions, gists, issues, people, pulls, releases, runs, search, security,
 };
 
 /// A pull request as Home's sections list it.
@@ -182,8 +182,6 @@ screens! {
     with_advisory: state() => Route::Security(security::Advisory {
         repo: None, ghsa: "GHSA-6r3q-mjv7-xr8m".into(),
     });
-    /// A wiki's Home.
-    with_wiki: with_repo() => Route::Wiki(wiki::Wiki { repo: ghtui(), page: None });
     /// The repository's open issues.
     with_issues: with_repo() => Route::Issues(issues::Issues { repo: ghtui(), query: OPEN.into() });
     /// A commit, its repository's header loaded first.
@@ -400,34 +398,11 @@ pub(crate) fn pages() -> Vec<(&'static str, State)> {
         ),
         ("commit search", with_search(SearchKind::Commits, "q")),
         ("code search", with_search(SearchKind::Code, "q")),
-        ("wiki", with_wiki()),
-        (
-            "wiki history",
-            repo(Route::Wiki(wiki::WikiHistory {
-                repo: ghtui(),
-                page: None,
-            })),
-        ),
-        (
-            "wiki change",
-            repo(Route::Wiki(wiki::WikiCompare {
-                repo: ghtui(),
-                page: Some("Home".into()),
-                spec: "4b7d0c2e9a1f3d5b6c8e0a2b4d6f8a0c2e4b6d8f".into(),
-            })),
-        ),
         (
             "merge queue",
             repo(Route::Pulls(pulls::Queue {
                 repo: ghtui(),
                 branch: "main".into(),
-            })),
-        ),
-        (
-            "community",
-            repo(Route::Site(crate::site::Page::Insights {
-                repo: ghtui(),
-                tab: crate::ui::pages::InsightsTab::Community,
             })),
         ),
         ("advisories", with_advisories()),

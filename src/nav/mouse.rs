@@ -99,6 +99,15 @@ pub(super) fn click(state: &mut State, x: u16, y: u16, button: MouseButton) -> C
             None => Cmds::new(),
         };
     }
+    if inside(lay.status) {
+        let bar = state.status_bar(0);
+        let hit = bar
+            .hints_at(lay.status)
+            .into_iter()
+            .find(|(r, _)| inside(*r));
+        let action = hit.and_then(|(_, hint)| hint.0);
+        return action.map_or_else(Cmds::new, |action| apply(state, action));
+    }
     let content = lay.content;
     if let Some((screen, diff)) = state.diff_parts() {
         crate::diff_screen::click(screen, diff, content, x, y);

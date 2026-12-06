@@ -47,6 +47,34 @@ fn split_is_automatic_by_width_and_toggles() {
     assert!(wide.diffs.values().next().unwrap().doc.opts().split);
 }
 
+/// The status bar offers the view's other way, and a click on a hint
+/// where it's drawn runs it.
+#[test]
+fn a_click_on_a_hint_runs_it() {
+    let (mut s, _) = diff_state(160);
+    let split = |s: &State| s.diffs.values().next().unwrap().doc.opts().split;
+    assert!(!split(&s));
+    let status = s.layout().status;
+    let bar = s.status_bar(0);
+    let hints = bar.hints_at(status);
+    let (at, _) = *hints
+        .iter()
+        .find(|(_, hint)| *hint.2 == *"split")
+        .expect("split is offered");
+    let _ = update(
+        &mut s,
+        Msg::Mouse(crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column: at.x + 1,
+            row: at.y,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        }),
+    );
+    assert!(split(&s));
+    let offered = Vec::from_iter(s.key_hints().into_iter().map(|(_, _, what)| what));
+    assert!(offered.contains(&"unified".into()), "{offered:?}");
+}
+
 /// Where the cursor is, and the document it's in.
 fn cursor(s: &State) -> (Pos, &Doc) {
     let screen = on_diff(s);
@@ -471,9 +499,6 @@ pub(in crate::state) mod screen;
 pub(in crate::state) use screen::{commit_of, fixture_diff, screen_state};
 
 mod better;
-
-/// Watching the pull request under review for what's new.
-mod live;
 
 mod review;
 

@@ -200,9 +200,6 @@ pub enum EditPurpose {
     },
     /// The review summary.
     Summary,
-    /// A conflict of `path` being resolved, by its part of the file
-    /// ([`crate::conflicts`]).
-    Conflict { path: String, part: usize },
 }
 
 /// What happened on submit.
@@ -218,9 +215,6 @@ pub struct SubmitOutcome {
     pub error: Option<String>,
     /// The comments your pending review on GitHub held after, if known.
     pub on_github: Option<u64>,
-    /// GitHub couldn't be reached, and nothing was sent: the review, to
-    /// queue ([`crate::offline`]).
-    pub unsent: Option<Box<crate::offline::queue::Review>>,
 }
 
 impl SubmitOutcome {
@@ -447,18 +441,6 @@ pub fn outdated_to_map(threads: &[ReviewThread]) -> Vec<OutdatedThread> {
 pub(crate) fn on_submitted(state: &mut State, pr: &PrRef, outcome: &SubmitOutcome) -> Cmds {
     // GitHub couldn't be reached: the review and its drafts move to the
     // queue, to be sent when it's back.
-    if let Some(review) = &outcome.unsent {
-        let moved = SubmitOutcome {
-            accepted: review.drafts.iter().map(|d| d.id).collect(),
-            ..SubmitOutcome::default()
-        };
-        let mut cmds = on_submitted(state, pr, &moved);
-        if matches!(state.overlay, Some(Overlay::Submit(_))) {
-            state.overlay = None;
-        }
-        cmds.push(crate::offline::queue_review(state, review));
-        return cmds;
-    }
     let apply = |review: &mut ReviewState, head: Option<String>| {
         outcome.keep_refused(&mut review.pending);
         if outcome.submitted {
@@ -528,9 +510,6 @@ pub(crate) fn on_edited(
             if let Some(Overlay::Submit(dialog)) = &mut state.overlay {
                 dialog.input = editor(theme, text.trim_end());
             }
-        }
-        EditPurpose::Conflict { path, part } => {
-            return crate::conflicts::edited(state, &path, part, text);
         }
         EditPurpose::Suggest {
             path,
@@ -608,26 +587,6 @@ pub(crate) fn review_action(state: &mut State, action: Action) -> Cmds {
             // Another review's comparison isn't yours: yours is made anew.
             if diff.since_commit.take().is_some() {
                 diff.doc.set_since(None, false);
-            }
-            // A push since the diff was made: the diff starts again at
-            // it, and compares once it's in.
-            let head = diff.head().map(|h| h.to_string());
-            if crate::live::pushed_past(state, &pr, head.as_deref())
-                && let Some(base) = state.pr_base(&pr)
-                && let Some((screen, diff)) = state.diff_parts()
-            {
-                diff.restart(None);
-                diff.since_requested = true;
-                screen.restart();
-                let job = diff.job;
-                state.info("Loading the new push, to compare with your last review…");
-                return Cmd::Git(Git::LoadDiff {
-                    of: pr.into(),
-                    job,
-                    base,
-                    range: None,
-                })
-                .into();
             }
             let Some((screen, diff)) = state.diff_parts() else { return Cmds::new() };
             let active = !diff.doc.since_active();
@@ -1252,22 +1211,7 @@ struct Review<'a> {
 /// shown isn't submitted: they'd be published unseen.
 async fn submit_review(gh: &GitHub, pr: &PrRef, head: &str, review: Review<'_>) -> SubmitOutcome {
     let mut outcome = SubmitOutcome::default();
-    // GitHub can't be reached, and nothing was sent: to queue.
-    let unsent = |review: &Review<'_>| {
-        Some(Box::new(crate::offline::queue::Review {
-            pr: pr.clone(),
-            head: head.to_owned(),
-            drafts: review.drafts.to_vec(),
-            event: review.event,
-            body: review.body.to_owned(),
-            seen: review.seen,
-        }))
-    };
-    // Offline, the review is kept to send later.
     let failed = |mut outcome: SubmitOutcome, err: &ApiError, what: &str| {
-        if let ApiError::Offline(_) = err {
-            outcome.unsent = unsent(&review);
-        }
         outcome.error = Some(format!("{what}: {}", api_message(err)));
         outcome
     };
@@ -1311,41 +1255,6 @@ async fn submit_review(gh: &GitHub, pr: &PrRef, head: &str, review: Review<'_>) 
         Err(err) => outcome.error = Some(format!("Couldn't submit: {}", api_message(&err))),
     }
     outcome
-}
-
-/// Submits a queued review ([`crate::offline::queue`]). What GitHub
-/// refuses stays queued as refused, without the comments it took (they
-/// wait in your pending review there, counted as seen).
-pub(crate) async fn send_review(
-    gh: &GitHub,
-    queued: crate::offline::queue::Review,
-) -> crate::offline::queue::Sent {
-    use crate::offline::queue::Sent;
-    let review = Review {
-        drafts: &queued.drafts,
-        event: queued.event,
-        body: &queued.body,
-        seen: queued.seen,
-    };
-    let outcome = submit_review(gh, &queued.pr, &queued.head, review).await;
-    if outcome.unsent.is_some() {
-        return Sent::Unsent;
-    }
-    if outcome.submitted {
-        return Sent::Taken;
-    }
-    let why = match (&outcome.error, outcome.rejected.as_slice()) {
-        (Some(err), _) => err.clone(),
-        (None, rejected) => {
-            let reasons: Vec<&str> = rejected.iter().map(|(_, r)| r.as_str()).collect();
-            format!("GitHub refused comments: {}", reasons.join("; "))
-        }
-    };
-    let seen = outcome.on_github.unwrap_or(queued.seen);
-    let mut rest = queued;
-    outcome.keep_refused(&mut rest.drafts);
-    rest.seen = seen;
-    Sent::Partly(rest, why)
 }
 
 /// Whether the drafts can join your pending review: it must be on `head`.

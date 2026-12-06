@@ -62,7 +62,12 @@ pub(super) fn about(page: &mut Page, repo: &RepoId, o: &RepoOverview, compact_la
     if !o.topics.is_empty() {
         let mut topics = Vec::new();
         for t in &o.topics {
-            let (text, target) = (format!(" {t} "), url::topic(&t.to_lowercase()));
+            let target = format!(
+                "{}/topics/{}",
+                url::base(),
+                url::encode_path(&t.to_lowercase())
+            );
+            let text = format!(" {t} ");
             let topic = link_seg(page, text, target, Role::Chip(Bg::PrimaryContainer));
             topics.extend([topic, space()]);
         }
@@ -195,66 +200,66 @@ pub(super) fn file_box(
     } = dir;
     let PageCtx { icons, now, .. } = cx;
     let Some(entries) = entries.show(page, "the directory") else { return };
-    page.box_top(title.0, title.1);
-    // GitHub's columns: name, the latest commit's message, its age.
-    let name_w = entries
-        .iter()
-        .map(|e| width(&e.name))
-        .max()
-        .unwrap_or(0)
-        .min(usize::from(page.room(Frame::Body, 0)) / 3)
-        + 4;
-    if !path.is_empty() {
-        let parent = path.rsplit_once('/').map_or("", |(p, _)| p);
-        item(page, url::tree(repo, rev, parent), |page, link| {
-            page.box_line(vec![Seg::linked("..", Role::Link, link)], Vec::new(), 2);
-        });
-    }
-    match entries {
-        [] => empty_row(page, "This directory is empty."),
-        entries => {
-            for e in entries {
-                let (icon, icon_role, is_tree) = match e.kind {
-                    EntryKind::Dir => (icons.folder(), Role::Accent, true),
-                    EntryKind::Submodule => ("⊙", Role::Meta, true),
-                    EntryKind::Symlink => ("↪", Role::Meta, false),
-                    EntryKind::File => (icons.file(), Role::Meta, false),
-                };
-                let (target, role) = if is_tree {
-                    (url::tree(repo, rev, &e.path), Role::Link)
-                } else {
-                    (url::blob(repo, rev, &e.path), Role::Body)
-                };
-                item(page, target, |page, link| {
-                    let name = truncate(&e.name, name_w - 4);
-                    let pad = name_w.saturating_sub(width(&name) + 2);
-                    let mut segs = vec![
-                        Seg::new(format!("{icon} "), icon_role),
-                        Seg::linked(name, role, link),
-                        Seg::new(" ".repeat(pad), Role::Body),
-                    ];
-                    let mut right = Vec::new();
-                    if let Some(c) = commits.and_then(|m| m.get(&e.name)) {
-                        let commit = page.link(url::commit(repo, &c.oid));
-                        segs.push(Seg::linked(c.headline.clone(), Role::Meta, commit));
-                        right.push(meta(time::ago_iso(&c.date, now)));
-                    }
-                    page.box_line(segs, right, 0);
-                });
-            }
-            let past = entries
-                .len()
-                .saturating_sub(crate::api::browse::LAST_COMMIT_ENTRIES);
-            if commits.is_some() && past > 0 {
-                let text = format!(
-                    "Latest commits are for the first {} entries; not the last {past}",
-                    crate::api::browse::LAST_COMMIT_ENTRIES
-                );
-                body(page, vec![meta(text)]);
+    page.boxed(title.0, title.1, |page| {
+        // GitHub's columns: name, the latest commit's message, its age.
+        let name_w = entries
+            .iter()
+            .map(|e| width(&e.name))
+            .max()
+            .unwrap_or(0)
+            .min(usize::from(page.room(Frame::Body, 0)) / 3)
+            + 4;
+        if !path.is_empty() {
+            let parent = path.rsplit_once('/').map_or("", |(p, _)| p);
+            item(page, url::tree(repo, rev, parent), |page, link| {
+                page.box_line(vec![Seg::linked("..", Role::Link, link)], Vec::new(), 2);
+            });
+        }
+        match entries {
+            [] => empty_row(page, "This directory is empty."),
+            entries => {
+                for e in entries {
+                    let (icon, icon_role, is_tree) = match e.kind {
+                        EntryKind::Dir => (icons.folder(), Role::Accent, true),
+                        EntryKind::Submodule => ("⊙", Role::Meta, true),
+                        EntryKind::Symlink => ("↪", Role::Meta, false),
+                        EntryKind::File => (icons.file(), Role::Meta, false),
+                    };
+                    let (target, role) = if is_tree {
+                        (url::tree(repo, rev, &e.path), Role::Link)
+                    } else {
+                        (url::blob(repo, rev, &e.path), Role::Body)
+                    };
+                    item(page, target, |page, link| {
+                        let name = truncate(&e.name, name_w - 4);
+                        let pad = name_w.saturating_sub(width(&name) + 2);
+                        let mut segs = vec![
+                            Seg::new(format!("{icon} "), icon_role),
+                            Seg::linked(name, role, link),
+                            Seg::new(" ".repeat(pad), Role::Body),
+                        ];
+                        let mut right = Vec::new();
+                        if let Some(c) = commits.and_then(|m| m.get(&e.name)) {
+                            let commit = page.link(url::commit(repo, &c.oid));
+                            segs.push(Seg::linked(c.headline.clone(), Role::Meta, commit));
+                            right.push(meta(time::ago_iso(&c.date, now)));
+                        }
+                        page.box_line(segs, right, 0);
+                    });
+                }
+                let past = entries
+                    .len()
+                    .saturating_sub(crate::api::browse::LAST_COMMIT_ENTRIES);
+                if commits.is_some() && past > 0 {
+                    let text = format!(
+                        "Latest commits are for the first {} entries; not the last {past}",
+                        crate::api::browse::LAST_COMMIT_ENTRIES
+                    );
+                    body(page, vec![meta(text)]);
+                }
             }
         }
-    }
-    page.box_bottom();
+    });
 }
 
 /// The Code tab at the repository root: files, README, About.
@@ -300,10 +305,10 @@ pub fn repo_code(
     if let Some(Some(readme)) = readme.show(page, "the README") {
         let file = url::blob(repo, &rev, &readme.path);
         let name = link_seg(page, format!("☰ {}", readme.path), file, Role::Strong);
-        page.box_top(vec![name], Vec::new());
-        let base = LinkBase::new(repo, rev, &readme.path);
-        markdown::render(page, &readme.text, Some(&base), Frame::Body);
-        page.box_bottom();
+        page.boxed(vec![name], Vec::new(), |page| {
+            let base = LinkBase::new(repo, rev, &readme.path);
+            markdown::render(page, &readme.text, Some(&base), Frame::Body);
+        });
     }
 }
 

@@ -1,24 +1,23 @@
-//! Typed GraphQL operations, validated against GitHub's schema at compile
-//! time. These mirror the wire format; [`crate::api::model`] holds what the rest of
-//! the app uses.
+//! What GitHub's GraphQL API answers [`crate::api::raw`]'s queries with, as
+//! it's sent; [`crate::api::model`] holds what the rest of the app uses.
 
-use crate::schema::schema;
+use crate::api::model::{Label, MergeState, Mergeable, NodeId, ReviewDecision, Side};
 
-use crate::api::model::{MergeState, Mergeable, ReviewDecision, ReviewState, Side, ViewedState};
-
-#[derive(cynic::Scalar, Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
+#[serde(transparent)]
 pub struct DateTime(pub String);
 
-#[derive(cynic::Scalar, Debug, Clone)]
-#[cynic(graphql_type = "URI")]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
+#[serde(transparent)]
 pub struct Uri(pub String);
 
-#[derive(cynic::Scalar, Debug, Clone)]
-#[cynic(graphql_type = "GitObjectID")]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
+#[serde(transparent)]
 pub struct GitObjectId(pub String);
 
 /// A number too big for GraphQL's `Int`, as GitHub writes it: a string.
-#[derive(cynic::Scalar, Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
+#[serde(transparent)]
 pub struct BigInt(pub String);
 
 /// The non-null nodes of a GraphQL list.
@@ -26,287 +25,136 @@ pub(crate) fn nodes<T>(list: Option<Vec<Option<T>>>) -> impl Iterator<Item = T> 
     list.into_iter().flatten().flatten()
 }
 
-/// Fragments with the same single field on several GraphQL types. Field
-/// types are written out in the arms: cynic's derive fails on a type passed
-/// in whole.
+/// How many there are of something listed.
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Total {
+    pub total_count: i32,
+}
+
+/// A list's nodes.
+#[derive(serde::Deserialize, Debug)]
+pub struct Nodes<T> {
+    pub nodes: Option<Vec<Option<T>>>,
+}
+
+/// A list's nodes, and how many there are in all.
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Counted<T> {
+    pub total_count: i32,
+    pub nodes: Option<Vec<Option<T>>>,
+}
+
+impl<N> Counted<N> {
+    /// Its nodes, each made an item by `item`, of its total.
+    pub fn into_capped<T>(self, item: impl FnMut(N) -> T) -> crate::api::model::Capped<T> {
+        crate::api::model::Capped::from_nodes(self.total_count, self.nodes, item)
+    }
+}
+
+/// A page of a list's nodes, and how many there are in all.
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Paged<T> {
+    pub total_count: i32,
+    pub page_info: PageInfo,
+    pub nodes: Option<Vec<Option<T>>>,
+}
+
+impl<N> Paged<N> {
+    /// The page as results, the nodes `item` makes nothing of left out.
+    pub fn filter_results<T>(
+        self,
+        item: impl FnMut(N) -> Option<T>,
+    ) -> crate::api::browse::Results<T> {
+        crate::api::browse::Results::from_page(self.total_count, self.page_info, self.nodes, item)
+    }
+}
+
+/// Who did something, or who something is: a user, a bot, an organization.
+#[derive(serde::Deserialize, Debug)]
+pub struct Actor {
+    pub login: String,
+}
+
+/// What has only its name asked for: a branch, an app, a workflow, a topic.
+#[derive(serde::Deserialize, Debug)]
+pub struct Named {
+    pub name: String,
+}
+
+/// An issue or pull request, by its number alone.
+#[derive(serde::Deserialize, Debug)]
+pub struct Numbered {
+    pub number: i32,
+}
+
+/// Wire types of a single field, each its own type.
 macro_rules! fragments {
-    ($field:ident: Option<$ty:ident>; $($name:ident = $graphql:literal),* $(,)?) => {$(
-        #[derive(cynic::QueryFragment, Debug)]
-        #[cynic(graphql_type = $graphql)]
+    ($field:ident: $ty:ty; $($name:ident),* $(,)?) => {$(
+        #[derive(serde::Deserialize, Debug)]
+        #[serde(rename_all = "camelCase")]
         pub struct $name {
-            pub $field: Option<$ty>,
+            pub $field: $ty,
         }
     )*};
-    (id: cynic::Id; $($name:ident = $graphql:literal),* $(,)?) => {$(
-        #[derive(cynic::QueryFragment, Debug)]
-        #[cynic(graphql_type = $graphql)]
-        pub struct $name {
-            pub id: cynic::Id,
-        }
-    )*};
-    ($field:ident: i32; $($name:ident = $graphql:literal),* $(,)?) => {$(
-        #[derive(cynic::QueryFragment, Debug)]
-        #[cynic(graphql_type = $graphql)]
-        pub struct $name {
-            pub $field: i32,
-        }
-    )*};
-    ($field:ident: String; $($name:ident = $graphql:literal),* $(,)?) => {$(
-        #[derive(cynic::QueryFragment, Debug)]
-        #[cynic(graphql_type = $graphql)]
-        pub struct $name {
-            pub $field: String,
-        }
-    )*};
-    // A page of nodes and how many there are in all.
-    (counted: $($name:ident = $graphql:literal => $ty:ident),* $(,)?) => {$(
-        #[derive(cynic::QueryFragment, Debug)]
-        #[cynic(graphql_type = $graphql)]
-        pub struct $name {
-            pub total_count: i32,
-            pub nodes: Option<Vec<Option<$ty>>>,
-        }
-
-        impl $name {
-            /// Its nodes, each made an item by `item`, of its total.
-            pub fn into_capped<T>(self, item: impl FnMut($ty) -> T) -> crate::api::model::Capped<T> {
-                crate::api::model::Capped::from_nodes(self.total_count, self.nodes, item)
-            }
-        }
-    )*};
-    // A page of a connection, and how many there are in all.
-    (paged: $($name:ident = $graphql:literal => $ty:ident),* $(,)?) => {$(
-        #[derive(cynic::QueryFragment, Debug)]
-        #[cynic(graphql_type = $graphql)]
-        pub struct $name {
-            pub total_count: i32,
-            pub page_info: crate::api::queries::PageInfo,
-            pub nodes: Option<Vec<Option<$ty>>>,
-        }
-
-        impl $name {
-            /// The page as results, the nodes `item` makes nothing of left out.
-            pub fn filter_results<T>(
-                self,
-                item: impl FnMut($ty) -> Option<T>,
-            ) -> crate::api::browse::Results<T> {
-                crate::api::browse::Results::from_page(self.total_count, self.page_info, self.nodes, item)
-            }
-        }
-    )*};
-    (nodes: $($name:ident = $graphql:literal => $ty:ident),* $(,)?) => {$(
-        #[derive(cynic::QueryFragment, Debug)]
-        #[cynic(graphql_type = $graphql)]
-        pub struct $name {
-            pub nodes: Option<Vec<Option<$ty>>>,
-        }
-    )*};
-    // One field that opens an object by arguments named as the variables
-    // they take: `root "Repository" object(expression); Name("Vars") => Ty`.
-    // The `$` goes down as a token, since a transcriber can't write `$owner`.
-    (root $graphql:literal $field:ident($($arg:ident),*); $($rows:tt)*) => {
-        fragments!(@root ($) $graphql $field [$($arg)*] $($rows)*);
-    };
-    (@root ($d:tt) $graphql:literal $field:ident [$($arg:ident)*] $(,)?) => {};
-    (@root ($d:tt) $graphql:literal $field:ident [$($arg:ident)*]
-        $(#[$m:meta])* $name:ident($vars:literal) => $ty:ident $(, $($rows:tt)*)?) => {
-        $(#[$m])*
-        #[derive(cynic::QueryFragment, Debug)]
-        #[cynic(graphql_type = $graphql, variables = $vars)]
-        pub struct $name {
-            #[arguments($($arg: $d $arg),*)]
-            pub $field: Option<$ty>,
-        }
-        fragments!(@root ($d) $graphql $field [$($arg)*] $($($rows)*)?);
-    };
 }
 pub(crate) use fragments;
 
-// Connection sizes.
+// Node IDs.
 fragments! {
-    total_count: i32;
-    CommentCount = "IssueCommentConnection",
-    UserCount = "UserConnection",
-    IssueCount = "IssueConnection",
-    PrCount = "PullRequestConnection",
-    CommitCount = "CommitHistoryConnection",
-    ReviewCommentCount = "PullRequestReviewCommentConnection",
-    FollowCount = "FollowerConnection",
-    FollowingCount = "FollowingConnection",
-    RefCount = "RefConnection",
+    id: NodeId;
+    RefId,
 }
 
-// Results of mutations that only need to succeed.
-fragments! {
-    client_mutation_id: Option<String>;
-    MarkFileAsViewedPayload = "MarkFileAsViewedPayload",
-    UnmarkFileAsViewedPayload = "UnmarkFileAsViewedPayload",
-    AddCommentPayload = "AddCommentPayload",
-    StarPayload = "AddStarPayload",
-    UnstarPayload = "RemoveStarPayload",
-    MergePayload = "MergePullRequestPayload",
-    ClosePrPayload = "ClosePullRequestPayload",
-    ReopenPrPayload = "ReopenPullRequestPayload",
-    CloseIssuePayload = "CloseIssuePayload",
-    ReopenIssuePayload = "ReopenIssuePayload",
-    ReadyPayload = "MarkPullRequestReadyForReviewPayload",
-    UpdateBranchPayload = "UpdatePullRequestBranchPayload",
-    AutoMergePayload = "EnablePullRequestAutoMergePayload",
-    NoAutoMergePayload = "DisablePullRequestAutoMergePayload",
-    EnqueuePayload = "EnqueuePullRequestPayload",
-    DequeuePayload = "DequeuePullRequestPayload",
-}
-
-// Node IDs, and the mutation results that carry them.
-fragments! {
-    id: cynic::Id;
-    ReviewId = "PullRequestReview",
-    ThreadId = "PullRequestReviewThread",
-    CommentId = "PullRequestReviewComment",
-    RefId = "Ref",
-}
-fragments! {
-    pull_request_review: Option<ReviewId>;
-    StartReviewPayload = "AddPullRequestReviewPayload",
-    SubmitReviewPayload = "SubmitPullRequestReviewPayload",
-}
-fragments! {
-    thread: Option<ThreadId>;
-    ThreadPayload = "AddPullRequestReviewThreadPayload",
-    ResolvePayload = "ResolveReviewThreadPayload",
-    UnresolvePayload = "UnresolveReviewThreadPayload",
-}
-
-// Lists of nodes and their totals, and their nodes' types.
-fragments! {
-    counted:
-    LabelConnection = "LabelConnection" => Label,
-    ReviewCommentConnection = "PullRequestReviewCommentConnection" => ReviewComment,
-    FirstCommentConnection = "PullRequestReviewCommentConnection" => FirstComment,
-}
-
-// Lists of nodes, and their nodes' types.
-fragments! {
-    nodes:
-    CommitRollupConnection = "PullRequestCommitConnection" => CommitRollupNode,
-    PendingReviewConnection = "PullRequestReviewConnection" => PendingReview,
-    ReviewCommitConnection = "PullRequestReviewConnection" => ReviewCommit,
-}
-
-// The roots of the queries below, and the pull requests they open.
-fragments! {
-    root "Query" repository(owner, name);
-    PullRequestQuery("NumberVariables") => RepositoryWithPr,
-    BehindQuery("BehindVariables") => RepositoryBehind,
-    PrFilesQuery("PageVariables") => RepositoryWithPrFiles,
-    ThreadsQuery("PageVariables") => RepositoryWithThreads,
-    PendingReviewQuery("NumberVariables") => RepositoryWithPendingReview,
-    LastReviewQuery("LastReviewVariables") => RepositoryWithReviews,
-}
-fragments! {
-    root "Repository" pull_request(number);
-    RepositoryWithPrFiles("PageVariables") => PrFiles,
-    RepositoryWithThreads("PageVariables") => PrThreads,
-    RepositoryWithPendingReview("NumberVariables") => PrPendingReview,
-    RepositoryWithReviews("LastReviewVariables") => PrReviews,
-}
-
-/// An issue or pull request by number.
-#[derive(cynic::QueryVariables, Debug)]
-pub struct NumberVariables {
-    pub owner: String,
-    pub name: String,
-    pub number: i32,
-}
-
-/// A page of a pull request's files or threads.
-#[derive(cynic::QueryVariables, Debug)]
-pub struct PageVariables {
-    pub owner: String,
-    pub name: String,
-    pub number: i32,
-    pub after: Option<String>,
-}
-
-// ---- checks on the pull requests a search found ------------------------------
-
-/// Pull requests by ID, for their checks: a search finds them, and this
-/// reads their checks apart, so neither request runs into GitHub's
-/// 10-second limit (see `GitHub::search`).
-#[derive(cynic::QueryVariables, Debug)]
-pub struct NodesVariables {
-    pub ids: Vec<cynic::Id>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Query", variables = "NodesVariables")]
-pub struct RollupsQuery {
-    #[arguments(ids: $ids)]
-    pub nodes: Vec<Option<RollupNode>>,
-}
-
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "Node")]
-pub enum RollupNode {
-    PullRequest(PrRollup),
-    #[cynic(fallback)]
-    Other,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequest")]
-pub struct PrRollup {
-    pub id: cynic::Id,
-    #[arguments(last: 1)]
-    pub commits: CommitRollupConnection,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequest")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct PrSummary {
     pub title: String,
-    #[cynic(spread)]
+    #[serde(flatten)]
     pub status: crate::api::model::PrStatus,
     pub updated_at: DateTime,
     pub author: Option<Actor>,
     pub additions: i32,
     pub deletions: i32,
     pub review_decision: Option<ReviewDecision>,
-    #[arguments(last: 1)]
-    pub commits: CommitRollupConnection,
+    pub commits: Nodes<CommitRollupNode>,
 }
 
-fragments! { login: String; Actor = "Actor" }
-fragments! { name_with_owner: String; RepositoryName = "Repository" }
+fragments! { name_with_owner: String; RepositoryName }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Milestone")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct MilestoneName {
     pub number: i32,
     pub title: String,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequestCommit")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct CommitRollupNode {
     pub commit: CommitRollup,
 }
 
-fragments! { status_check_rollup: Option<StatusCheckRollup>; CommitRollup = "Commit" }
+fragments! { status_check_rollup: Option<StatusCheckRollup>; CommitRollup }
 
-#[derive(cynic::QueryFragment, Debug)]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct StatusCheckRollup {
     pub state: StatusState,
 }
 
-#[derive(cynic::Enum, Debug, Clone, Copy)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum PullRequestState {
     Open,
     Closed,
     Merged,
 }
 
-#[derive(cynic::Enum, Debug, Clone, Copy)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum StatusState {
     Error,
     Expected,
@@ -317,10 +165,9 @@ pub enum StatusState {
 
 // ---- one pull request ------------------------------------------------------
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Repository", variables = "NumberVariables")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryWithPr {
-    #[arguments(number: $number)]
     pub pull_request: Option<PrDetail>,
     pub merge_commit_allowed: bool,
     pub squash_merge_allowed: bool,
@@ -331,7 +178,8 @@ pub struct RepositoryWithPr {
 }
 
 /// What you may do in a repository.
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum RepositoryPermission {
     Admin,
     Maintain,
@@ -348,11 +196,11 @@ impl RepositoryPermission {
     }
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequest")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct PrDetail {
-    pub id: cynic::Id,
-    #[cynic(spread)]
+    pub id: NodeId,
+    #[serde(flatten)]
     pub summary: PrSummary,
     pub body: String,
     pub created_at: DateTime,
@@ -376,85 +224,35 @@ pub struct PrDetail {
     pub auto_merge_request: Option<AutoMergeRequest>,
     pub is_merge_queue_enabled: bool,
     pub merge_queue_entry: Option<MergeQueueEntry>,
-    #[arguments(first: 20)]
-    pub labels: Option<LabelConnection>,
+    pub labels: Option<Counted<Label>>,
     pub milestone: Option<MilestoneName>,
     pub viewer_can_react: bool,
     pub viewer_can_label: bool,
     pub viewer_can_assign: bool,
     pub reaction_groups: Option<Vec<crate::api::edit::WireReactionGroup>>,
-    #[arguments(first: 10)]
-    pub assignees: crate::api::browse::Assignees,
+    pub assignees: Counted<Actor>,
     pub head_ref: Option<RefId>,
     pub viewer_can_delete_head_ref: bool,
     pub locked: bool,
     pub active_lock_reason: Option<crate::api::timeline::LockReason>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct AutoMergeRequest {
     pub enabled_by: Option<Actor>,
     pub merge_method: crate::api::change::MergeMethod,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct MergeQueueEntry {
     pub position: i32,
     pub state: crate::api::model::QueueState,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-pub struct Label {
-    pub name: String,
-    pub color: String,
-}
-
-/// How far a branch is behind another.
-#[derive(cynic::QueryVariables, Debug)]
-pub struct BehindVariables {
-    pub owner: String,
-    pub name: String,
-    /// `refs/heads/main`.
-    pub base: String,
-    /// A commit or a branch (`owner:branch` in a fork).
-    pub head: String,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Repository", variables = "BehindVariables")]
-pub struct RepositoryBehind {
-    #[arguments(qualifiedName: $base)]
-    #[cynic(rename = "ref")]
-    pub base: Option<RefCompare>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Ref", variables = "BehindVariables")]
-pub struct RefCompare {
-    #[arguments(headRef: $head)]
-    pub compare: Option<Behind>,
-}
-
-fragments! { behind_by: i32; Behind = "Comparison" }
-
-// ---- viewed files ------------------------------------------------------------
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequest", variables = "PageVariables")]
-pub struct PrFiles {
-    pub id: cynic::Id,
-    #[arguments(first: 100, after: $after)]
-    pub files: Option<PrChangedFiles>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequestChangedFileConnection")]
-pub struct PrChangedFiles {
-    pub page_info: PageInfo,
-    pub nodes: Option<Vec<Option<PrChangedFile>>>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct PageInfo {
     pub has_next_page: bool,
     pub end_cursor: Option<String>,
@@ -467,53 +265,19 @@ impl PageInfo {
     }
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequestChangedFile")]
-pub struct PrChangedFile {
-    pub path: String,
-    pub viewer_viewed_state: ViewedState,
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct ViewedVariables {
-    pub pull_request_id: cynic::Id,
-    pub path: String,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Mutation", variables = "ViewedVariables")]
-pub struct MarkFileAsViewed {
-    #[arguments(input: { pullRequestId: $pull_request_id, path: $path })]
-    pub mark_file_as_viewed: Option<MarkFileAsViewedPayload>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Mutation", variables = "ViewedVariables")]
-pub struct UnmarkFileAsViewed {
-    #[arguments(input: { pullRequestId: $pull_request_id, path: $path })]
-    pub unmark_file_as_viewed: Option<UnmarkFileAsViewedPayload>,
-}
-
 // ---- review threads ----------------------------------------------------------
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequest", variables = "PageVariables")]
-pub struct PrThreads {
-    #[arguments(first: 100, after: $after)]
-    pub review_threads: ThreadConnection,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequestReviewThreadConnection")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct ThreadConnection {
     pub page_info: PageInfo,
     pub nodes: Option<Vec<Option<ReviewThread>>>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequestReviewThread")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct ReviewThread {
-    pub id: cynic::Id,
+    pub id: NodeId,
     pub path: String,
     pub diff_side: Side,
     pub start_diff_side: Option<Side>,
@@ -528,18 +292,15 @@ pub struct ReviewThread {
     pub viewer_can_resolve: bool,
     pub viewer_can_unresolve: bool,
     /// The first comment: it's on the line the thread is about.
-    #[arguments(first: 1)]
-    #[cynic(rename = "comments", alias)]
-    pub first_comment: FirstCommentConnection,
+    pub first_comment: Counted<FirstComment>,
     /// The newest replies, oldest first; with how many there are in all.
-    #[arguments(last: 99)]
-    pub comments: ReviewCommentConnection,
+    pub comments: Counted<ReviewComment>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequestReviewComment")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct ReviewComment {
-    pub id: cynic::Id,
+    pub id: NodeId,
     pub author: Option<Actor>,
     pub body: String,
     pub created_at: DateTime,
@@ -556,185 +317,33 @@ pub struct ReviewComment {
 
 /// A thread's first comment, with the diff it was made on: the lines
 /// it's about come last.
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequestReviewComment")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct FirstComment {
-    #[cynic(spread)]
+    #[serde(flatten)]
     pub comment: ReviewComment,
     pub diff_hunk: String,
 }
 
 // `databaseId` overflows GraphQL's `Int` on newer reviews.
-fragments! { full_database_id: Option<BigInt>; ReviewDatabaseId = "PullRequestReview" }
+fragments! { full_database_id: Option<BigInt>; ReviewDatabaseId }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Commit")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct CommitOid {
     pub oid: GitObjectId,
 }
 
-/// Your pending review, and the commit it's on.
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequestReview")]
-pub struct PendingReview {
-    pub id: cynic::Id,
-    pub commit: Option<CommitOid>,
-    /// Comments in it, wherever they were written.
-    pub comments: ReviewCommentCount,
-}
-
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq)]
-#[cynic(graphql_type = "PullRequestReviewCommentState")]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ReviewCommentState {
     Pending,
     Submitted,
 }
 
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq)]
-#[cynic(graphql_type = "PullRequestReviewThreadSubjectType")]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ThreadSubjectType {
     File,
     Line,
-}
-
-// ---- pending review ---------------------------------------------------------
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequest")]
-pub struct PrPendingReview {
-    pub id: cynic::Id,
-    /// Only the viewer's own pending review is visible.
-    #[arguments(states: [PENDING], first: 1)]
-    pub reviews: Option<PendingReviewConnection>,
-}
-
-// ---- review mutations --------------------------------------------------------
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct StartReviewVariables {
-    pub pull_request_id: cynic::Id,
-    pub commit: GitObjectId,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Mutation", variables = "StartReviewVariables")]
-pub struct StartReview {
-    #[arguments(input: { pullRequestId: $pull_request_id, commitOID: $commit })]
-    pub add_pull_request_review: Option<StartReviewPayload>,
-}
-
-#[derive(cynic::InputObject, Debug)]
-#[cynic(
-    graphql_type = "AddPullRequestReviewThreadInput",
-    rename_all = "camelCase"
-)]
-pub struct AddThreadInput {
-    pub pull_request_review_id: Option<cynic::Id>,
-    pub path: Option<String>,
-    pub body: String,
-    #[cynic(skip_serializing_if = "Option::is_none")]
-    pub line: Option<i32>,
-    #[cynic(skip_serializing_if = "Option::is_none")]
-    pub side: Option<Side>,
-    #[cynic(skip_serializing_if = "Option::is_none")]
-    pub start_line: Option<i32>,
-    #[cynic(skip_serializing_if = "Option::is_none")]
-    pub start_side: Option<Side>,
-    pub subject_type: Option<ThreadSubjectType>,
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct AddThreadVariables {
-    pub input: AddThreadInput,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Mutation", variables = "AddThreadVariables")]
-pub struct AddThread {
-    #[arguments(input: $input)]
-    pub add_pull_request_review_thread: Option<ThreadPayload>,
-}
-
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq)]
-#[cynic(graphql_type = "PullRequestReviewEvent")]
-pub enum ReviewEvent {
-    Approve,
-    Comment,
-    Dismiss,
-    RequestChanges,
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct SubmitReviewVariables {
-    pub review_id: cynic::Id,
-    pub event: ReviewEvent,
-    pub body: Option<String>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Mutation", variables = "SubmitReviewVariables")]
-pub struct SubmitReview {
-    #[arguments(input: { pullRequestReviewId: $review_id, event: $event, body: $body })]
-    pub submit_pull_request_review: Option<SubmitReviewPayload>,
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct ReplyVariables {
-    pub thread_id: cynic::Id,
-    pub body: String,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Mutation", variables = "ReplyVariables")]
-pub struct Reply {
-    #[arguments(input: { pullRequestReviewThreadId: $thread_id, body: $body })]
-    pub add_pull_request_review_thread_reply: Option<ReplyPayload>,
-}
-
-fragments! {
-    comment: Option<CommentId>;
-    ReplyPayload = "AddPullRequestReviewThreadReplyPayload",
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct ThreadIdVariables {
-    pub thread_id: cynic::Id,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Mutation", variables = "ThreadIdVariables")]
-pub struct Resolve {
-    #[arguments(input: { threadId: $thread_id })]
-    pub resolve_review_thread: Option<ResolvePayload>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Mutation", variables = "ThreadIdVariables")]
-pub struct Unresolve {
-    #[arguments(input: { threadId: $thread_id })]
-    pub unresolve_review_thread: Option<UnresolvePayload>,
-}
-
-// ---- the viewer's last review --------------------------------------------------
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct LastReviewVariables {
-    pub owner: String,
-    pub name: String,
-    pub number: i32,
-    pub login: String,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequest", variables = "LastReviewVariables")]
-pub struct PrReviews {
-    #[arguments(author: $login, last: 20)]
-    pub reviews: Option<ReviewCommitConnection>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequestReview")]
-pub struct ReviewCommit {
-    pub state: ReviewState,
-    pub commit: Option<CommitOid>,
 }

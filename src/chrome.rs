@@ -7,11 +7,9 @@ use crate::api::browse::{
     CommitDetail, Comparison, DiscussionsOf, Profile, RepoSort, SearchKind, SearchResults,
 };
 use crate::api::model::{PrRef, RepoId};
-use crate::api::project::{ProjectOwner, ProjectsOf};
 use crate::git::Oid;
 use crate::route::{
-    OPEN, Route, Target, app, code, discussions, issues, people, projects, pulls, search, security,
-    settings, wiki,
+    OPEN, Route, Target, code, discussions, issues, people, pulls, search, security,
 };
 use crate::ui::chrome::{Crumb, PageTab};
 use crate::ui::pages::{PrTab, ProfileTab};
@@ -59,12 +57,6 @@ pub(crate) fn new_tab(icon: &'static str, label: &str, count: Option<u64>) -> Pa
 impl State {
     pub fn chrome(&self) -> Chrome {
         let mut c = self.screen_chrome();
-        // Right: offline (and what waits for GitHub), review requests,
-        // your unread notifications and you.
-        for offline in crate::offline::header(self) {
-            c.right
-                .push((offline, Target::Page(Route::App(app::Offline))));
-        }
         // Review requests, once their search (Home's first section, unless
         // you changed it) is in.
         let requests = DataKey::Search(SearchKind::Pulls, crate::home::REVIEW_REQUESTS.into());
@@ -138,10 +130,7 @@ impl State {
                     (label, c.active.and_then(|i| c.tabs.get_mut(i)))
                 {
                     tab.label = label;
-                    // The files that conflict, not the ones it changes.
-                    if conflicts {
-                        tab.count = self.merging.as_ref().map(|m| m.files.len() as u64);
-                    }
+                    let _ = conflicts;
                 }
                 c.title = Some(pr.clone());
             }
@@ -255,22 +244,6 @@ impl State {
             repos,
             user(ProfileTab::Repositories(sort)),
         );
-        // An organization's projects or a user's, once that's known.
-        let projects = org.map(|org| {
-            let owner = if org {
-                ProjectOwner::Org
-            } else {
-                ProjectOwner::User
-            };
-            let of = ProjectsOf::Owner(owner(login.to_owned()));
-            Target::Page(Route::Projects(projects::Projects(of)))
-        });
-        if let Some(projects) = &projects {
-            c.tab("▥", "Projects", None, projects.clone());
-        }
-        let packages =
-            crate::site::Page::Packages(crate::api::packages::PackagesOf::Owner(login.to_owned()));
-        c.tab("⬢", "Packages", None, Route::Site(packages));
         if org == Some(true) {
             let people = profile.map(|p| p.people.total());
             c.tab("⚇", "People", people, user(ProfileTab::People));
@@ -282,7 +255,7 @@ impl State {
             let following = profile.and_then(|p| p.following);
             c.tab("⚇", "Following", following, user(ProfileTab::Following));
         }
-        let active = tab.map(user).or(projects);
+        let active = tab.map(user);
         c.active = c.tabs.iter().position(|(_, t)| Some(t) == active.as_ref());
     }
 
@@ -333,26 +306,8 @@ impl State {
             c.tab("◈", "Discussions", None, route);
         }
         c.tab("▶", "Actions", None, Route::actions(r()));
-        let projects = projects::Projects(ProjectsOf::Repo(r()));
-        c.tab("▥", "Projects", None, Route::Projects(projects));
-        if o.is_some_and(|o| o.has_wiki) {
-            let wiki = wiki::Wiki {
-                repo: r(),
-                page: None,
-            };
-            c.tab("▤", "Wiki", None, Route::Wiki(wiki));
-        }
         let advisories = security::Advisories(Some(r()));
         c.tab("⛨", "Security", None, Route::Security(advisories));
-        let tab = crate::ui::pages::InsightsTab::Contributors;
-        let insights = crate::site::Page::Insights { repo: r(), tab };
-        c.tab("⌁", "Insights", None, Route::Site(insights));
-        // GitHub shows the Settings tab only to admins.
-        if o.is_some_and(|o| o.can_admin) {
-            let page = crate::api::settings::SettingsPage::General;
-            let settings = settings::Page { repo: r(), page };
-            c.tab("⚙", "Settings", None, Route::Settings(settings));
-        }
     }
 
     pub(crate) fn pr_tabs(&self, pr: &PrRef, c: &mut Chrome) {

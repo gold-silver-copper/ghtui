@@ -15,7 +15,7 @@ use crate::api::browse::{
     MilestoneDetail, MilestoneInfo, MilestoneList, MonthActivity, Person, PrActivity, PrState,
     Profile, Readme, Release, RepoOverview, RepoSummary, Results, Reviewer, RunSummary, SearchKind,
     SearchResults, Status, Step, TagInfo, TeamDetail, TeamRepo, TeamSummary, TreeEntry,
-    UserSummary, Week, WikiPage, Workflow, WorkflowRun,
+    UserSummary, Week, Workflow, WorkflowRun,
 };
 use crate::api::model::{
     Capped, Label, NodeId, PrDetail, PrRef, RepoId, ReviewComment, ReviewState, ReviewThread,
@@ -821,7 +821,7 @@ pub fn team() -> TeamDetail {
                 repo: RepoId::new("gold-silver-copper", "ghtui"),
                 description: "GitHub in the terminal".into(),
                 stars: 1200,
-                permission: Some(crate::api::settings::Permission::Write),
+                permission: Some("write".into()),
             }],
             2,
         ),
@@ -933,20 +933,6 @@ pub fn advisories() -> Vec<Advisory> {
     critical.summary = "Unbounded recursion exhausts the CPU".into();
     vec![critical, advisory(), low]
 }
-/// A wiki's Home, with links to its other pages.
-pub fn wiki() -> WikiPage {
-    WikiPage {
-        title: Some("Home".into()),
-        text: Some(
-            "Welcome to the wiki.\n\nSee [Getting started](Getting-started) and [[FAQ]].".into(),
-        ),
-        markdown: true,
-        pages: vec!["FAQ".into(), "Getting started".into(), "Home".into()],
-        sidebar: Some("**[Home](Home)** · [FAQ](FAQ)".into()),
-        commit: Some("4b7d0c2e9a1f3d5b6c8e0a2b4d6f8a0c2e4b6d8f".into()),
-        file: Some("Home.md".into()),
-    }
-}
 /// main's merge queue: one merging, one waiting for its checks.
 pub fn merge_queue() -> crate::api::queue::MergeQueue {
     use crate::api::model::QueueState;
@@ -973,36 +959,6 @@ pub fn merge_queue() -> crate::api::queue::MergeQueue {
             ],
             2,
         ),
-    }
-}
-/// A wiki's change to its Home and FAQ.
-fn wiki_revision() -> crate::api::browse::WikiRevision {
-    crate::api::browse::WikiRevision {
-        oid: "4b7d0c2e9a1f3d5b6c8e0a2b4d6f8a0c2e4b6d8f".into(),
-        author: "The Octocat".into(),
-        at: "2026-10-01T12:00:00Z".into(),
-        message: "Updated Home (markdown)".into(),
-        pages: vec!["Home".into(), "FAQ".into()],
-    }
-}
-/// A wiki's history: one change.
-pub fn wiki_history() -> crate::api::browse::WikiHistory {
-    crate::api::browse::WikiHistory {
-        page: None,
-        revisions: Capped::new(vec![wiki_revision()], 3),
-    }
-}
-/// What a wiki's change did to its Home.
-pub fn wiki_diff() -> crate::api::browse::WikiDiff {
-    let lines = ["@@ -1 +1 @@", "-Welcome.", "+Welcome to the wiki."];
-    crate::api::browse::WikiDiff {
-        to: wiki_revision(),
-        from: None,
-        files: vec![crate::api::browse::WikiFileDiff {
-            title: "Home".into(),
-            lines: lines.map(str::to_owned).to_vec(),
-        }],
-        cut: false,
     }
 }
 /// octocat's commit `oid`.
@@ -1157,58 +1113,6 @@ pub(crate) fn review(id: u64, author: &str, state: ReviewState, body: &str, at: 
         comments: 0,
         editable: editable(&format!("PRR_{id}")),
     }
-}
-
-/// The projects the fixture issue is in.
-pub fn in_projects() -> Capped<crate::api::project::InProject> {
-    use crate::api::model::NodeId;
-    use crate::api::project::{FieldKind, FieldValue, ProjectField, SelectOption};
-    let option = |id: &str, name: &str| SelectOption {
-        id: id.into(),
-        name: name.into(),
-        color: "GREEN".into(),
-        description: String::new(),
-    };
-    let fields = vec![
-        ProjectField {
-            id: NodeId::new("F_status"),
-            name: "Status".into(),
-            kind: FieldKind::SingleSelect(vec![
-                option("todo", "Todo"),
-                option("doing", "In progress"),
-                option("done", "Done"),
-            ]),
-        },
-        ProjectField {
-            id: NodeId::new("F_estimate"),
-            name: "Estimate".into(),
-            kind: FieldKind::Number,
-        },
-        ProjectField {
-            id: NodeId::new("F_title"),
-            name: "Title".into(),
-            kind: FieldKind::Title,
-        },
-    ];
-    vec![crate::api::project::InProject {
-        title: "Roadmap".into(),
-        url: "https://github.com/users/octocat/projects/1".into(),
-        id: NodeId::new("PVT_1"),
-        item: NodeId::new("PVTI_14"),
-        can_update: true,
-        fields: fields.into(),
-        values: vec![
-            (
-                NodeId::new("F_status"),
-                FieldValue::Option {
-                    id: "doing".into(),
-                    name: "In progress".into(),
-                },
-            ),
-            (NodeId::new("F_estimate"), FieldValue::Number("3".into())),
-        ],
-    }]
-    .into()
 }
 
 /// Every review of the fixture pull request, oldest first.
@@ -2133,240 +2037,6 @@ pub fn user_results() -> SearchResults {
     ))
 }
 
-/// An organization's projects.
-pub fn projects() -> Results<crate::api::project::ProjectSummary> {
-    let project = |number: u64, title: &str, closed: bool| crate::api::project::ProjectSummary {
-        number,
-        title: title.into(),
-        description: if closed {
-            String::new()
-        } else {
-            "What's next for ghtui".into()
-        },
-        url: format!("https://github.com/orgs/gold-silver-copper/projects/{number}"),
-        closed,
-        public: true,
-        updated_at: "2026-10-02T09:00:00Z".into(),
-        items: 5,
-    };
-    page(
-        2,
-        vec![project(1, "Roadmap", false), project(2, "Launch", true)],
-        None,
-    )
-}
-
-/// gold-silver-copper's Roadmap project: a board by Status and a table,
-/// with issues, a pull request and drafts.
-pub fn project() -> crate::api::project::Project {
-    use crate::api::project::{
-        Draft, FieldKind, FieldValue, ItemContent, Iteration, Layout, Linked, Project,
-        ProjectField, ProjectItem, ProjectView, SelectOption,
-    };
-    let field = |id: &str, name: &str, kind| ProjectField {
-        id: NodeId::new(id),
-        name: name.into(),
-        kind,
-    };
-    let option = |id: &str, name: &str, color: &str, description: &str| SelectOption {
-        id: id.into(),
-        name: name.into(),
-        color: color.into(),
-        description: description.into(),
-    };
-    let sprint = |id: &str, title: &str, start: &str, completed| Iteration {
-        id: id.into(),
-        title: title.into(),
-        start: start.into(),
-        days: 14,
-        completed,
-    };
-    let fields = vec![
-        field("F_title", "Title", FieldKind::Title),
-        field("F_assignees", "Assignees", FieldKind::Assignees),
-        field(
-            "F_status",
-            "Status",
-            FieldKind::SingleSelect(vec![
-                option("O_todo", "Todo", "GRAY", "Not started"),
-                option("O_doing", "In Progress", "YELLOW", ""),
-                option("O_done", "Done", "GREEN", "Shipped"),
-            ]),
-        ),
-        field("F_labels", "Labels", FieldKind::Labels),
-        field("F_estimate", "Estimate", FieldKind::Number),
-        field(
-            "F_sprint",
-            "Sprint",
-            FieldKind::Iteration(vec![
-                sprint("I_2", "Sprint 2", "2026-10-01", false),
-                sprint("I_1", "Sprint 1", "2026-09-17", true),
-            ]),
-        ),
-        field("F_due", "Due", FieldKind::Date),
-    ];
-    let ids = |ids: &[&str]| ids.iter().map(|id| NodeId::new(*id)).collect::<Vec<_>>();
-    let views = vec![
-        ProjectView {
-            number: 1,
-            name: "Board".into(),
-            fields: ids(&[
-                "F_title",
-                "F_status",
-                "F_assignees",
-                "F_labels",
-                "F_estimate",
-            ]),
-            column: Some(NodeId::new("F_status")),
-            ..Default::default()
-        },
-        ProjectView {
-            number: 2,
-            name: "Plan".into(),
-            layout: Layout::Table,
-            filter: "-status:Done".into(),
-            fields: ids(&[
-                "F_title",
-                "F_status",
-                "F_assignees",
-                "F_estimate",
-                "F_sprint",
-                "F_due",
-            ]),
-            sort: vec![(NodeId::new("F_estimate"), true)],
-            ..Default::default()
-        },
-    ];
-    let repo = RepoId::new("gold-silver-copper", "ghtui");
-    let linked = |number: u64, title: &str, pr: bool, who: &[&str], labels: Vec<Label>| Linked {
-        repo: repo.clone(),
-        number,
-        title: title.into(),
-        url: if pr {
-            format!("https://github.com/gold-silver-copper/ghtui/pull/{number}")
-        } else {
-            format!("https://github.com/gold-silver-copper/ghtui/issues/{number}")
-        },
-        assignees: Capped::new(
-            who.iter().map(|w| (*w).to_owned()).collect(),
-            who.len() as u64,
-        ),
-        labels: Capped::new(labels.clone(), labels.len() as u64),
-        milestone: None,
-    };
-    let status = |id: &str, name: &str| {
-        (
-            NodeId::new("F_status"),
-            FieldValue::Option {
-                id: id.into(),
-                name: name.into(),
-            },
-        )
-    };
-    let enhancement = label("enhancement", "a2eeef");
-    let item = |n: u64, content, values| ProjectItem {
-        id: NodeId::new(format!("PVTI_{n}")),
-        number: 1000 + n,
-        archived: false,
-        content,
-        values,
-    };
-    let items = vec![
-        item(
-            1,
-            ItemContent::Issue(
-                linked(
-                    14,
-                    "Projects aren't there yet",
-                    false,
-                    &["alice"],
-                    vec![enhancement],
-                ),
-                IssueState::Open,
-            ),
-            vec![
-                status("O_todo", "Todo"),
-                (NodeId::new("F_estimate"), FieldValue::Number("3".into())),
-                (NodeId::new("F_due"), FieldValue::Date("2026-10-31".into())),
-            ],
-        ),
-        item(
-            2,
-            ItemContent::Pr(
-                linked(12, "Show a project's views", true, &["bob"], Vec::new()),
-                PrState::Open,
-            ),
-            vec![
-                status("O_doing", "In Progress"),
-                (NodeId::new("F_estimate"), FieldValue::Number("5".into())),
-                (
-                    NodeId::new("F_sprint"),
-                    FieldValue::Iteration {
-                        id: "I_2".into(),
-                        title: "Sprint 2".into(),
-                    },
-                ),
-            ],
-        ),
-        item(
-            3,
-            ItemContent::Draft(Draft {
-                id: NodeId::new("DI_3"),
-                title: "Write the board's docs".into(),
-                body: "Explain **h** and **l**, and moving cards.".into(),
-                ..Default::default()
-            }),
-            vec![status("O_todo", "Todo")],
-        ),
-        item(
-            4,
-            ItemContent::Issue(
-                linked(9, "Boards scroll sideways", false, &[], Vec::new()),
-                IssueState::Closed,
-            ),
-            vec![status("O_done", "Done")],
-        ),
-        item(
-            5,
-            ItemContent::Draft(Draft {
-                id: NodeId::new("DI_5"),
-                title: "Someday: roadmaps".into(),
-                ..Default::default()
-            }),
-            Vec::new(),
-        ),
-    ];
-    Project {
-        id: NodeId::new("PVT_1"),
-        title: "Roadmap".into(),
-        description: "What's next for ghtui".into(),
-        url: "https://github.com/orgs/gold-silver-copper/projects/1".into(),
-        closed: false,
-        public: true,
-        can_update: true,
-        views: Capped::new(views, 2),
-        fields: Capped::new(fields, 7),
-        view: 1,
-        items: page(5, items, None),
-        archived: page(
-            1,
-            vec![ProjectItem {
-                archived: true,
-                ..item(
-                    6,
-                    ItemContent::Draft(Draft {
-                        id: NodeId::new("DI_6"),
-                        title: "Classic projects".into(),
-                        ..Default::default()
-                    }),
-                    vec![status("O_done", "Done")],
-                )
-            }],
-            None,
-        ),
-    }
-}
-
 /// Your subscription to a thread: notified of everything.
 pub fn subscription() -> crate::api::watch::Subscription {
     crate::api::watch::Subscription {
@@ -2397,8 +2067,6 @@ pub(crate) fn served(state: &mut State, cmds: &[Cmd]) {
 
 /// What GitHub might answer for `key`.
 pub(crate) fn sample(key: &DataKey) -> Data {
-    use crate::housekeeping::fixtures as housekeeping;
-    use crate::site::fixtures as site;
     use DataKey as K;
     let search = |kind: &SearchKind| match kind {
         SearchKind::Repos => repo_results(),
@@ -2424,7 +2092,6 @@ pub(crate) fn sample(key: &DataKey) -> Data {
         K::Reviews(_) => Data::from(reviews()),
         K::CommitComments(..) => Data::from(Capped::from(vec![commit_comment()])),
         K::Lines(..) => Data::Lines(Arc::default()),
-        K::InProjects(..) => Data::from(in_projects()),
         K::Profile(login) if login == "ratatui" => Data::from(org_profile()),
         K::Profile(_) => Data::from(profile()),
         K::Files(..) => Data::Files(Arc::new(vec!["README.md".into()]), false),
@@ -2442,9 +2109,6 @@ pub(crate) fn sample(key: &DataKey) -> Data {
         K::Release(..) => Data::from(release(true)),
         K::Tags(_) => Data::from(tags()),
         K::Branches(_) => Data::from(branches()),
-        K::Wiki(..) => Data::from(wiki()),
-        K::WikiHistory(..) => Data::from(wiki_history()),
-        K::WikiDiff(..) => Data::from(wiki_diff()),
         K::Advisories(_) => {
             let items = advisories();
             let total = items.len() as u64;
@@ -2454,9 +2118,6 @@ pub(crate) fn sample(key: &DataKey) -> Data {
         K::Sidebar(..) => Data::from(sidebar()),
         K::Teams(_) => Data::from(teams()),
         K::Team(..) => Data::from(team()),
-        K::Members(_) => Data::from(crate::org::fixtures::members()),
-        K::OrgAccess(_) => Data::from(crate::org::fixtures::access(false)),
-        K::Invitations => Data::from(crate::invited::fixtures::none()),
         K::Gist(_) => Data::from(gist()),
         K::Gists(_) => Data::from(gists()),
         K::Blame(..) => Data::from(blame()),
@@ -2472,28 +2133,10 @@ pub(crate) fn sample(key: &DataKey) -> Data {
         K::Workflow(..) => Data::from(workflow_runs().0),
         K::Runs(..) => Data::from(workflow_runs().1),
         K::Notifications(_) => Data::from(notifications()),
-        K::Projects(_) => Data::from(projects()),
-        K::Project(..) => Data::from(project()),
         K::Alerts(_, kind, _) => Data::from(crate::security::fixtures::alerts(*kind)),
         K::Alert(a) => Data::from(crate::security::fixtures::alert(a.kind, a.number)),
         K::Subscription(_) => Data::from(subscription()),
-        K::Activity(_) => Data::from(site::activity()),
-        K::Traffic(_) => Data::from(site::traffic()),
-        K::Dependencies(_) => Data::from(site::dependencies()),
-        K::Community(_) => Data::from(site::community()),
         K::MergeQueue(..) => Data::from(merge_queue()),
-        K::Featured => Data::from(site::featured()),
-        K::Topic(_) => Data::from(site::rust()),
-        K::StarLists(_) => Data::from(site::star_lists()),
-        K::StarList(..) => Data::from(site::list_page()),
-        K::MyLists(_) => Data::from(site::my_lists()),
-        K::Packages(_) => Data::from(site::packages()),
-        K::Package(_) => Data::from(site::package_detail()),
-        K::SavedReplies => Data::from(site::saved_replies()),
-        K::Labels(_) => Data::from(housekeeping::labels()),
-        K::Owners => Data::from(housekeeping::owners()),
-        K::Templates => Data::from(housekeeping::templates()),
-        K::Settings(_, page) => Data::from(crate::settings::fixtures::page(*page)),
         K::OpenIssues(_) => Data::from(Capped::from(vec![(7, "Wrapping".into())])),
         K::MoveTargets(_) => Data::MoveTargets(Box::default()),
         K::Categories(_) => Data::from(crate::api::manage::Categories {
@@ -2509,31 +2152,12 @@ pub(crate) fn sample(key: &DataKey) -> Data {
             exists: true,
             release: None,
         }),
-        K::BranchRules(..) => Data::from(crate::api::housekeeping::BranchRules {
-            protected: false,
-            undeletable: false,
-        }),
-        K::FileLook(..) => Data::from(file_look()),
         K::Mentionable(_) => Data::Mentionable(Box::default()),
         K::Suggest(_) => Data::Suggestions(Vec::new()),
         K::Unread => Data::Unread(crate::api::notifications::Unread {
             count: 3,
             more: false,
             poll_secs: 60,
-        }),
-    }
-}
-
-/// Where a file's form starts: the README on main.
-pub fn file_look() -> crate::api::housekeeping::FileLook {
-    let oid = "8d1a76430406c877b35d0b627e7f796dcf0dfeca";
-    crate::api::housekeeping::FileLook {
-        repo_id: NodeId::new("R_1"),
-        branch_head: Some(oid.into()),
-        commit: oid.into(),
-        file: Some(crate::api::housekeeping::FileAt {
-            oid: "b10b".into(),
-            text: blob().text,
         }),
     }
 }

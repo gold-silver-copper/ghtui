@@ -5,8 +5,6 @@
 
 use super::*;
 use crate::api::security::AlertKind;
-use crate::api::settings::SettingsPage;
-use crate::ui::pages::InsightsTab;
 
 fn pressed(mut s: State, keys: &str) -> State {
     press(&mut s, keys);
@@ -65,13 +63,6 @@ pub(super) fn more() -> Vec<(&'static str, State)> {
         ("submit", submit),
         ("moves", better_than_github()),
         ("diff loading", diff_loading),
-        ("settings", super::settings::on(SettingsPage::Branches)),
-        ("webhook", super::settings::on(SettingsPage::Hook(11))),
-        ("secrets", super::settings::on(SettingsPage::Secrets)),
-        ("variables", super::settings::on(SettingsPage::Variables)),
-        ("pages", super::settings::on(SettingsPage::Pages)),
-        ("caches", super::settings::on(SettingsPage::Caches)),
-        ("properties", super::settings::on(SettingsPage::Properties)),
         (
             "alerts",
             super::security::with_alerts(AlertKind::Dependabot),
@@ -80,9 +71,6 @@ pub(super) fn more() -> Vec<(&'static str, State)> {
             "alert",
             super::security::with_alert(AlertKind::CodeScanning, false),
         ),
-        ("insights", super::site::insights(InsightsTab::Contributors)),
-        ("explore", super::site::explore()),
-        ("package", super::site::package()),
     ]
 }
 

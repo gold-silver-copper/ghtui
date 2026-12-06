@@ -25,11 +25,6 @@ words! {
     File     "file"     "in files";
     /// A job's log.
     Log      "log"      "in job logs";
-    /// A project: its board or table, or an item.
-    Project  "project"  "in projects";
-    /// A repository's Settings tab, and an organization's people and
-    /// teams.
-    Settings "settings" "in settings, and an organization's people and teams";
     /// A pull request's (or commit's) files: the diff and its file tree.
     Diff     "diff"     "in Files changed";
     /// The diff's file tree, when it has the focus.
@@ -43,8 +38,6 @@ const STACKS: &[&[Context]] = {
         &[List, Page, Global],
         &[File, Page, Global],
         &[Log, Page, Global],
-        &[Project, Page, Global],
-        &[Settings, Page, Global],
         &[Page, Global],
         &[Tree, Diff, Global],
         &[Diff, Global],
@@ -143,8 +136,6 @@ actions! {
     GoHome            "go_home"           ["h"]                    Global "Go home";
     Notifications     "notifications"     ["<C-n>"]                Global "Your notifications";
     ReviewGlance      "review_glance"     []                       Global "The pull request's review at a glance";
-    Explore           "explore"           []                       Global "Explore: new repositories and topics";
-    Offline           "offline"           []                       Global "Offline: the writes queued for GitHub, and the repositories kept offline";
     Search            "search"            ["/"]                    Global "Search what's on screen (on a list, filter it)";
     SearchNext        "search_next"       ["n"]                    Global "Next search match";
     SearchPrev        "search_prev"       ["N"]                    Global "Previous search match";
@@ -163,7 +154,6 @@ actions! {
     Approve           "approve"           ["A"]                    Global "Approve the pull request";
     ReadyForReview    "ready_for_review"  []                       Global "Mark the draft ready for review, or convert it to a draft";
     UpdateBranch      "update_branch"     []                       Global "Update the branch from its base";
-    ResolveConflicts  "resolve_conflicts" []                       Global "Resolve the pull request's conflicts with its base, with git";
     Close             "close"             ["x"]                    Global "Close (as a duplicate too) or reopen (an alert: dismiss it); on a running run, cancel it";
     Rerun             "rerun"             ["R"]                    Global "Re-run the workflow run or job (a refused write: send it again)";
     EditComment       "edit"              ["e"]                    Global "Edit the comment or description (a wiki page, your gist, a release, a label, a milestone, a file)";
@@ -196,13 +186,8 @@ actions! {
     NewRelease        "new_release"       []                       Page   "New release";
     UploadAsset       "upload_asset"      []                       Page   "Upload an asset to the release";
     NewGist           "new_gist"          []                       Page   "New gist";
-    NewWikiPage       "new_wiki_page"     []                       Page   "New wiki page";
     RunWorkflow       "run_workflow"      []                       Page   "Run the workflow by hand";
-    Lists             "lists"             []                       Page   "Add the repository to your starred lists, or take it out";
     Follow            "follow"            []                       Page   "Follow the person or organization, or unfollow them";
-    NewHere           "new_here"          []                       Page   "New here: a label, a milestone, a branch, a tag, a file, a security advisory";
-    Fork              "fork"              []                       Page   "Fork the repository";
-    NewRepo           "new_repository"    []                       Page   "New repository";
     Branch            "branch"            ["B"]                    Page   "Switch branches or tags";
     DeleteBranch      "delete_branch"     []                       Page   "Delete the pull request's branch, or restore it";
     ChangeBase        "change_base"       []                       Page   "Change the pull request's base branch";
@@ -214,7 +199,6 @@ actions! {
     SubIssues         "sub_issues"        []                       Page   "Add or remove sub-issues";
     BlockedBy         "blocked_by"        []                       Page   "Mark the issue blocked by another, or no longer";
     NewDiscussion     "new_discussion"    []                       Page   "New discussion";
-    KeepOffline       "keep_offline"      []                       Page   "Keep the repository to read offline, or stop";
     Hints             "hints"             ["i", "diff:i"]          Page   "Follow a link by its letters";
     HintsBrowser      "hints_browser"     []                       Page   "Follow a link, in the browser";
     ToggleState       "toggle_state"      ["t"]                    List   "Open / closed / all (in the inbox, unread / read)";
@@ -232,22 +216,6 @@ actions! {
     ScrollRight       "scroll_right"      ["<Right>", "log:<Right>", "diff:<Right>"] File "Scroll right";
     WordNext          "word_next"         ["<C-Right>", "log:<C-Right>", "diff:<C-Right>"] File "Next word (to search or go to its definition)";
     WordPrev          "word_prev"         ["<C-Left>", "log:<C-Left>", "diff:<C-Left>"] File "Previous word";
-    Symbols           "symbols"           []                       File   "Symbols in this file, to go to one";
-    Definition        "go_to_definition"  ["g", "diff:g"]          File   "Go to the definition of the word under the cursor";
-    RepoSymbols       "repo_symbols"      []                       File   "Symbols in the repository, to go to one";
-    References        "references"        []                       File   "Where the word under the cursor is used";
-    PrevColumn        "prev_column"       ["<Left>"]               Project "Previous column of the board";
-    NextColumn        "next_column"       ["<Right>"]              Project "Next column of the board";
-    MoveItem          "move_item"         ["m"]                    Project "Move the item to another column";
-    SetField          "set_field"         []                       Page   "Set a field of the item in its project";
-    AddItem           "add_item"          ["a"]                    Project "Add an issue, a pull request or a draft";
-    ArchiveItem       "archive_item"      []                       Project "Archive the item, or restore it";
-    AddSetting        "add_setting"       ["a"]                    Settings "Add a branch rule, a collaborator, a webhook, a deploy key, a secret or a variable; publish a Pages site; invite a member, make a team, add to a team";
-    EditSetting       "edit_setting"      ["e"]                    Settings "Edit the rule, webhook, variable, Pages site or custom properties; set a secret; change a collaborator's, member's or team's role";
-    DeleteSetting     "delete_setting"    ["D"]                    Settings "Delete the rule, webhook, deploy key, secret, variable or cache; remove a collaborator, member or invitation, or from a team; unpublish the site";
-    ToggleSetting     "toggle_setting"    ["x"]                    Settings "Turn the ruleset or webhook on or off; archive or unarchive the repository";
-    Redeliver         "redeliver"         []                       Settings "Redeliver the webhook delivery";
-    AnswerInvitation  "answer_invitation" []                       Page   "Accept or decline the invitation";
 
     NextHunk          "next_change"       ["]"]                    Diff   "Next change";
     PrevHunk          "prev_change"       ["["]                    Diff   "Previous change";
@@ -259,7 +227,7 @@ actions! {
     NextThread        "next_thread"       []                       Diff   "Next unresolved thread";
     PrevThread        "prev_thread"       []                       Diff   "Previous unresolved thread";
     JumpMove          "jump_move"         []                       Diff   "Jump to the other end of moved code";
-    SwitchPane        "switch_pane"       ["<Tab>"]                Diff   "Switch between the file tree and the diff";
+    SwitchPane        "switch_pane"       ["t"]                    Diff   "Switch between the file tree and the diff";
     Fold              "fold"              ["<Left>"]               Tree   "Fold the folder (on a file, go to its folder)";
     Unfold            "unfold"            ["<Right>"]              Tree   "Unfold the folder";
     TreeNarrower      "tree_narrower"     []                       Tree   "Narrow the file tree";
@@ -285,10 +253,6 @@ actions! {
     FileComment       "file_comment"      []                       Diff   "Comment on the whole file";
     ResolveThread     "resolve"           ["x"]                    Diff   "Resolve or unresolve the thread";
     SubmitReview      "submit_review"     ["<C-s>"]                Diff   "Submit your review";
-    TakeOurs          "take_ours"         ["<"]                    Diff   "Resolve the conflict with your branch's side (the old, left one)";
-    TakeTheirs        "take_theirs"       [">"]                    Diff   "Resolve the conflict with the base's side (the new, right one)";
-    CommitMerge       "commit_merge"      []                       Diff   "Commit the resolved merge and push it to the branch";
-    AbortMerge        "abort_merge"       []                       Diff   "Stop resolving the conflicts, leaving GitHub as it was";
 }
 
 impl Action {
@@ -767,15 +731,13 @@ mod tests {
         assert_eq!(keymap.resolve(k("<Left>"), DIFF), Some(Action::ScrollLeft));
         assert_eq!(keymap.resolve(k("<Left>"), TREE), Some(Action::Fold));
         assert_eq!(keymap.resolve(k("<Tab>"), PAGE), Some(Action::NextTab));
-        assert_eq!(keymap.resolve(k("<Tab>"), DIFF), Some(Action::SwitchPane));
+        assert_eq!(keymap.resolve(k("<Tab>"), DIFF), Some(Action::NextTab));
+        assert_eq!(keymap.resolve(key('t'), DIFF), Some(Action::SwitchPane));
         assert_eq!(keymap.resolve(key('x'), PAGE), Some(Action::Close));
         assert_eq!(keymap.resolve(key('x'), DIFF), Some(Action::ResolveThread));
         assert_eq!(keymap.resolve(key('i'), DIFF), Some(Action::Hints));
         assert_eq!(keymap.resolve(key('i'), PAGE), Some(Action::Hints));
         assert_eq!(keymap.resolve(key('2'), PAGE), Some(Action::Tab2));
-        // A conflict's sides in the diff; on pages, `>` quotes.
-        assert_eq!(keymap.resolve(key('<'), DIFF), Some(Action::TakeOurs));
-        assert_eq!(keymap.resolve(key('>'), DIFF), Some(Action::TakeTheirs));
         assert_eq!(keymap.resolve(key('>'), PAGE), Some(Action::QuoteReply));
         assert!(keymap.keys_in(Action::ScrollLeft, TREE).next().is_none());
     }

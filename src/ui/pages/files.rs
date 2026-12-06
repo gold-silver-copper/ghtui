@@ -45,27 +45,27 @@ pub fn file(
     let blame = link_seg(page, "Blame", blame, Role::Link);
     let raw = link_seg(page, "Raw", url::raw(repo, rev, path), Role::Link);
     let right = vec![blame, meta("  "), raw];
-    page.box_top(vec![meta(info)], right);
-    if is_markdown(path) {
-        let base = LinkBase::new(repo, rev, path);
-        markdown::render(page, text, Some(&base), Frame::Body);
-        page.box_bottom();
-        return;
-    }
-    let lines = markdown::highlighted_file(text, crate::diff::Language::from_path(path));
-    let digits = lines.len().to_string().len();
-    let is_marked = |n: usize| marked.is_some_and(|(a, b)| (a as usize..=b as usize).contains(&n));
-    // Each line is a row: selected, `y` copies its link.
-    let file_url = url::blob(repo, rev, path);
-    let line_url = |n: usize| format!("{file_url}#L{n}");
-    for (i, mut segs) in lines.into_iter().enumerate() {
-        let n = i + 1;
-        segs.insert(0, line_number(n, digits));
-        let start = code_line(page, segs, is_marked(n), 1);
-        let link = page.link(line_url(n));
-        page.item(start, link);
-    }
-    page.box_bottom();
+    page.boxed(vec![meta(info)], right, |page| {
+        if is_markdown(path) {
+            let base = LinkBase::new(repo, rev, path);
+            markdown::render(page, text, Some(&base), Frame::Body);
+            return;
+        }
+        let lines = markdown::highlighted_file(text, crate::diff::Language::from_path(path));
+        let digits = lines.len().to_string().len();
+        let is_marked =
+            |n: usize| marked.is_some_and(|(a, b)| (a as usize..=b as usize).contains(&n));
+        // Each line is a row: selected, `y` copies its link.
+        let file_url = url::blob(repo, rev, path);
+        let line_url = |n: usize| format!("{file_url}#L{n}");
+        for (i, mut segs) in lines.into_iter().enumerate() {
+            let n = i + 1;
+            segs.insert(0, line_number(n, digits));
+            let start = code_line(page, segs, is_marked(n), 1);
+            let link = page.link(line_url(n));
+            page.item(start, link);
+        }
+    });
 }
 
 /// Who owns `path`, as the CODEOWNERS file says, if there is one; on that
@@ -122,18 +122,18 @@ fn code_owners(page: &mut Page, path: &str, owners: Fetched<'_, Codeowners>) {
         "GitHub found {} in this file",
         plural(found.len() as u64, "problem")
     );
-    page.box_top(vec![strong(title)], Vec::new());
-    for e in found {
-        let mut said = format!(
-            "Line {}, column {} · {}: {}",
-            e.line, e.column, e.kind, e.message
-        );
-        if let Some(fix) = &e.suggestion {
-            said.push_str(&format!(" ({fix})"));
+    page.boxed(vec![strong(title)], Vec::new(), |page| {
+        for e in found {
+            let mut said = format!(
+                "Line {}, column {} · {}: {}",
+                e.line, e.column, e.kind, e.message
+            );
+            if let Some(fix) = &e.suggestion {
+                said.push_str(&format!(" ({fix})"));
+            }
+            body(page, vec![Seg::new(said, Role::Body)]);
         }
-        body(page, vec![Seg::new(said, Role::Body)]);
-    }
-    page.box_bottom();
+    });
     page.blank();
 }
 
@@ -165,64 +165,65 @@ pub fn blame(
         .collect::<std::collections::HashSet<_>>()
         .len() as u64;
     let info = format!("Blame · {}", plural(commits, "commit"));
-    page.box_top(vec![meta(info)], vec![file]);
-    let lines = markdown::highlighted_file(text, crate::diff::Language::from_path(path));
-    let digits = lines.len().to_string().len();
-    let is_marked = |n: usize| marked.is_some_and(|(a, b)| (a as usize..=b as usize).contains(&n));
-    // Beside each run of lines: its commit, author, age and message, in
-    // a column that takes what the page can spare.
-    let author_w = (blame.ranges.iter())
-        .map(|r| width(r.commit.author.name()))
-        .max()
-        .unwrap_or(0)
-        .min(20);
-    let gutter_w = (usize::from(page.width) * 2 / 5).clamp(32, 90);
-    let fixed_w = 7 + 1 + author_w + 1 + 8 + 2;
-    let message_w = gutter_w.saturating_sub(fixed_w + 2);
-    let gutter_w = if message_w >= 8 { gutter_w } else { fixed_w };
-    // Each line's run, the first that has it, found in one pass.
-    let mut runs = vec![None; lines.len()];
-    for r in &blame.ranges {
-        let lines = (r.start as usize).saturating_sub(1)..r.end as usize;
-        for run in runs.iter_mut().take(lines.end).skip(lines.start) {
-            run.get_or_insert(r);
-        }
-    }
-    // Each run is a row opening its commit.
-    let mut run_start = 0;
-    for (i, mut segs) in lines.into_iter().enumerate() {
-        let n = i + 1;
-        let range = runs.get(i).copied().flatten();
-        if range.is_some_and(|r| r.start as usize == n && n > 1) {
-            page.box_rule();
-        }
-        let mut gutter = match range {
-            Some(r) if r.start as usize == n => {
-                run_start = page.lines.len();
-                let c = &r.commit;
-                let author = truncate(c.author.name(), author_w);
-                let ago = time::ago_iso(&c.date, now);
-                let who = meta(format!(" {author:<author_w$} {ago:>8}  "));
-                let mut gutter = vec![sha_seg(page, repo, &c.oid, Role::Code), who];
-                if message_w >= 8 {
-                    let message = truncate(&c.headline, message_w);
-                    gutter.push(Seg::new(format!("{message:<message_w$}  "), Role::Body));
-                }
-                gutter
+    page.boxed(vec![meta(info)], vec![file], |page| {
+        let lines = markdown::highlighted_file(text, crate::diff::Language::from_path(path));
+        let digits = lines.len().to_string().len();
+        let is_marked =
+            |n: usize| marked.is_some_and(|(a, b)| (a as usize..=b as usize).contains(&n));
+        // Beside each run of lines: its commit, author, age and message, in
+        // a column that takes what the page can spare.
+        let author_w = (blame.ranges.iter())
+            .map(|r| width(r.commit.author.name()))
+            .max()
+            .unwrap_or(0)
+            .min(20);
+        let gutter_w = (usize::from(page.width) * 2 / 5).clamp(32, 90);
+        let fixed_w = 7 + 1 + author_w + 1 + 8 + 2;
+        let message_w = gutter_w.saturating_sub(fixed_w + 2);
+        let gutter_w = if message_w >= 8 { gutter_w } else { fixed_w };
+        // Each line's run, the first that has it, found in one pass.
+        let mut runs = vec![None; lines.len()];
+        for r in &blame.ranges {
+            let lines = (r.start as usize).saturating_sub(1)..r.end as usize;
+            for run in runs.iter_mut().take(lines.end).skip(lines.start) {
+                run.get_or_insert(r);
             }
-            _ => vec![meta(" ".repeat(gutter_w))],
-        };
-        let fixed = u8::try_from(gutter.len() + 1).unwrap_or(u8::MAX);
-        gutter.push(line_number(n, digits));
-        gutter.append(&mut segs);
-        // A marked line selects the run it's in, pushed once the run ends.
-        code_line(page, gutter, is_marked(n), fixed);
-        if let Some(r) = range.filter(|r| r.end as usize == n) {
-            let link = page.link(url::commit(repo, &r.commit.oid));
-            page.item(run_start, link);
         }
-    }
-    page.box_bottom();
+        // Each run is a row opening its commit.
+        let mut run_start = 0;
+        for (i, mut segs) in lines.into_iter().enumerate() {
+            let n = i + 1;
+            let range = runs.get(i).copied().flatten();
+            if range.is_some_and(|r| r.start as usize == n && n > 1) {
+                page.box_rule();
+            }
+            let mut gutter = match range {
+                Some(r) if r.start as usize == n => {
+                    run_start = page.lines.len();
+                    let c = &r.commit;
+                    let author = truncate(c.author.name(), author_w);
+                    let ago = time::ago_iso(&c.date, now);
+                    let who = meta(format!(" {author:<author_w$} {ago:>8}  "));
+                    let mut gutter = vec![sha_seg(page, repo, &c.oid, Role::Code), who];
+                    if message_w >= 8 {
+                        let message = truncate(&c.headline, message_w);
+                        gutter.push(Seg::new(format!("{message:<message_w$}  "), Role::Body));
+                    }
+                    gutter
+                }
+                _ => vec![meta(" ".repeat(gutter_w))],
+            };
+            let fixed = u8::try_from(gutter.len() + 1).unwrap_or(u8::MAX);
+            gutter.push(line_number(n, digits));
+            gutter.append(&mut segs);
+            // A marked line selects the run it's in, pushed once the run ends.
+            code_line(page, gutter, is_marked(n), fixed);
+            if let Some(r) = range.filter(|r| r.end as usize == n) {
+                let link = page.link(url::commit(repo, &r.commit.oid));
+                page.item(run_start, link);
+            }
+        }
+    });
 }
 
 #[cfg(test)]

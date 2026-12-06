@@ -19,11 +19,6 @@ pub fn api(args: &[&str], body: Option<&Value>) -> Result<Value> {
     call(None, args, body)
 }
 
-/// A request as another account: `token` is its `GH_TOKEN`, never shown.
-pub fn send_as(token: &str, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
-    call(Some(token), &["-X", method, path], body)
-}
-
 fn call(token: Option<&str>, args: &[&str], body: Option<&Value>) -> Result<Value> {
     let mut cmd = Command::new("gh");
     cmd.arg("api").args(args);
@@ -174,16 +169,6 @@ pub fn delete_branch(name: &str) -> Result<()> {
         None,
     )?;
     Ok(())
-}
-
-/// A new issue; its number.
-pub fn create_issue(title: &str, body: &str) -> Result<u64> {
-    let issue = send(
-        "POST",
-        &format!("repos/{REPO}/issues"),
-        Some(&json!({"title": title, "body": body})),
-    )?;
-    issue["number"].as_u64().context("no issue number")
 }
 
 /// Closes the branch's open pull requests and deletes it, if it's there.

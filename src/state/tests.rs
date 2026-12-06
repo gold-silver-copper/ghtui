@@ -108,24 +108,6 @@ fn selected_text(state: &State) -> String {
     p.page().lines[item.start].text()
 }
 
-/// Fires the watch's next timer: what that sends, and how long it waited.
-fn next_watch(s: &mut State) -> (Cmds, u64) {
-    let timer = timers(s).into_iter().find_map(|cmd| match cmd {
-        Cmd::Timer(Timer::Watch(id), ms) => Some((id, ms)),
-        _ => None,
-    });
-    let (id, ms) = timer.expect("an ask scheduled");
-    (update(s, Msg::Timer(Timer::Watch(id))), ms)
-}
-
-/// GitHub's answer to a watch: changed, to `body` with `etag`.
-fn changed(etag: &str, body: &str) -> Result<crate::api::Polled, ApiError> {
-    Ok(crate::api::Polled::Changed {
-        etag: etag.into(),
-        body: body.into(),
-    })
-}
-
 /// Fetching `key`, the cached copy first.
 fn fetch(key: DataKey) -> Cmd {
     Cmd::Api(Api::Fetch { key, cached: true })
@@ -239,25 +221,18 @@ use diff::{commit_of, fixture_diff, screen_state};
 pub(crate) use screens::*;
 
 mod changes;
-mod code_nav;
 mod codeowners;
-mod conflicts;
 mod create;
 mod discussions;
 mod edits;
 mod failures;
 mod features;
-mod housekeeping;
 mod manage;
 mod merging;
-mod org;
 mod pages;
-mod projects;
 mod releases;
 mod reviews;
 mod security;
-mod settings;
-mod site;
 mod smoke;
 mod social;
 mod suggestions;
@@ -273,10 +248,7 @@ mod home;
 mod jobs;
 mod keys;
 mod links;
-mod lists;
-mod offline;
 mod pr_diff;
 mod rebuilds;
 mod repo;
 mod search;
-mod watch;

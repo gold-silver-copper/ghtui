@@ -61,9 +61,9 @@ pub fn home(page: &mut Page, sections: &[HomeSection<'_>], icons: Icons, now: u6
             t
         };
         let failed = |page: &mut Page, why: &str| {
-            page.box_top(title(None), Vec::new());
-            section_note(page, i, why, Role::Error);
-            page.box_bottom();
+            page.boxed(title(None), Vec::new(), |page| {
+                section_note(page, i, why, Role::Error);
+            });
         };
         let search = match &section.search {
             Ok(search) => search,
@@ -116,12 +116,12 @@ pub(super) fn section_box<T>(
     (i, empty): (usize, &str),
     row: impl FnMut(&mut Page, &T),
 ) {
-    page.box_top(title, Vec::new());
-    if start.rows().is_empty() {
-        section_note(page, i, empty, Role::Meta);
-    }
-    box_rows(page, start, row);
-    page.box_bottom();
+    page.boxed(title, Vec::new(), |page| {
+        if start.rows().is_empty() {
+            section_note(page, i, empty, Role::Meta);
+        }
+        box_rows(page, start, row);
+    });
 }
 
 /// A row that's section `i`'s own (opening its list, or saying what's

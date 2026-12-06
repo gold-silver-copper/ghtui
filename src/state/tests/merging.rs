@@ -111,13 +111,11 @@ fn merging_while_checks_run_offers_merge_when_ready() {
         checks_running(d);
         d.may.enable_auto_merge = true;
     });
-    assert!(s.following.is_some());
     pr_shows(&mut s, |d| {
         checks_running(d);
         d.auto_merge = alice_squashes();
         d.may.disable_auto_merge = true;
     });
-    assert!(s.following.is_none());
 
     assert_eq!(merge_row(&s), ("Disable auto-merge".to_owned(), None));
     press(&mut s, "M");
@@ -128,7 +126,6 @@ fn merging_while_checks_run_offers_merge_when_ready() {
     let sent = press(&mut s, "<Enter>");
     answer(&mut s, &sent, Ok(()));
     pr_shows(&mut s, checks_running);
-    assert!(s.following.is_none());
 
     // Mergeable now, with checks that aren't required still running:
     // waiting for them comes first, merging now after.
@@ -159,7 +156,6 @@ fn a_merge_queue_takes_it_in_and_lets_it_go() {
     let sent = press(&mut s, "<Enter>");
     answer(&mut s, &sent, Ok(()));
     says(&s, "Added to the merge queue");
-    assert!(s.following.is_some());
     let queued = |d: &mut PrDetail| {
         d.merge_queue = true;
         d.queued = Some(Queued {
@@ -168,7 +164,6 @@ fn a_merge_queue_takes_it_in_and_lets_it_go() {
         });
     };
     pr_shows(&mut s, queued);
-    assert!(s.following.is_none());
 
     assert_eq!(
         merge_row(&s),
@@ -182,9 +177,7 @@ fn a_merge_queue_takes_it_in_and_lets_it_go() {
     let sent = press(&mut s, "<Enter>");
     answer(&mut s, &sent, Ok(()));
     pr_shows(&mut s, queued);
-    assert!(s.following.is_some());
     pr_shows(&mut s, queue);
-    assert!(s.following.is_none());
 
     // Taking it out takes write access, and the menu says so.
     let s = pr_with(|d| {

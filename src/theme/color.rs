@@ -45,6 +45,7 @@ impl Rgb {
 
     /// Composites `over` at `opacity` onto `self` (straight sRGB alpha, like a
     /// Material state layer).
+    #[must_use]
     pub fn blend(self, over: Rgb, opacity: f64) -> Rgb {
         let mix = |a: u8, b: u8| channel(f64::from(a) + (f64::from(b) - f64::from(a)) * opacity);
         Rgb::new(

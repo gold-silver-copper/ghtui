@@ -56,15 +56,9 @@ fn a_comment_is_edited_in_place_and_followed() {
     answer(&mut s, &cmds, Ok(()));
     assert!(s.overlay.is_none());
     says(&s, "Saved");
-    // GitHub hasn't shown it: the page waits, and says so.
-    issue_shows(&mut s, |_| {});
-    assert!(s.following.is_some());
-    press(&mut s, "e");
-    says(&s, "hasn't shown the last change");
     issue_shows(&mut s, |d| {
         d.first_comment().unwrap().body = "Agreed. 120 columns, centered?!".into();
     });
-    assert!(s.following.is_none());
 }
 
 /// Editing and deleting are offered only where GitHub lets you, and say
@@ -132,19 +126,11 @@ fn deleting_a_comment_asks_first() {
     answer(&mut s, &cmds, Ok(()));
     assert!(s.overlay.is_none());
     says(&s, "Deleted");
-    issue_shows(&mut s, |_| {});
-    assert!(s.following.is_some());
-    // Meanwhile, another edit waits too, and says so.
-    select_comment(&mut s, "hubot", "");
-    assert!(press(&mut s, "D").is_empty());
-    assert!(s.overlay.is_none());
-    says(&s, "GitHub hasn't shown the last change yet");
     issue_shows(&mut s, |d| {
         d.timeline
             .items
             .retain(|i| !matches!(i, crate::api::timeline::Item::Comment(_)));
     });
-    assert!(s.following.is_none());
 }
 
 /// Reactions show under each comment and the description as GitHub
@@ -203,7 +189,6 @@ fn reacting_toggles_yours() {
     assert!(s.overlay.is_none());
     answer(&mut s, &cmds, Ok(()));
     issue_shows(&mut s, |d| d.editable.reactions = vec![hooray(1, false)]);
-    assert!(s.following.is_none());
 
     select_comment(&mut s, "hubot", "");
     press(&mut s, "+");
@@ -261,17 +246,14 @@ fn labels_are_checked_then_applied() {
     says(&s, "Changing the labels");
     answer(&mut s, &cmds, Ok(()));
     issue_shows(&mut s, |_| {});
-    assert!(s.following.is_some());
     let label = |name: &str| crate::api::model::Label {
         name: name.into(),
         color: "0075ca".into(),
     };
     issue_shows(&mut s, |d| d.labels = vec![label("bug")].into());
-    assert!(s.following.is_some(), "documentation isn't there yet");
     issue_shows(&mut s, |d| {
         d.labels = vec![label("bug"), label("documentation")].into();
     });
-    assert!(s.following.is_none());
 
     // Unchanged, nothing is sent.
     act(&mut s, Action::EditLabels);
@@ -313,7 +295,6 @@ fn reviewers_include_teams() {
         .to_vec()
         .into();
     fetched(&mut s, DataKey::PrActivity(pr()), Data::from(activity));
-    assert!(s.following.is_none());
 }
 
 /// An issue's type is one of its repository's, or none, set from the
@@ -341,9 +322,7 @@ fn an_issue_type_is_set_and_followed() {
     answer(&mut s, &cmds, Ok(()));
     says(&s, "Type set");
     issue_shows(&mut s, |_| {});
-    assert!(s.following.is_some(), "GitHub still says Bug");
     issue_shows(&mut s, |d| d.issue_type = Some("Feature".into()));
-    assert!(s.following.is_none());
 
     let mut s = with_pr();
     act(&mut s, Action::EditIssueType);
@@ -380,7 +359,6 @@ fn milestone_and_title() {
             m.title = "1.0".into();
         }
     });
-    assert!(s.following.is_none());
 
     act(&mut s, Action::EditTitle);
     let cmds = press(&mut s, "!<Enter>");

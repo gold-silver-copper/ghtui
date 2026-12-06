@@ -47,46 +47,46 @@ fn reviewers(page: &mut Page, pr: &PrRef, d: &PrDetail, activity: Fetched<'_, Pr
     let loading = |page: &mut Page| empty_box(page, title.clone(), "Loading…");
     let Some(a) = activity.show_or(page, "the reviews", loading) else { return };
     let latest: Vec<_> = a.latest.iter().filter(|l| l.author != d.author).collect();
-    page.box_top(vec![title], Vec::new());
-    if latest.is_empty() && a.requested.is_empty() && a.requested.left_out() == 0 {
-        empty_row(page, "No reviews yet, and no one is asked for one.");
-    }
-    for l in latest {
-        let target = match l.id {
-            Some(id) => Link::Review(ReviewLink::Open { pr: pr.clone(), id }),
-            None => Link::Url(url::user(&l.author)),
-        };
-        item(page, target, |page, link| {
-            let mut segs = reviewed(l.state, &l.author, link);
-            if timeline::stale(l, &d.head_oid) {
-                segs.push(meta(" · before the last push"));
-            }
-            for team in &l.for_teams {
-                segs.push(meta(format!(" · for {team}")));
-            }
-            body(page, segs);
-        });
-    }
-    for r in &a.requested {
-        let (name, target) = timeline::reviewer_link(&r.who);
-        item(page, target, |page, link| {
-            let what = if r.code_owner {
-                " is asked to review, as a code owner"
-            } else {
-                " is asked to review"
+    page.boxed(vec![title], Vec::new(), |page| {
+        if latest.is_empty() && a.requested.is_empty() && a.requested.left_out() == 0 {
+            empty_row(page, "No reviews yet, and no one is asked for one.");
+        }
+        for l in latest {
+            let target = match l.id {
+                Some(id) => Link::Review(ReviewLink::Open { pr: pr.clone(), id }),
+                None => Link::Url(url::user(&l.author)),
             };
-            let name = Seg::linked(name, Role::Link, link);
-            body(page, vec![Seg::new("●  ", Role::Accent), name, meta(what)]);
-        });
-    }
-    let unnamed = a.requested.left_out();
-    if unnamed > 0 {
-        let more = format!(
-            "And {unnamed} more asked, that GitHub's API doesn't name (a team you can't see, say)."
-        );
-        empty_row(page, &more);
-    }
-    page.box_bottom();
+            item(page, target, |page, link| {
+                let mut segs = reviewed(l.state, &l.author, link);
+                if timeline::stale(l, &d.head_oid) {
+                    segs.push(meta(" · before the last push"));
+                }
+                for team in &l.for_teams {
+                    segs.push(meta(format!(" · for {team}")));
+                }
+                body(page, segs);
+            });
+        }
+        for r in &a.requested {
+            let (name, target) = timeline::reviewer_link(&r.who);
+            item(page, target, |page, link| {
+                let what = if r.code_owner {
+                    " is asked to review, as a code owner"
+                } else {
+                    " is asked to review"
+                };
+                let name = Seg::linked(name, Role::Link, link);
+                body(page, vec![Seg::new("●  ", Role::Accent), name, meta(what)]);
+            });
+        }
+        let unnamed = a.requested.left_out();
+        if unnamed > 0 {
+            let more = format!(
+                "And {unnamed} more asked, that GitHub's API doesn't name (a team you can't see, say)."
+            );
+            empty_row(page, &more);
+        }
+    });
 }
 
 /// `✓ alice approved these changes`, the name following `link`.
@@ -112,50 +112,50 @@ fn all_reviews(page: &mut Page, pr: &PrRef, d: &PrDetail, glance: Glance<'_>, no
         0 => heading.to_owned(),
         n => format!("{heading} · {n}"),
     };
-    page.box_top(vec![strong(title)], Vec::new());
-    if reviews.is_empty() {
-        empty_row(page, "None yet.");
-    }
-    for (n, r) in reviews.iter().rev().enumerate() {
-        if n > 0 {
-            page.box_rule();
+    page.boxed(vec![strong(title)], Vec::new(), |page| {
+        if reviews.is_empty() {
+            empty_row(page, "None yet.");
         }
-        let Some(id) = r.id else { continue };
-        let link = Link::Review(ReviewLink::Open { pr: pr.clone(), id });
-        item(page, link, |page, link| {
-            let mut segs = reviewed(r.state, &r.author, link);
-            if glance.new_reviews.contains(&id) {
-                tag(&mut segs, "New", Bg::TertiaryContainer);
+        for (n, r) in reviews.iter().rev().enumerate() {
+            if n > 0 {
+                page.box_rule();
             }
-            let mut right = vec![meta(time::ago_iso(&r.at, now))];
-            if r.comments > 0 {
-                right.insert(0, meta(format!("{} · ", plural(r.comments, "comment"))));
-            }
-            page.box_line(segs, right, 0);
-            let mut on = Vec::new();
-            if let Some(c) = &r.commit {
-                let at = if *c == d.head_oid {
-                    format!("on {} (the head)", short_sha(c))
-                } else {
-                    format!("on {}", short_sha(c))
-                };
-                on.push(meta(at));
-            }
-            let said = first_line(&r.body, page.room(Frame::Body, 0));
-            if !said.is_empty() {
-                sep(&mut on, " · ");
-                on.push(Seg::new(said, Role::Body));
-            }
-            if !on.is_empty() {
-                page.wrapped(on, 0, Frame::Body);
-            }
-        });
-    }
-    if reviews.left_out() > 0 {
-        let text = left_out_text(reviews.left_out(), "more review", "more reviews");
-        empty_row(page, &text);
-    }
-    page.box_bottom();
+            let Some(id) = r.id else { continue };
+            let link = Link::Review(ReviewLink::Open { pr: pr.clone(), id });
+            item(page, link, |page, link| {
+                let mut segs = reviewed(r.state, &r.author, link);
+                if glance.new_reviews.contains(&id) {
+                    tag(&mut segs, "New", Bg::TertiaryContainer);
+                }
+                let mut right = vec![meta(time::ago_iso(&r.at, now))];
+                if r.comments > 0 {
+                    right.insert(0, meta(format!("{} · ", plural(r.comments, "comment"))));
+                }
+                page.box_line(segs, right, 0);
+                let mut on = Vec::new();
+                if let Some(c) = &r.commit {
+                    let at = if *c == d.head_oid {
+                        format!("on {} (the head)", short_sha(c))
+                    } else {
+                        format!("on {}", short_sha(c))
+                    };
+                    on.push(meta(at));
+                }
+                let said = first_line(&r.body, page.room(Frame::Body, 0));
+                if !said.is_empty() {
+                    sep(&mut on, " · ");
+                    on.push(Seg::new(said, Role::Body));
+                }
+                if !on.is_empty() {
+                    page.wrapped(on, 0, Frame::Body);
+                }
+            });
+        }
+        if reviews.left_out() > 0 {
+            let text = left_out_text(reviews.left_out(), "more review", "more reviews");
+            empty_row(page, &text);
+        }
+    });
 }
 
 /// One review: its summary and every thread it started or replied in,
@@ -204,32 +204,32 @@ pub fn pr_reviewed(
     };
     timeline::review(page, &talk, &place, r, marks);
     let Some(commit) = &r.commit else { return };
-    page.box_top(vec![strong("Its changes")], Vec::new());
-    let reviewed = Link::Review(ReviewLink::AsReviewed {
-        pr: pr.clone(),
-        commit: commit.clone(),
-    });
-    let text = format!(
-        "The changes it reviewed, as they were at {}",
-        short_sha(commit)
-    );
-    item(page, reviewed, |page, link| {
-        body(page, vec![Seg::linked(text, Role::Link, link)]);
-    });
-    if *commit == d.head_oid {
-        empty_row(page, "Nothing changed since: it reviewed the head.");
-    } else {
-        let since = Link::Review(ReviewLink::Since {
+    page.boxed(vec![strong("Its changes")], Vec::new(), |page| {
+        let reviewed = Link::Review(ReviewLink::AsReviewed {
             pr: pr.clone(),
             commit: commit.clone(),
         });
-        let (from, to) = (short_sha(commit), short_sha(&d.head_oid));
-        let text = format!("What changed since, from {from} to {to}");
-        item(page, since, |page, link| {
+        let text = format!(
+            "The changes it reviewed, as they were at {}",
+            short_sha(commit)
+        );
+        item(page, reviewed, |page, link| {
             body(page, vec![Seg::linked(text, Role::Link, link)]);
         });
-    }
-    page.box_bottom();
+        if *commit == d.head_oid {
+            empty_row(page, "Nothing changed since: it reviewed the head.");
+        } else {
+            let since = Link::Review(ReviewLink::Since {
+                pr: pr.clone(),
+                commit: commit.clone(),
+            });
+            let (from, to) = (short_sha(commit), short_sha(&d.head_oid));
+            let text = format!("What changed since, from {from} to {to}");
+            item(page, since, |page, link| {
+                body(page, vec![Seg::linked(text, Role::Link, link)]);
+            });
+        }
+    });
 }
 
 /// The first line of `text` with words in it, cut to `max` columns.
@@ -261,32 +261,32 @@ pub(super) fn review_drafts(page: &mut Page, pr: &PrRef, drafts: Option<&[DraftC
     let mut drafts = Vec::from_iter(drafts);
     drafts.sort_by_key(|d| (&d.path, d.line));
     let right = vec![meta("not submitted yet")];
-    page.box_top(vec![title(drafts.len())], right);
-    for (n, draft) in drafts.into_iter().enumerate() {
-        if n > 0 {
-            page.box_rule();
-        }
-        let side = match draft.side {
-            DraftSide::Left => 'L',
-            DraftSide::Right => 'R',
-        };
-        let target = Link::Review(ReviewLink::Draft {
-            pr: pr.clone(),
-            id: draft.id,
-            url: url::diff_line(pr, &draft.path, draft.line.map(|l| (side, l))),
-        });
-        item(page, target, |page, link| {
-            let at = place(&draft.path, draft.line);
-            body(page, vec![Seg::linked(at, Role::Link, link)]);
-            let text = first_line(&draft.body, page.room(Frame::Body, 0));
-            body(page, vec![Seg::new(text, Role::Body)]);
-            if let Some(err) = &draft.error {
-                let why = format!("GitHub refused it: {err}");
-                body(page, vec![Seg::new(why, Role::Error)]);
+    page.boxed(vec![title(drafts.len())], right, |page| {
+        for (n, draft) in drafts.into_iter().enumerate() {
+            if n > 0 {
+                page.box_rule();
             }
-        });
-    }
-    page.box_bottom();
+            let side = match draft.side {
+                DraftSide::Left => 'L',
+                DraftSide::Right => 'R',
+            };
+            let target = Link::Review(ReviewLink::Draft {
+                pr: pr.clone(),
+                id: draft.id,
+                url: url::diff_line(pr, &draft.path, draft.line.map(|l| (side, l))),
+            });
+            item(page, target, |page, link| {
+                let at = place(&draft.path, draft.line);
+                body(page, vec![Seg::linked(at, Role::Link, link)]);
+                let text = first_line(&draft.body, page.room(Frame::Body, 0));
+                body(page, vec![Seg::new(text, Role::Body)]);
+                if let Some(err) = &draft.error {
+                    let why = format!("GitHub refused it: {err}");
+                    body(page, vec![Seg::new(why, Role::Error)]);
+                }
+            });
+        }
+    });
 }
 
 /// The unresolved review threads, in file order (as `]t` walks them),
@@ -310,43 +310,43 @@ pub(super) fn open_threads(
         n => format!("{heading} · {n}"),
     };
     let right = (resolved > 0).then(|| meta(format!("{resolved} resolved")));
-    page.box_top(vec![strong(title)], Vec::from_iter(right));
-    if open.is_empty() {
-        empty_row(page, "None.");
-    }
-    for (n, thread) in open.into_iter().enumerate() {
-        if n > 0 {
-            page.box_rule();
+    page.boxed(vec![strong(title)], Vec::from_iter(right), |page| {
+        if open.is_empty() {
+            empty_row(page, "None.");
         }
-        let first = thread.comments.first();
-        let target = first.map(|c| c.url.clone()).filter(|u| !u.is_empty());
-        maybe_item(page, target, |page, link| {
-            let line = (thread.line.or(thread.original_line)).filter(|_| !thread.file_level);
-            let at = place(&thread.path, line);
-            let mut segs = vec![match link {
-                Some(link) => Seg::linked(at, Role::Link, link),
-                None => strong(at),
-            }];
-            if thread.outdated {
-                tag(&mut segs, "Outdated", Bg::ContainerHigh);
+        for (n, thread) in open.into_iter().enumerate() {
+            if n > 0 {
+                page.box_rule();
             }
-            if thread.comments.iter().any(|c| fresh.contains(&c.id)) {
-                tag(&mut segs, "New", Bg::TertiaryContainer);
-            }
-            let mut said = Vec::new();
-            if let Some(c) = first {
-                said.push(login_seg(page, &c.author, Role::Meta));
-                let ago = time::ago_iso(&c.created_at, now);
-                said.push(meta(format!(" · {ago}")));
-            }
-            let replies = thread.comments.total().saturating_sub(1);
-            if replies > 0 {
-                said.push(meta(format!(" · {}", plural(replies, "reply"))));
-            }
-            page.box_line(segs, said, 0);
-            let text = first.map(|c| first_line(&c.body, page.room(Frame::Body, 0)));
-            body(page, vec![Seg::new(text.unwrap_or_default(), Role::Body)]);
-        });
-    }
-    page.box_bottom();
+            let first = thread.comments.first();
+            let target = first.map(|c| c.url.clone()).filter(|u| !u.is_empty());
+            maybe_item(page, target, |page, link| {
+                let line = (thread.line.or(thread.original_line)).filter(|_| !thread.file_level);
+                let at = place(&thread.path, line);
+                let mut segs = vec![match link {
+                    Some(link) => Seg::linked(at, Role::Link, link),
+                    None => strong(at),
+                }];
+                if thread.outdated {
+                    tag(&mut segs, "Outdated", Bg::ContainerHigh);
+                }
+                if thread.comments.iter().any(|c| fresh.contains(&c.id)) {
+                    tag(&mut segs, "New", Bg::TertiaryContainer);
+                }
+                let mut said = Vec::new();
+                if let Some(c) = first {
+                    said.push(login_seg(page, &c.author, Role::Meta));
+                    let ago = time::ago_iso(&c.created_at, now);
+                    said.push(meta(format!(" · {ago}")));
+                }
+                let replies = thread.comments.total().saturating_sub(1);
+                if replies > 0 {
+                    said.push(meta(format!(" · {}", plural(replies, "reply"))));
+                }
+                page.box_line(segs, said, 0);
+                let text = first.map(|c| first_line(&c.body, page.room(Frame::Body, 0)));
+                body(page, vec![Seg::new(text.unwrap_or_default(), Role::Body)]);
+            });
+        }
+    });
 }

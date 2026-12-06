@@ -22,8 +22,6 @@ pub struct Remote<T> {
     pub(super) extended: bool,
     /// Load more was asked for while the list reloaded: asked once it's in.
     pub(super) more_wanted: bool,
-    /// Where git could have answered it, where it came from.
-    pub source: Option<crate::source::From>,
     /// Changes whenever what a page shows of it may have: a page built
     /// at the same versions of what it reads is the same page.
     pub(crate) version: u64,
@@ -41,7 +39,6 @@ impl<T> Default for Remote<T> {
             stale: false,
             extended: false,
             more_wanted: false,
-            source: None,
             version: 0,
         }
     }
@@ -218,8 +215,6 @@ impl State {
         let Screen::Page(p) = self.screen() else { return Vec::new() };
         self.needs(&p.route)
             .into_iter()
-            // A watcher fetches what it watches when GitHub says it changed.
-            .filter(|key| !crate::live::page::watches(key))
             .filter(|key| {
                 let remote = self.data.get(key).filter(|r| !r.extended);
                 remote
@@ -234,9 +229,6 @@ impl State {
 
     /// What's loading on the visible screen, for the status bar.
     pub fn busy(&self) -> Option<String> {
-        if let Some(waiting) = crate::follow::waiting(self) {
-            return Some(waiting.to_owned());
-        }
         match self.screen() {
             Screen::Page(p) => {
                 // The page's needs, worked out once.

@@ -614,7 +614,6 @@ impl Job for Commit {
         }
         state.info(text);
         state.suggestions.reload = Some((self.pr.clone(), done.oid));
-        crate::live::soon(state);
         state.ensure(DataKey::Pr(self.pr), true)
     }
 }

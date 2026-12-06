@@ -5,16 +5,12 @@
 //! wikis, labels, milestones, files and the like are written by their own
 //! jobs.
 
-use crate::schema::schema;
+use serde_json::json;
 
 use crate::api::client::{ApiError, GitHub};
 use crate::api::model::{NodeId, RepoId};
 use crate::api::notifications::ThreadAt;
-use crate::api::queries::{
-    AddCommentPayload, AutoMergePayload, CloseIssuePayload, ClosePrPayload, DequeuePayload,
-    EnqueuePayload, GitObjectId, MergePayload, NoAutoMergePayload, ReadyPayload,
-    ReopenIssuePayload, ReopenPrPayload, StarPayload, UnstarPayload, UpdateBranchPayload,
-};
+use crate::api::raw;
 
 /// A change to make on GitHub.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -125,31 +121,15 @@ pub enum Change {
     Edit(crate::api::edit::Edit),
     /// Write in a discussion, or mark its answer.
     Discussion(crate::api::discussion::Discuss),
-    /// Add, archive or restore a project's item, or edit a draft's text.
-    Project(crate::api::project::ProjectChange),
-    /// Set a project item's field to a value, or clear it (`None`); `said`
-    /// is what it sets, as people say it ("Status to Done").
-    SetProjectField {
-        project: NodeId,
-        item: NodeId,
-        field: NodeId,
-        value: Option<crate::api::project::FieldValue>,
-        said: String,
-    },
     /// Dismiss (for a secret, resolve) a security alert, or reopen it.
     Alert(crate::api::security::AlertChange),
     /// Lock, pin, hide, a branch, sub-issues and the like
     /// ([`crate::api::manage`]).
     Manage(crate::api::manage::Manage),
-    /// A repository's settings ([`crate::api::settings`]).
-    Settings(crate::api::settings::SettingsChange),
-    /// An organization's people and teams, or an invitation sent to you
-    /// ([`crate::api::org`]).
-    Org(crate::api::org::OrgChange),
 }
 
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cynic(graphql_type = "PullRequestMergeMethod")]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum MergeMethod {
     Merge,
     Squash,
@@ -167,8 +147,8 @@ impl MergeMethod {
 }
 
 /// Why an issue was closed.
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq)]
-#[cynic(graphql_type = "IssueClosedStateReason")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum CloseReason {
     Completed,
     NotPlanned,
@@ -176,80 +156,69 @@ pub enum CloseReason {
     Duplicate,
 }
 
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq)]
-#[cynic(graphql_type = "PullRequestBranchUpdateMethod")]
-pub enum UpdateMethod {
-    Merge,
-    Rebase,
-}
-
 impl GitHub {
     /// Makes `change` on GitHub.
     pub async fn change(&self, change: &Change) -> Result<(), ApiError> {
         match change {
             Change::Comment { subject, body } => {
-                self.run::<AddComment, _>(AddCommentVariables {
-                    subject: subject.gql(),
-                    body: body.clone(),
-                })
+                self.mutate_json(
+                    raw::ADD_COMMENT,
+                    json!({ "subject": subject, "body": body }),
+                )
                 .await
             }
             Change::CommitComment { repo, oid, body } => {
                 self.comment_on_commit(repo, oid, body).await
             }
             Change::Reply { thread, body } => {
-                self.run::<crate::api::queries::Reply, _>(crate::api::queries::ReplyVariables {
-                    thread_id: thread.gql(),
-                    body: body.clone(),
-                })
+                self.mutate_json(
+                    raw::REPLY_THREAD,
+                    json!({ "threadId": thread, "body": body }),
+                )
                 .await
             }
-            Change::Star {
-                id, starred: true, ..
-            } => self.run_on::<AddStar>(id).await,
-            Change::Star { id, .. } => self.run_on::<RemoveStar>(id).await,
-            Change::Merge { pr, method, head } | Change::EnableAutoMerge { pr, method, head } => {
-                let vars = MergeVariables {
-                    pr: pr.gql(),
-                    method: *method,
-                    head: GitObjectId(head.clone()),
-                };
-                if let Change::Merge { .. } = change {
-                    self.run::<MergePr, _>(vars).await
+            Change::Star { id, starred, .. } => {
+                let q = if *starred {
+                    raw::ADD_STAR
                 } else {
-                    self.run::<EnableAutoMerge, _>(vars).await
-                }
+                    raw::REMOVE_STAR
+                };
+                self.mutate_id(q, id).await
             }
-            Change::DisableAutoMerge { pr } => self.run_on::<DisableAutoMerge>(pr).await,
+            Change::Merge { pr, method, head } | Change::EnableAutoMerge { pr, method, head } => {
+                let q = if matches!(change, Change::Merge { .. }) {
+                    raw::MERGE_PR
+                } else {
+                    raw::ENABLE_AUTO_MERGE
+                };
+                self.mutate_json(q, json!({ "pr": pr, "method": method, "head": head }))
+                    .await
+            }
+            Change::DisableAutoMerge { pr } => self.mutate_id(raw::DISABLE_AUTO_MERGE, pr).await,
             Change::Enqueue { pr, head } => {
-                self.run::<Enqueue, _>(EnqueueVariables {
-                    pr: pr.gql(),
-                    head: GitObjectId(head.clone()),
-                })
-                .await
+                self.mutate_json(raw::ENQUEUE_PR, json!({ "pr": pr, "head": head }))
+                    .await
             }
-            Change::Dequeue { pr } => self.run_on::<Dequeue>(pr).await,
-            Change::SetPrOpen { pr, open: true } => self.run_on::<ReopenPr>(pr).await,
-            Change::SetPrOpen { pr, .. } => self.run_on::<ClosePr>(pr).await,
+            Change::Dequeue { pr } => self.mutate_id(raw::DEQUEUE_PR, pr).await,
+            Change::SetPrOpen { pr, open } => {
+                let q = if *open { raw::REOPEN_PR } else { raw::CLOSE_PR };
+                self.mutate_id(q, pr).await
+            }
             Change::CloseIssue { issue, reason } => {
-                self.run::<CloseIssue, _>(CloseIssueVariables {
-                    issue: issue.gql(),
-                    reason: *reason,
-                })
+                self.mutate_json(
+                    raw::CLOSE_ISSUE,
+                    json!({ "issue": issue, "reason": reason }),
+                )
                 .await
             }
-            Change::ReopenIssue { issue } => self.run_on::<ReopenIssue>(issue).await,
-            Change::ReadyForReview { pr } => self.run_on::<MarkReady>(pr).await,
+            Change::ReopenIssue { issue } => self.mutate_id(raw::REOPEN_ISSUE, issue).await,
+            Change::ReadyForReview { pr } => self.mutate_id(raw::MARK_READY, pr).await,
             Change::UpdateBranch { pr, rebase, head } => {
-                self.run::<UpdateBranch, _>(UpdateBranchVariables {
-                    pr: pr.gql(),
-                    method: if *rebase {
-                        UpdateMethod::Rebase
-                    } else {
-                        UpdateMethod::Merge
-                    },
-                    head: GitObjectId(head.clone()),
-                })
+                let method = if *rebase { "REBASE" } else { "MERGE" };
+                self.mutate_json(
+                    raw::UPDATE_BRANCH,
+                    json!({ "pr": pr, "method": method, "head": head }),
+                )
                 .await
             }
             Change::Rerun {
@@ -313,21 +282,8 @@ impl GitHub {
             }
             Change::Edit(edit) => self.edit(edit).await,
             Change::Discussion(change) => self.discuss(change).await,
-            Change::Project(change) => self.change_project(change).await,
-            Change::SetProjectField {
-                project,
-                item,
-                field,
-                value,
-                ..
-            } => {
-                self.set_project_field(project, item, field, value.as_ref())
-                    .await
-            }
             Change::Alert(change) => self.set_alert(change).await,
             Change::Manage(change) => self.manage(change).await,
-            Change::Settings(change) => self.change_setting(change).await,
-            Change::Org(change) => self.change_org(change).await,
         }
     }
 }
@@ -349,96 +305,8 @@ impl GitHub {
         self.rest_write(http::Method::POST, path, None).await
     }
 
-    /// Sends mutation `M`, which only has to succeed.
-    pub(crate) async fn run<M, V>(&self, vars: V) -> Result<(), ApiError>
-    where
-        M: cynic::MutationBuilder<V> + serde::de::DeserializeOwned,
-        V: serde::Serialize,
-    {
-        self.mutate(M::build(vars)).await.map(drop)
+    /// Sends a single-`$id` GraphQL mutation.
+    pub(crate) async fn mutate_id(&self, query: &str, id: &NodeId) -> Result<(), ApiError> {
+        self.mutate_json(query, json!({ "id": id })).await
     }
-
-    /// Sends mutation `M` on the node `id`.
-    pub(crate) async fn run_on<M>(&self, id: &NodeId) -> Result<(), ApiError>
-    where
-        M: cynic::MutationBuilder<IdVariables> + serde::de::DeserializeOwned,
-    {
-        self.run::<M, _>(IdVariables { id: id.gql() }).await
-    }
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct IdVariables {
-    pub id: cynic::Id,
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct AddCommentVariables {
-    pub subject: cynic::Id,
-    pub body: String,
-}
-
-/// Mutations, one row each: the struct, its variables, and the field it
-/// asks for with that field's payload and input. [`GitHub::run`] sends one
-/// that only has to succeed. `MUTATIONS` counts the rows, for the test
-/// that every mutation is checked.
-macro_rules! mutations {
-    ($($(#[$doc:meta])* $name:ident($vars:literal) $field:ident: $payload:ident { $($input:tt)* })*) => {
-        $(
-            $(#[$doc])*
-            #[derive(cynic::QueryFragment, Debug)]
-            #[cynic(graphql_type = "Mutation", variables = $vars)]
-            pub struct $name {
-                #[arguments(input: { $($input)* })]
-                pub $field: Option<$payload>,
-            }
-        )*
-        #[cfg(test)]
-        pub(crate) const MUTATIONS: usize = [$(stringify!($name)),*].len();
-    };
-}
-
-pub(crate) use mutations;
-
-mutations! {
-    AddComment("AddCommentVariables") add_comment: AddCommentPayload { subjectId: $subject, body: $body }
-    AddStar("IdVariables") add_star: StarPayload { starrableId: $id }
-    RemoveStar("IdVariables") remove_star: UnstarPayload { starrableId: $id }
-    MergePr("MergeVariables") merge_pull_request: MergePayload { pullRequestId: $pr, mergeMethod: $method, expectedHeadOid: $head }
-    EnableAutoMerge("MergeVariables") enable_pull_request_auto_merge: AutoMergePayload { pullRequestId: $pr, mergeMethod: $method, expectedHeadOid: $head }
-    DisableAutoMerge("IdVariables") disable_pull_request_auto_merge: NoAutoMergePayload { pullRequestId: $id }
-    Enqueue("EnqueueVariables") enqueue_pull_request: EnqueuePayload { pullRequestId: $pr, expectedHeadOid: $head }
-    Dequeue("IdVariables") dequeue_pull_request: DequeuePayload { id: $id }
-    ClosePr("IdVariables") close_pull_request: ClosePrPayload { pullRequestId: $id }
-    ReopenPr("IdVariables") reopen_pull_request: ReopenPrPayload { pullRequestId: $id }
-    CloseIssue("CloseIssueVariables") close_issue: CloseIssuePayload { issueId: $issue, stateReason: $reason }
-    ReopenIssue("IdVariables") reopen_issue: ReopenIssuePayload { issueId: $id }
-    MarkReady("IdVariables") mark_pull_request_ready_for_review: ReadyPayload { pullRequestId: $id }
-    UpdateBranch("UpdateBranchVariables") update_pull_request_branch: UpdateBranchPayload { pullRequestId: $pr, updateMethod: $method, expectedHeadOid: $head }
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct MergeVariables {
-    pub pr: cynic::Id,
-    pub method: MergeMethod,
-    pub head: GitObjectId,
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct EnqueueVariables {
-    pub pr: cynic::Id,
-    pub head: GitObjectId,
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct CloseIssueVariables {
-    pub issue: cynic::Id,
-    pub reason: CloseReason,
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct UpdateBranchVariables {
-    pub pr: cynic::Id,
-    pub method: UpdateMethod,
-    pub head: GitObjectId,
 }

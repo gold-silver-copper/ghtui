@@ -39,11 +39,6 @@ pub enum Target {
     Discussion(crate::discuss::Writing),
     /// A new discussion: its title on the first line, then its text.
     NewDiscussion(crate::manage::Starting),
-    /// A project's draft issue, new or edited: its title on the first
-    /// line, then its text.
-    ProjectDraft(crate::projects::Drafting),
-    /// A repository's rule, webhook or deploy key, as `Name: value` lines.
-    Setting(crate::settings::Form),
     /// A form's text, on its page.
     Form(crate::forms::Text),
 }
@@ -58,8 +53,6 @@ impl Target {
             Target::Edit(e) => format!("Edit {}", e.name),
             Target::Discussion(w) => w.title.clone(),
             Target::NewDiscussion(s) => s.title(),
-            Target::ProjectDraft(d) => d.title.clone(),
-            Target::Setting(f) => f.title(),
             Target::Form(text) => text.title(state),
         }
     }
@@ -72,9 +65,6 @@ impl Target {
             Target::Edit(_) => "save",
             Target::Discussion(w) => w.save(),
             Target::NewDiscussion(_) => "start discussion",
-            Target::ProjectDraft(d) if d.draft.is_some() => "save",
-            Target::ProjectDraft(_) => "add draft",
-            Target::Setting(f) => f.save(),
             Target::Form(text) => text.save(state),
         }
     }
@@ -90,27 +80,15 @@ pub struct Compose {
     pub discard_armed: Option<&'static str>,
     /// The list of who or what an `@` or `#` being typed can be.
     pub completing: crate::typing::Completing,
-    /// Your saved replies, listed to insert one (`ctrl-g`).
-    pub saved: Option<crate::site::replies::Choosing>,
 }
 
 impl Compose {
     pub fn new(theme: &Theme, target: Target, text: &str) -> Self {
         let mut input = editor(theme, text);
-        match target {
-            // A draft's text goes below its title.
-            Target::ProjectDraft(_) if input.lines().len() == 1 => {
-                input.insert_newline();
-                input.insert_newline();
+        if matches!(target, Target::NewDiscussion(_)) {
+            for to in crate::forms::TITLE {
+                input.move_cursor(*to);
             }
-            // A form starts on its first field: a setting's first value,
-            // a discussion's title.
-            Target::Setting(_) | Target::NewDiscussion(_) => {
-                for to in crate::forms::TITLE {
-                    input.move_cursor(*to);
-                }
-            }
-            _ => {}
         }
         Self {
             target,
@@ -119,7 +97,6 @@ impl Compose {
             sent: Sent::default(),
             discard_armed: None,
             completing: crate::typing::Completing::default(),
-            saved: None,
         }
     }
 
@@ -160,9 +137,6 @@ pub(crate) fn on_key(state: &mut State, key: KeyEvent) -> Cmds {
     };
     if compose.sent.sending {
         return Cmds::new();
-    }
-    if let Some(cmds) = crate::site::replies::on_key(state, key) {
-        return cmds;
     }
     if let Some(cmds) = crate::typing::on_compose_key(state, key) {
         return cmds;
@@ -257,14 +231,6 @@ pub(crate) fn save(state: &mut State) -> Cmds {
             crate::discuss::send(&w, body)
         }
         Target::NewDiscussion(s) => crate::manage::start(state, &s, &body),
-        Target::ProjectDraft(d) => match d.send(&body) {
-            Ok(cmds) => {
-                crate::forms::sending(state);
-                cmds
-            }
-            Err(why) => say(state, why),
-        },
-        Target::Setting(f) => crate::settings::submit(state, &f, &body),
     }
 }
 

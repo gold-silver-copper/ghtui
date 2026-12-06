@@ -65,13 +65,11 @@ fn a_conversation_is_locked_with_a_reason_and_unlocked_after_asking() {
     });
     assert_eq!(fixtures::sent_change(&cmds), (&lock, &By::Act(issue())));
     answer(&mut s, &cmds, Ok(()));
-    assert!(s.following.is_some(), "it waits for GitHub to show it");
     issue_shows(&mut s, |d| {
         d.locked = Some(crate::api::manage::Locked {
             reason: Some(LockReason::TooHeated),
         });
     });
-    assert!(s.following.is_none());
     assert!(screen_text(&s).contains("Locked as too heated"));
 
     act(&mut s, Action::Lock);
@@ -117,7 +115,6 @@ fn a_merged_pull_requests_branch_is_deleted_and_restored() {
         d.state = PrState::Merged;
         d.head_gone = true;
     });
-    assert!(s.following.is_none());
     assert!(screen_text(&s).contains("branch deleted"));
     let cmds = act(&mut s, Action::DeleteBranch);
     let restore = Change::Manage(Manage::RestoreBranch {
@@ -149,7 +146,6 @@ fn a_pull_request_converts_back_to_a_draft_after_asking() {
     );
     answer(&mut s, &cmds, Ok(()));
     pr_shows(&mut s, |d| d.state = PrState::Draft);
-    assert!(s.following.is_none());
 }
 
 /// A new base is chosen from the branches, then asked about.
@@ -221,7 +217,6 @@ fn an_issue_closes_as_a_duplicate_of_one_chosen() {
     assert_eq!(fixtures::sent_change(&cmds), (&close, &By::Act(issue())));
     answer(&mut s, &cmds, Ok(()));
     issue_shows(&mut s, |d| d.state = IssueState::NotPlanned);
-    assert!(s.following.is_none());
 }
 
 /// A hidden comment is folded, saying why; `za` shows it, and `,H`
@@ -244,7 +239,6 @@ fn a_comment_is_hidden_with_a_reason_and_shows_folded() {
             c.hiding.reason = Some("off-topic".into());
         }
     });
-    assert!(s.following.is_none());
     let shown = screen_text(&s);
     assert!(shown.contains("Hidden as off-topic"), "{shown}");
     assert!(!shown.contains("120 columns, centered?"), "{shown}");
@@ -281,7 +275,6 @@ fn sub_issues_and_what_blocks_an_issue_change_in_their_pickers() {
     issue_shows(&mut s, |d| {
         d.sub_issues = vec![linked(3, "Second"), linked(2, "First")].into();
     });
-    assert!(s.following.is_none());
     let cmds = press(&mut s, "#5<Enter>");
     let add = Change::Manage(Manage::SubIssue {
         parent: NodeId::new("I_14"),
@@ -293,7 +286,6 @@ fn sub_issues_and_what_blocks_an_issue_change_in_their_pickers() {
     issue_shows(&mut s, |d| {
         d.sub_issues = vec![linked(3, "Second"), linked(2, "First"), linked(5, "Third")].into();
     });
-    assert!(s.following.is_none());
     s.overlay = None;
     act(&mut s, Action::SubIssues);
     let cmds = press(&mut s, "<Enter>");
@@ -315,7 +307,6 @@ fn sub_issues_and_what_blocks_an_issue_change_in_their_pickers() {
     assert_eq!(fixtures::sent_change(&cmds).0, &blocked);
     answer(&mut s, &cmds, Ok(()));
     issue_shows(&mut s, |d| d.blocked_by = vec![linked(4, "Blocker")].into());
-    assert!(s.following.is_none());
     assert!(screen_text(&s).contains("Blocked by"));
 }
 
@@ -348,7 +339,6 @@ fn a_branch_for_an_issue_is_made_then_checked_out() {
     issue_shows(&mut s, |d| {
         d.branches = vec!["14-pages-wrap-at-the-terminal-width".to_owned()].into();
     });
-    assert!(s.following.is_none());
 }
 
 /// Pinning needs write access; transferring picks a repository of the
@@ -364,7 +354,6 @@ fn an_issue_is_pinned_and_transferred() {
     assert_eq!(fixtures::sent_change(&cmds).0, &pin);
     answer(&mut s, &cmds, Ok(()));
     issue_shows(&mut s, |d| d.pinned = true);
-    assert!(s.following.is_none());
     assert!(screen_text(&s).contains("Pinned"));
 
     let cmds = from_menu(&mut s, "transfer");
@@ -430,7 +419,6 @@ fn a_discussion_closes_with_a_reason() {
     let mut d = fixtures::discussion();
     d.closed = Some(Some(DiscussionReason::Resolved));
     fetched(&mut s, DataKey::Discussion(of, 14603), Data::from(d));
-    assert!(s.following.is_none());
     assert!(screen_text(&s).contains("Closed as resolved"));
 }
 

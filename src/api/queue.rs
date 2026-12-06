@@ -82,7 +82,7 @@ impl GitHub {
 mod wire {
     use serde::Deserialize;
 
-    use crate::api::browse::UserLogin as Login;
+    use crate::api::browse::Actor as Login;
     use crate::api::browse::wire::Counted;
     use crate::api::model::QueueState;
 

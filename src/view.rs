@@ -1,7 +1,7 @@
 //! The view: a pure function of [`State`] (plus the current time).
 
 use crate::theme::Bg;
-use crate::ui::bars::{Banner, StatusBar};
+use crate::ui::bars::Banner;
 use crate::ui::chrome::{Header, KeyPanel, SearchField, SearchPanel, TabBar, TitleBar};
 use crate::ui::overlays::Palette;
 use crate::ui::page::{Link, PageView, columns};
@@ -174,24 +174,7 @@ pub fn view(state: &State, frame: &mut Frame, now: u64) {
         .render(rect, buf);
     }
 
-    let busy = state.busy();
-    let rate_limit = state
-        .rate_limits
-        .tightest()
-        .map(|(_, b)| ("API", b.remaining, b.limit));
-    let view = state.screen().diff().map(|d| d.prefs.label());
-    StatusBar {
-        ctx,
-        view: view.as_deref(),
-        busy: busy.as_deref(),
-        spinner: crate::state::SPINNER
-            .get(state.spinner % crate::state::SPINNER.len())
-            .unwrap_or(&""),
-        notice: state.notices.shown(),
-        rate_limit,
-        hints: &state.key_hints(),
-    }
-    .render(status, buf);
+    state.status_bar(now).render(status, buf);
 
     match &state.overlay {
         Some(Overlay::Picker(p)) => {
@@ -211,16 +194,9 @@ pub fn view(state: &State, frame: &mut Frame, now: u64) {
         }
         Some(Overlay::Compose(compose)) => {
             let title = compose.target.title(state);
-            // Saved replies, while they're listed; else what an `@` or
-            // `#` can be.
-            let (completions, selected) = match crate::site::replies::shown(state) {
-                Some((rows, at)) => (Some(rows), at),
-                None => (
-                    crate::typing::completions(state)
-                        .map(|choices| choices.into_iter().map(|c| c.label).collect::<Vec<_>>()),
-                    compose.completing.selected,
-                ),
-            };
+            let completions = crate::typing::completions(state)
+                .map(|choices| choices.into_iter().map(|c| c.label).collect::<Vec<_>>());
+            let selected = compose.completing.selected;
             let rows = compose.rows();
             // Where the comment will go, or (without room there) a strip
             // above the status bar.

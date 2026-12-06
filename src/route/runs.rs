@@ -235,7 +235,7 @@ impl Family for Page {
                         step: *step,
                         query,
                         keys: cx.keys,
-                        follows: crate::live::page::follows(b.state, repo, *job),
+                        follows: false,
                     };
                     pages::job(page, repo, j, log, at, now);
                 }

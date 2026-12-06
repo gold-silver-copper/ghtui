@@ -2,7 +2,6 @@
 //! what else it shows, or a time it shows relative to now.
 
 use super::*;
-use crate::source::{Clone, From};
 use crate::ui::page::Page;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -52,7 +51,6 @@ fn only_what_a_page_shows_rebuilds_it() {
         other,
         Data::Issue(Some(Box::new(fixtures::issue()))),
     );
-    update(&mut state, Msg::Offline(crate::offline::Msg::Probed(false)));
     update(&mut state, Msg::Timer(Timer::Minute));
     assert!(std::ptr::eq(built(&state), before));
 
@@ -106,7 +104,6 @@ fn recent_times_build_a_page_at_most_once_a_minute() {
     for second in 1..=300 {
         CLOCK.store(NOW + second, Ordering::Relaxed);
         let before = built(&state);
-        update(&mut state, Msg::Timer(Timer::Watch(0)));
         assert!(std::ptr::eq(built(&state), before), "at {second}s");
         if second % 60 == 0 {
             update(&mut state, Msg::Timer(Timer::Minute));
@@ -115,30 +112,6 @@ fn recent_times_build_a_page_at_most_once_a_minute() {
     }
     // Each minute, one of them reads differently.
     assert_eq!(builds, 5);
-}
-
-/// Where git read a file comes with the file, and the page says it.
-#[test]
-fn a_file_says_where_git_read_it() {
-    let mut state = with_repo();
-    let route = blob("main", "src/main.rs");
-    let _ = state.push(route.clone());
-    let key = state.needs(&route).pop().unwrap();
-    let source = From::Git {
-        clone: Clone::Cache,
-        at: None,
-        listed: None,
-    };
-    update(
-        &mut state,
-        Msg::Fetched {
-            key,
-            result: Ok(Data::from(fixtures::blob())),
-            cached_at: None,
-            source: Some(source),
-        },
-    );
-    assert!(page_text(&state).contains("Read by git from ghtui's clone"));
 }
 
 /// How often a long conversation is built while nothing happens on it,

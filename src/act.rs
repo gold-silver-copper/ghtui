@@ -14,11 +14,9 @@ use crate::api::model::{
     ChecksState, MergeState, PrDetail, PrRef, Readiness, RepoId, ReviewDecision,
 };
 use crate::api::notifications::Inbox;
-use crate::api::project::ProjectRef;
-use crate::route::{Route, discussions, issues, projects, pulls, runs, search, security, settings};
+use crate::route::{Route, discussions, issues, pulls, runs, search, security};
 
 use crate::data::{DataKey, Picked};
-use crate::follow::{Expectation, Shown};
 use crate::forms::{About, Answer, Ask};
 use crate::keymap::Action;
 use crate::nav;
@@ -97,16 +95,6 @@ pub enum By {
     Edit(Subject),
 }
 
-/// What a page shows once GitHub has a change made on it: GitHub can
-/// take a while (a cancel, a minute or more), so what it's about is
-/// fetched again until it shows it ([`crate::follow`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Shows {
-    pub change: Change,
-    /// What it changed: the page's own subject, or a row's on a list.
-    pub about: Subject,
-}
-
 /// An action asked for on something not loaded yet (a list's row, a
 /// pull request to check out): it runs once that's in, if you're still
 /// on the page.
@@ -172,18 +160,6 @@ pub fn take(state: &mut State, planned: Result<Step, String>) -> Cmds {
     }
 }
 
-/// Why what's on screen can't be acted on yet: GitHub hasn't shown the
-/// last change, so it's old.
-pub fn settled(state: &State) -> Result<(), String> {
-    match awaiting_here(state) {
-        Some(waiting) => Err(format!(
-            "GitHub hasn't shown the last change yet ({}): wait a moment",
-            doing(&waiting.change).to_lowercase()
-        )),
-        None => Ok(()),
-    }
-}
-
 /// Runs one of [`ACTIONS`] on what's on screen, or on the selected row
 /// of a list.
 pub fn act(state: &mut State, action: Action) -> Cmds {
@@ -202,7 +178,7 @@ pub fn act(state: &mut State, action: Action) -> Cmds {
 }
 
 fn act_on(state: &mut State, subject: Subject, action: Action) -> Cmds {
-    let step = match plan_for(state, &subject, action) {
+    let step = match plan_here(state, &subject, action) {
         Err(why) => Err(why),
         Ok(Plan::Ask(title, facts, choices)) => Ok(Step::Ask(Box::new(confirm(
             action, subject, title, facts, choices,
@@ -252,18 +228,10 @@ pub enum Subject {
     Inbox {
         query: String,
     },
-    /// A project's items, at a view.
-    Project(ProjectRef, Option<u64>),
     /// A security alert.
     Alert(crate::api::security::AlertRef),
     /// A discussion and its comments.
     Discussion(crate::api::browse::DiscussionsOf, u64),
-    /// A page of a repository's Settings tab ([`crate::settings`]).
-    Settings(RepoId, crate::api::settings::SettingsPage),
-    /// An organization's people or teams ([`crate::org`]).
-    Org(crate::org::At),
-    /// An invitation sent to you ([`crate::invited`]).
-    Invited(crate::invited::At),
 }
 
 impl Subject {
@@ -299,50 +267,6 @@ impl Subject {
         })
     }
 
-    /// Its page.
-    fn route(&self) -> Route {
-        match self {
-            Subject::Pr(pr) => Route::pr(pr.clone()),
-            Subject::Issue(repo, number) => Route::issue(repo.clone(), *number),
-            Subject::Run(repo, run, attempt) => Route::Runs(runs::WorkflowRun {
-                repo: repo.clone(),
-                run: *run,
-                attempt: *attempt,
-            }),
-            Subject::Job(repo, run, job) => Route::Runs(runs::Job {
-                repo: repo.clone(),
-                run: *run,
-                job: *job,
-                step: None,
-                query: String::new(),
-            }),
-            Subject::Thread { query, .. } | Subject::Inbox { query } => {
-                Route::Search(search::Notifications {
-                    query: query.clone(),
-                })
-            }
-            Subject::Project(project, view) => Route::Projects(projects::Project {
-                project: project.clone(),
-                view: *view,
-            }),
-            Subject::Alert(a) => Route::Security(security::Alert {
-                repo: a.repo.clone(),
-                kind: a.kind,
-                number: a.number,
-            }),
-            Subject::Discussion(of, number) => Route::Discussions(discussions::Discussion {
-                of: of.clone(),
-                number: *number,
-            }),
-            Subject::Settings(repo, page) => Route::Settings(settings::Page {
-                repo: repo.clone(),
-                page: *page,
-            }),
-            Subject::Org(at) => at.route(),
-            Subject::Invited(at) => at.route(),
-        }
-    }
-
     /// What planning for it reads.
     fn need(&self) -> DataKey {
         match self {
@@ -353,12 +277,8 @@ impl Subject {
             Subject::Thread { query, .. } | Subject::Inbox { query } => {
                 DataKey::Notifications(query.clone())
             }
-            Subject::Project(project, view) => DataKey::Project(project.clone(), *view),
             Subject::Alert(a) => DataKey::Alert(a.clone()),
             Subject::Discussion(of, number) => DataKey::Discussion(of.clone(), *number),
-            Subject::Settings(repo, page) => DataKey::Settings(repo.clone(), *page),
-            Subject::Org(at) => at.need(),
-            Subject::Invited(_) => DataKey::Invitations,
         }
     }
 
@@ -374,14 +294,6 @@ impl Subject {
             Subject::Run(..) | Subject::Job(..) => matches!(action, A::Rerun | A::Close),
             Subject::Thread { .. } => matches!(action, A::MarkRead | A::MarkDone),
             Subject::Inbox { .. } => matches!(action, A::MarkAllRead | A::MarkAllDone),
-            // Moving and setting go through `crate::projects`, writing in
-            // a discussion through `crate::discuss`, settings through
-            // `crate::settings`, an organization's people through
-            // `crate::org`, your invitations through `crate::invited`.
-            Subject::Project(..)
-            | Subject::Settings(..)
-            | Subject::Org(_)
-            | Subject::Invited(_) => false,
         }
     }
 
@@ -393,12 +305,8 @@ impl Subject {
             Subject::Job(..) => "the job".to_owned(),
             Subject::Thread { .. } => "the notification".to_owned(),
             Subject::Inbox { .. } => "your notifications".to_owned(),
-            Subject::Project(..) => "the project".to_owned(),
             Subject::Alert(_) => "the alert".to_owned(),
             Subject::Discussion(..) => "the discussion".to_owned(),
-            Subject::Settings(repo, _) => format!("{repo}'s settings"),
-            Subject::Org(at) => at.name(),
-            Subject::Invited(_) => "your invitation".to_owned(),
         }
     }
 }
@@ -477,12 +385,6 @@ fn elsewhere(action: Action) -> &'static str {
         Action::Rerun => "Re-running works on a workflow run or a job",
         _ => "That works on a pull request (or its row in a list)",
     }
-}
-
-fn plan_for(state: &State, subject: &Subject, action: Action) -> Result<Plan, String> {
-    let plan = plan_here(state, subject, action)?;
-    settled(state)?;
-    Ok(plan)
 }
 
 /// `remote`'s data; `None` until it's loaded; why it couldn't load.
@@ -618,9 +520,6 @@ fn plan_here(state: &State, subject: &Subject, action: Action) -> Result<Plan, S
             loaded(state.remote(&subject.need()), &name)?;
             crate::manage::discussion_close(state, of, *number)
         }
-        Subject::Project(..) | Subject::Settings(..) | Subject::Org(_) | Subject::Invited(_) => {
-            Err(elsewhere(action).to_owned())
-        }
     }
 }
 
@@ -640,9 +539,8 @@ fn pr_plan(state: &State, pr: &PrRef, d: &PrDetail, action: Action) -> Result<Pl
         Action::Merge | Action::UpdateBranch | Action::Approve if !open => Err(not_open()),
         Action::Merge => merge::plan(state, pr, d),
         Action::UpdateBranch if readiness == Readiness::Conflicts => Err(format!(
-            "It conflicts with {}: {} resolves that",
+            "It conflicts with {}: resolve conflicts locally and push",
             d.base_ref,
-            key(Action::ResolveConflicts)
         )),
         Action::Close => {
             let (title, label, reopen) = match d.state {
@@ -896,7 +794,7 @@ fn on_changed(state: &mut State, change: &Change, by: By, result: Result<(), Fai
             if sender {
                 state.overlay = None;
             }
-            state.info(done(change));
+            state.info(spec(change).done);
             // The unread count follows, as the inbox does.
             let mut cmds = Cmds::new();
             if notifies(change) {
@@ -906,39 +804,29 @@ fn on_changed(state: &mut State, change: &Change, by: By, result: Result<(), Fai
                 cmds.extend(crate::edit::after(state));
             }
             cmds.extend(crate::manage::after(state, change));
-            cmds.extend(crate::settings::after(state, change));
             match by {
-                By::Confirm(about) | By::Act(about) | By::Edit(about) => {
-                    if let Some(route) = state.route().cloned() {
-                        let change = change.clone();
-                        crate::follow::expect(state, route, Shows { change, about });
-                    }
-                }
                 // It shows in its thread.
                 By::Reply(pr) => return Cmd::Api(Api::FetchThreads(pr)).into(),
-                By::Compose | By::Star => {}
+                By::Confirm(_) | By::Act(_) | By::Edit(_) | By::Compose | By::Star => {}
             }
             cmds.extend(state.load_visible(false));
             cmds
         }
         Err(err) => {
             tracing::warn!(?change, %err, "a change to GitHub failed");
-            // GitHub couldn't be reached: it waits in the queue, if it can.
-            if let Some(cmds) = crate::offline::queue_change(state, change, &by, &err, sender) {
-                return cmds;
-            }
             if let Change::Star { repo, starred, .. } = change {
                 nav::set_starred(state, repo, !starred);
             }
             let text = failure(change, &err);
             // What was written comes back to edit.
-            let mut cmds = Cmds::new();
-            if sender
+            let mut cmds = if sender
                 && let Some(Overlay::Ask(confirm)) = &mut state.overlay
                 && let Some((target, written)) = confirm.back.take()
             {
-                cmds = state.compose(target, &written);
-            }
+                state.compose(target, &written)
+            } else {
+                Cmds::new()
+            };
             if sender {
                 cmds.extend(crate::forms::say(state, text));
             } else {
@@ -946,169 +834,6 @@ fn on_changed(state: &mut State, change: &Change, by: By, result: Result<(), Fai
             }
             cmds
         }
-    }
-}
-
-/// The change the page on screen waits to see, if any.
-pub fn awaiting_here(state: &State) -> Option<&Shows> {
-    crate::follow::here(state)
-}
-
-impl Expectation for Shows {
-    /// What the page is about, and its edits or project fields where the
-    /// change shows there.
-    fn needs(&self, _: &State, _: &Route) -> Vec<DataKey> {
-        let edit =
-            matches!(self.change, Change::Edit(_)) || crate::manage::polls_activity(&self.change);
-        let more = edit.then(|| crate::edit::polls(&self.about)).flatten();
-        let fields = crate::projects::sidebar::polls(&self.change, &self.about);
-        let people = match &self.about {
-            Subject::Org(at) => at.also(),
-            _ => None,
-        };
-        std::iter::once(self.about.need())
-            .chain(more.or(fields))
-            .chain(people)
-            .collect()
-    }
-
-    fn waiting(&self) -> &'static str {
-        match &self.change {
-            Change::CancelRun { .. } => "Cancel requested: waiting for GitHub to stop the run",
-            Change::Rerun { .. } | Change::RerunJob { .. } => {
-                "Waiting for GitHub to start the re-run"
-            }
-            Change::Merge { .. } => "Waiting for GitHub to show the merge",
-            Change::EnableAutoMerge { .. } => "Waiting for GitHub to show auto-merge",
-            Change::Enqueue { .. } => "Waiting for GitHub to show it in the merge queue",
-            Change::UpdateBranch { .. } => "Waiting for GitHub to update the branch",
-            _ => "Waiting for GitHub to show the change",
-        }
-    }
-
-    /// On another page (a re-run) only when it was made on its own page,
-    /// not a list's row.
-    fn shown(&self, state: &State, route: &Route) -> Shown {
-        match shown(state, &self.change, &self.about) {
-            Shown::There(..) if Subject::of(route).as_ref() != Some(&self.about) => Shown::Yes,
-            shown => shown,
-        }
-    }
-
-    /// The rest of the page (a pull request's commits, or the list the
-    /// row was on) follows too.
-    fn then(&self, state: &mut State, route: &Route) -> Cmds {
-        let mut cmds = state.ensure_route(route, true);
-        // GitHub may count the unread later than it marks them.
-        if notifies(&self.change) {
-            cmds.extend(state.ensure(DataKey::Unread, true));
-        }
-        cmds
-    }
-}
-
-/// `change` shown on `about`'s page, to follow there.
-fn there(change: &Change, about: Subject) -> Shown {
-    let change = change.clone();
-    Shown::There(about.route(), Box::new(Shows { change, about }))
-}
-
-/// Whether the page shows a change GitHub accepted: on another page, the
-/// run's latest attempt, the job re-run.
-fn shown(state: &State, change: &Change, about: &Subject) -> Shown {
-    let yes = |b: bool| if b { Shown::Yes } else { Shown::No };
-    let pr = |pr: &PrRef| state.pr(pr);
-    match (change, about) {
-        (Change::Manage(m), about) => yes(crate::manage::shows(state, m, about)),
-        (Change::Settings(c), Subject::Settings(repo, page)) => {
-            yes(crate::settings::shows(state, c, repo, *page))
-        }
-        (Change::Org(c), Subject::Org(at)) => yes(crate::org::shows(state, c, at)),
-        (Change::Org(c), Subject::Invited(_)) => yes(crate::invited::shows(state, c)),
-        (_, Subject::Discussion(of, number)) => {
-            yes(crate::discuss::shows(state, change, of, *number))
-        }
-        (Change::Edit(edit), about) => yes(crate::edit::shown(state, edit, about)),
-        (Change::SetProjectField { .. }, Subject::Issue(..) | Subject::Pr(_)) => {
-            yes(crate::projects::sidebar::shows(state, change, about))
-        }
-        (_, Subject::Pr(r)) => {
-            let Some(d) = pr(r) else { return Shown::No };
-            let merged = d.state == PrState::Merged;
-            yes(match change {
-                Change::Merge { .. } => merged,
-                // Auto-merge ends once it merges, or in a queue, once
-                // it's queued.
-                Change::EnableAutoMerge { .. } => {
-                    d.auto_merge.is_some() || d.queued.is_some() || merged
-                }
-                Change::DisableAutoMerge { .. } => d.auto_merge.is_none(),
-                Change::Enqueue { .. } => d.queued.is_some() || merged,
-                Change::Dequeue { .. } => d.queued.is_none(),
-                Change::SetPrOpen { open, .. } => d.state.is_open() == *open,
-                Change::ReadyForReview { .. } => d.state != PrState::Draft,
-                Change::UpdateBranch { head, .. } => d.head_oid != *head,
-                _ => true,
-            })
-        }
-        (Change::CloseIssue { .. } | Change::ReopenIssue { .. }, Subject::Issue(repo, number)) => {
-            let Some(issue) = issue(state, repo, *number) else { return Shown::No };
-            let open = issue.state == IssueState::Open;
-            yes(open == matches!(change, Change::ReopenIssue { .. }))
-        }
-        (Change::Rerun { .. }, Subject::Run(repo, run, Some(_))) => {
-            there(change, Subject::Run(repo.clone(), *run, None))
-        }
-        (Change::Rerun { .. } | Change::CancelRun { .. }, Subject::Run(repo, run, attempt)) => {
-            let key = DataKey::Run(repo.clone(), *run, *attempt);
-            let Some(r) = state.picked::<WorkflowRun>(&key) else { return Shown::No };
-            let running = r.outcome == CheckOutcome::Pending;
-            yes(running == matches!(change, Change::Rerun { .. }))
-        }
-        (
-            Change::Rerun { .. } | Change::RerunJob { .. } | Change::CancelRun { .. },
-            Subject::Job(repo, run, job),
-        ) => {
-            let Some(j) = state.picked::<Job>(&DataKey::Job(repo.clone(), *job)) else {
-                return Shown::No;
-            };
-            let latest = j.attempt == j.run.attempt;
-            let running = j.run.outcome == CheckOutcome::Pending;
-            match (change, j.run.rerun) {
-                (Change::CancelRun { .. }, _) => yes(!running),
-                (_, Some(rerun)) => there(change, Subject::Job(repo.clone(), *run, rerun)),
-                // Following it here, or its re-run left this job out.
-                (Change::Rerun { failed_only, .. }, None) => yes((latest
-                    && running
-                    && j.attempt > 1)
-                    || (*failed_only
-                        && !latest
-                        && !matches!(j.outcome, CheckOutcome::Failure | CheckOutcome::Cancelled))),
-                _ => yes(latest && running && j.attempt > 1),
-            }
-        }
-        (Change::MarkRead { .. } | Change::MarkDone { .. }, Subject::Thread { query, .. }) => {
-            let key = DataKey::Notifications(query.clone());
-            let Some(inbox) = state.picked::<Inbox>(&key) else { return Shown::No };
-            // Read, it stays, read (or leaves a list of the unread); done,
-            // it leaves.
-            let row = |id: &str| inbox.list.items.iter().find(|n| n.id == id);
-            yes(match change {
-                Change::MarkDone { thread } => row(&thread.id).is_none(),
-                Change::MarkRead { thread } => row(thread).is_none_or(|n| !n.unread),
-                _ => true,
-            })
-        }
-        (Change::MarkAllRead { .. } | Change::MarkEach { .. }, Subject::Inbox { query }) => {
-            let key = DataKey::Notifications(query.clone());
-            let shows = state.picked::<Inbox>(&key);
-            yes(shows.is_some_and(|i| inbox::shows(i, change)))
-        }
-        (Change::SetProjectField { .. } | Change::Project(_), Subject::Project(project, view)) => {
-            yes(crate::projects::shows(state, change, project, *view))
-        }
-        (Change::Alert(c), _) => yes(crate::security::shows(state, c)),
-        _ => Shown::Yes,
     }
 }
 
@@ -1132,7 +857,7 @@ pub fn follow(state: &mut State) -> Cmds {
     if ask.sent.sending || !ACTIONS.contains(action) {
         return cmds;
     }
-    let planned = plan_for(state, about, *action);
+    let planned = plan_here(state, about, *action);
     match (planned, &mut state.overlay) {
         (Err(why), _) => {
             state.overlay = None;
@@ -1158,161 +883,212 @@ fn notifies(change: &Change) -> bool {
     )
 }
 
+/// Everything a change says about itself: while running, if refused,
+/// once done, and what fine-grained permission it needs.
+pub(crate) struct Spec {
+    pub doing: &'static str,
+    pub refused: &'static str,
+    pub done: std::borrow::Cow<'static, str>,
+    pub needs: &'static str,
+}
+
+impl Spec {
+    pub(crate) fn new(
+        doing: &'static str,
+        refused: &'static str,
+        done: impl Into<std::borrow::Cow<'static, str>>,
+        needs: &'static str,
+    ) -> Self {
+        Self {
+            doing,
+            refused,
+            done: done.into(),
+            needs,
+        }
+    }
+}
+
 /// What a change is doing while GitHub answers: "Merging".
 pub(crate) fn doing(change: &Change) -> std::borrow::Cow<'static, str> {
-    match change {
-        Change::SetProjectField { said, value, .. } => {
-            let doing = if value.is_some() {
-                "Setting"
-            } else {
-                "Clearing"
-            };
-            format!("{doing} {said}").into()
-        }
-        _ => said(change).0.into(),
-    }
+    spec(change).doing.into()
 }
 
-/// What a change is doing while GitHub answers ("Merging"), and what it
-/// is, for "GitHub refused …" ("the merge").
-fn said(change: &Change) -> (&'static str, &'static str) {
+fn spec(change: &Change) -> Spec {
+    use std::borrow::Cow;
+    const PR_CONTENTS: &str = "Contents: write and Pull requests: write";
+    const PR: &str = "Pull requests: write";
+    const ISSUES: &str = "Issues: write";
+    const ACTIONS: &str = "Actions: write";
+    const NOTIF: &str = "Notifications (classic tokens only)";
     match change {
-        Change::Comment { .. } | Change::CommitComment { .. } => ("Posting", "the comment"),
-        Change::Reply { .. } => ("Posting", "the reply"),
-        Change::Star { starred: true, .. } => ("Starring", "the star"),
-        Change::Star { .. } => ("Unstarring", "removing the star"),
-        Change::Merge { .. } => ("Merging", "the merge"),
-        Change::EnableAutoMerge { .. } => ("Enabling auto-merge", "enabling auto-merge"),
-        Change::DisableAutoMerge { .. } => ("Disabling auto-merge", "disabling auto-merge"),
-        Change::Enqueue { .. } => (
-            "Adding it to the merge queue",
-            "adding it to the merge queue",
+        Change::Comment { .. } => Spec::new(
+            "Posting",
+            "the comment",
+            "Comment posted",
+            "Issues or Pull requests: write",
         ),
-        Change::Dequeue { .. } => (
-            "Removing it from the merge queue",
-            "removing it from the merge queue",
+        Change::CommitComment { .. } => Spec::new(
+            "Posting",
+            "the comment",
+            "Comment posted",
+            "Contents: write",
         ),
-        Change::SetPrOpen { open: true, .. } | Change::ReopenIssue { .. } => {
-            ("Reopening", "reopening it")
-        }
-        Change::SetPrOpen { .. } | Change::CloseIssue { .. } => ("Closing", "closing it"),
-        Change::ReadyForReview { .. } => {
-            ("Marking it ready for review", "marking it ready for review")
-        }
-        Change::UpdateBranch { .. } => ("Updating the branch", "updating the branch"),
-        Change::Rerun { .. } | Change::RerunJob { .. } => {
-            ("Asking GitHub to re-run it", "the re-run")
-        }
-        Change::CancelRun { .. } => ("Cancelling the run", "cancelling the run"),
-        Change::MarkRead { .. } => ("Marking it read", "marking it read"),
-        Change::MarkDone { .. } => ("Marking it done", "marking it done"),
-        Change::MarkAllRead { .. } | Change::MarkEach { done: false, .. } => {
-            ("Marking them read", "marking them read")
-        }
-        Change::MarkEach { .. } => ("Marking them done", "marking them done"),
-        // Its progress names the field ([`doing`]).
-        Change::SetProjectField { .. } => ("Setting the field", "setting the field"),
-        Change::Edit(edit) => crate::edit::said(edit),
-        Change::Discussion(d) => crate::discuss::said(d),
-        Change::Alert(c) => crate::security::said(c),
-        Change::Project(c) => crate::projects::said(c),
-        Change::Manage(m) => crate::manage::said(m),
-        Change::Settings(c) => crate::settings::said(c),
-        Change::Org(c) => crate::org::said(c),
-    }
-}
-
-/// What a change did, once GitHub said so.
-fn done(change: &Change) -> String {
-    match change {
-        Change::Comment { .. } | Change::CommitComment { .. } => "Comment posted".into(),
-        Change::Reply { .. } => "Reply posted".into(),
+        Change::Reply { .. } => Spec::new("Posting", "the reply", "Reply posted", PR),
         Change::Star {
             repo,
             starred: true,
             ..
-        } => format!("Starred {repo}"),
-        Change::Star { repo, .. } => format!("Unstarred {repo}"),
-        Change::Merge { .. } => "Merged".into(),
-        Change::EnableAutoMerge { .. } => "Auto-merge enabled: it merges when ready".into(),
-        Change::DisableAutoMerge { .. } => "Auto-merge disabled".into(),
-        Change::Enqueue { .. } => "Added to the merge queue".into(),
-        Change::Dequeue { .. } => "Removed from the merge queue".into(),
-        Change::SetPrOpen { open: true, .. } | Change::ReopenIssue { .. } => "Reopened".into(),
-        Change::SetPrOpen { .. } => "Closed".into(),
-        Change::CloseIssue {
-            reason: CloseReason::NotPlanned,
-            ..
-        } => "Closed as not planned".into(),
-        Change::CloseIssue { .. } => "Closed as completed".into(),
-        Change::ReadyForReview { .. } => "Ready for review".into(),
-        Change::UpdateBranch { rebase: true, .. } => "Branch rebased".into(),
-        Change::UpdateBranch { .. } => "Branch updated".into(),
-        Change::Rerun {
-            failed_only: true, ..
-        } => "Re-running the failed jobs".into(),
-        Change::Rerun { .. } => "Re-running the run".into(),
-        Change::RerunJob { .. } => "Re-running the job".into(),
-        Change::CancelRun { .. } => "Cancelling the run".into(),
-        Change::MarkRead { .. } | Change::MarkAllRead { .. } => "Marked read".into(),
-        Change::MarkDone { .. } => "Marked done".into(),
+        } => Spec::new(
+            "Starring",
+            "the star",
+            format!("Starred {repo}"),
+            "Starring: write",
+        ),
+        Change::Star { repo, .. } => Spec::new(
+            "Unstarring",
+            "removing the star",
+            format!("Unstarred {repo}"),
+            "Starring: write",
+        ),
+        Change::Merge { .. } => Spec::new("Merging", "the merge", "Merged", PR_CONTENTS),
+        Change::EnableAutoMerge { .. } => Spec::new(
+            "Enabling auto-merge",
+            "enabling auto-merge",
+            "Auto-merge enabled: it merges when ready",
+            PR_CONTENTS,
+        ),
+        Change::DisableAutoMerge { .. } => Spec::new(
+            "Disabling auto-merge",
+            "disabling auto-merge",
+            "Auto-merge disabled",
+            PR,
+        ),
+        Change::Enqueue { .. } => Spec::new(
+            "Adding it to the merge queue",
+            "adding it to the merge queue",
+            "Added to the merge queue",
+            PR_CONTENTS,
+        ),
+        Change::Dequeue { .. } => Spec::new(
+            "Removing it from the merge queue",
+            "removing it from the merge queue",
+            "Removed from the merge queue",
+            PR,
+        ),
+        Change::SetPrOpen { open: true, .. } => {
+            Spec::new("Reopening", "reopening it", "Reopened", PR)
+        }
+        Change::SetPrOpen { .. } => Spec::new("Closing", "closing it", "Closed", PR),
+        Change::CloseIssue { reason, .. } => Spec::new(
+            "Closing",
+            "closing it",
+            if *reason == CloseReason::NotPlanned {
+                "Closed as not planned"
+            } else {
+                "Closed as completed"
+            },
+            ISSUES,
+        ),
+        Change::ReopenIssue { .. } => Spec::new("Reopening", "reopening it", "Reopened", ISSUES),
+        Change::ReadyForReview { .. } => Spec::new(
+            "Marking it ready for review",
+            "marking it ready for review",
+            "Ready for review",
+            PR,
+        ),
+        Change::UpdateBranch { rebase, .. } => Spec::new(
+            "Updating the branch",
+            "updating the branch",
+            if *rebase {
+                "Branch rebased"
+            } else {
+                "Branch updated"
+            },
+            PR_CONTENTS,
+        ),
+        Change::Rerun { failed_only, .. } => Spec::new(
+            "Asking GitHub to re-run it",
+            "the re-run",
+            if *failed_only {
+                "Re-running the failed jobs"
+            } else {
+                "Re-running the run"
+            },
+            ACTIONS,
+        ),
+        Change::RerunJob { .. } => Spec::new(
+            "Asking GitHub to re-run it",
+            "the re-run",
+            "Re-running the job",
+            ACTIONS,
+        ),
+        Change::CancelRun { .. } => Spec::new(
+            "Cancelling the run",
+            "cancelling the run",
+            "Cancelling the run",
+            ACTIONS,
+        ),
+        Change::MarkRead { .. } => {
+            Spec::new("Marking it read", "marking it read", "Marked read", NOTIF)
+        }
+        Change::MarkDone { .. } => {
+            Spec::new("Marking it done", "marking it done", "Marked done", NOTIF)
+        }
+        Change::MarkAllRead { .. } => Spec::new(
+            "Marking them read",
+            "marking them read",
+            "Marked read",
+            NOTIF,
+        ),
         Change::MarkEach { threads, done } => {
             let state = if *done { "done" } else { "read" };
-            match threads.len() {
+            let (doing, refused) = if *done {
+                ("Marking them done", "marking them done")
+            } else {
+                ("Marking them read", "marking them read")
+            };
+            let msg = match threads.len() {
                 1 => format!("Marked 1 notification {state}"),
                 n => format!("Marked {n} notifications {state}"),
-            }
+            };
+            Spec::new(doing, refused, msg, NOTIF)
         }
-        Change::Edit(edit) => crate::edit::done(edit).into(),
-        Change::Discussion(d) => crate::discuss::done(d).into(),
-        Change::SetProjectField {
-            value: None, said, ..
-        } => format!("Cleared {said}"),
-        Change::SetProjectField { said, .. } => format!("Set {said}"),
-        Change::Alert(c) => crate::security::done(c),
-        Change::Project(c) => crate::projects::done(c).into(),
-        Change::Manage(m) => crate::manage::done(m),
-        Change::Settings(c) => crate::settings::done(c),
-        Change::Org(c) => crate::org::done(c),
-    }
-}
-
-/// The permission a fine-grained token needs for `change`.
-pub fn needs(change: &Change) -> &'static str {
-    match change {
-        Change::Comment { .. } | Change::Edit(_) => "Issues or Pull requests: write",
-        Change::CommitComment { .. } => "Contents: write",
-        Change::Star { .. } => "Starring: write",
-        Change::Merge { .. }
-        | Change::UpdateBranch { .. }
-        | Change::EnableAutoMerge { .. }
-        | Change::Enqueue { .. } => "Contents: write and Pull requests: write",
-        Change::SetPrOpen { .. }
-        | Change::ReadyForReview { .. }
-        | Change::Reply { .. }
-        | Change::DisableAutoMerge { .. }
-        | Change::Dequeue { .. } => "Pull requests: write",
-        Change::CloseIssue { .. } | Change::ReopenIssue { .. } => "Issues: write",
-        Change::Rerun { .. } | Change::RerunJob { .. } | Change::CancelRun { .. } => {
-            "Actions: write"
+        Change::Edit(edit) => {
+            let (doing, refused) = crate::edit::said(edit);
+            Spec::new(
+                doing,
+                refused,
+                crate::edit::done(edit),
+                "Issues or Pull requests: write",
+            )
         }
-        Change::MarkRead { .. }
-        | Change::MarkDone { .. }
-        | Change::MarkAllRead { .. }
-        | Change::MarkEach { .. } => "Notifications (classic tokens only)",
-        Change::SetProjectField { .. } | Change::Project(_) => "Projects: write",
-        Change::Alert(c) => crate::security::needs(c),
-        Change::Discussion(_) => "Discussions: write",
-        Change::Manage(m) => crate::manage::needs(m),
-        Change::Settings(c) => crate::settings::needs(c),
-        Change::Org(c) => crate::org::needs(c),
+        Change::Discussion(d) => {
+            let (doing, refused) = crate::discuss::said(d);
+            Spec::new(
+                doing,
+                refused,
+                crate::discuss::done(d),
+                "Discussions: write",
+            )
+        }
+        Change::Alert(c) => {
+            let (doing, refused) = crate::security::said(c);
+            Spec::new(
+                doing,
+                refused,
+                Cow::Owned(crate::security::done(c)),
+                crate::security::needs(c),
+            )
+        }
+        Change::Manage(m) => crate::manage::spec(m),
     }
 }
 
 /// Why a change failed, in GitHub's words, and the permission it needs
 /// when GitHub says the token lacks one.
 fn failure(change: &Change, err: &Failure) -> String {
-    let what = said(change).1;
+    let s = spec(change);
+    let what = s.refused;
     let reason = err.to_string();
     // GitHub refuses with 403 for other reasons too ("already running"),
     // so only its words say it's a permission.
@@ -1329,15 +1105,11 @@ fn failure(change: &Change, err: &Failure) -> String {
     if !denied {
         return refused;
     }
-    let needs = needs(change);
+    let needs = s.needs;
     let scope: String = match change {
-        Change::SetProjectField { .. } | Change::Project(_) => {
-            "a classic token needs the project scope; a fine-grained one, Projects: write".into()
-        }
         Change::Alert(_) => format!(
             "a fine-grained token needs {needs}; a classic one, the security_events or repo scope"
         ),
-        Change::Org(c) => crate::org::scope(c),
         // Fine-grained tokens can't read notifications at all.
         _ if notifies(change) => {
             "notifications take a classic token with the notifications or repo scope".into()
@@ -1386,7 +1158,7 @@ fn offers(state: &State, out: &mut Vec<crate::nav::Doable>) {
             Action::MarkDone => "done",
             _ => "",
         };
-        let why = plan_for(state, &subject, action).err();
+        let why = plan_here(state, &subject, action).err();
         Some(crate::nav::row("Change", action, label, short, why))
     });
     out.extend(rows);

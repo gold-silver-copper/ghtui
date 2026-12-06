@@ -12,7 +12,6 @@ use crate::route::{Route, people};
 
 use crate::act::Step;
 use crate::data::DataKey;
-use crate::follow::{Expectation, Shown};
 use crate::keymap::Action;
 use crate::nav::{Doable, row};
 use crate::picker::{Choice, Kind, Rows, entry, listed};
@@ -68,11 +67,6 @@ impl Job for Follow {
             Ok(()) => {
                 let did = if self.on { "Following" } else { "Unfollowed" };
                 state.info(format!("{did} @{}", self.login));
-                let shows = Followed {
-                    key: key.clone(),
-                    on: self.on,
-                };
-                expect(state, shows);
                 state.ensure(key, true)
             }
             Err(why) => {
@@ -113,13 +107,6 @@ impl Job for SetStatus {
                     None => "Status cleared",
                 };
                 state.info(said);
-                expect(
-                    state,
-                    StatusShown {
-                        key: key.clone(),
-                        status: self.status,
-                    },
-                );
                 state.ensure(key, true)
             }
             Err(why) => {
@@ -133,13 +120,6 @@ impl Job for SetStatus {
                 Cmds::new()
             }
         }
-    }
-}
-
-/// Waits, on the page on screen, for GitHub to show `what`.
-fn expect(state: &mut State, what: impl Expectation) {
-    if let Some(route) = state.route().cloned() {
-        crate::follow::expect(state, route, what);
     }
 }
 
@@ -157,59 +137,6 @@ fn refused(what: &str, why: &Failure, doing: &str, scope: &str, fine: &str) -> S
         );
     }
     format!("GitHub refused {what}: {why}")
-}
-
-/// Following someone, once their profile shows it.
-#[derive(Debug)]
-struct Followed {
-    key: DataKey,
-    on: bool,
-}
-
-impl Expectation for Followed {
-    fn needs(&self, _: &State, _: &Route) -> Vec<DataKey> {
-        vec![self.key.clone()]
-    }
-
-    fn waiting(&self) -> &'static str {
-        "Waiting for GitHub to show the follow"
-    }
-
-    fn shown(&self, state: &State, _: &Route) -> Shown {
-        let p = state.picked::<Profile>(&self.key);
-        p.is_some_and(|p| p.followed == Some(self.on)).into()
-    }
-}
-
-/// Your status, once your profile shows it.
-#[derive(Debug)]
-struct StatusShown {
-    key: DataKey,
-    status: Option<NewStatus>,
-}
-
-impl Expectation for StatusShown {
-    fn needs(&self, _: &State, _: &Route) -> Vec<DataKey> {
-        vec![self.key.clone()]
-    }
-
-    fn waiting(&self) -> &'static str {
-        "Waiting for GitHub to show your status"
-    }
-
-    /// Its message and whether you're busy: GitHub may write the emoji
-    /// its own way.
-    fn shown(&self, state: &State, _: &Route) -> Shown {
-        let Some(p) = state.picked::<Profile>(&self.key) else { return Shown::No };
-        let now = p.status.as_ref();
-        let message = now.and_then(|s| s.message.as_deref()).unwrap_or_default();
-        let busy = now.is_some_and(|s| s.busy);
-        match &self.status {
-            Some(s) => message == s.message.trim() && busy == s.busy,
-            None => message.is_empty() && !busy,
-        }
-        .into()
-    }
 }
 
 /// Where a profile is kept.

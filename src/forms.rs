@@ -88,7 +88,6 @@ pub fn compose_here(state: &mut State) -> Cmds {
 /// Enter on one of a form's rows.
 pub fn row(state: &mut State, row: &Row) -> Cmds {
     match (row, here(state)) {
-        (Row::New, _) => crate::state::apply(state, Action::NewHere),
         (Row::Text(part), Some(kind)) => (kind.compose)(state, *part),
         (Row::Save, Some(_)) => submit(state),
         (_, Some(kind)) => (kind.row)(state, row),
@@ -558,12 +557,8 @@ pub enum Answer {
         public: bool,
     },
     DeleteGist,
-    Site(crate::site::Answer),
-    Housekeeping(crate::housekeeping::Answer),
     /// Suggestions committed ([`crate::suggest`]).
     CommitSuggestions(Box<crate::suggest::Commit>),
-    /// A merge resolving conflicts, committed ([`crate::conflicts`]).
-    CommitMerge(Box<crate::conflicts::Finish>),
     /// A change to GitHub, about what [`About::Act`] says.
     Change(crate::api::change::Change),
 }
@@ -583,10 +578,7 @@ impl Answer {
             Answer::DeleteAsset(_) => "Deleting the asset…",
             Answer::Gist { .. } => "Creating the gist…",
             Answer::DeleteGist => "Deleting the gist…",
-            Answer::Site(a) => a.busy(),
-            Answer::Housekeeping(a) => a.busy(),
             Answer::CommitSuggestions(_) => "Committing and pushing…",
-            Answer::CommitMerge(_) => "Committing the merge and pushing…",
         };
         busy.to_owned()
     }
@@ -652,10 +644,7 @@ fn answered(state: &mut State, route: &Route, answer: Answer) -> Cmds {
         Answer::DeleteAsset(name) => crate::release::assets::delete(state, &name),
         Answer::Gist { public } => crate::gist::create(state, route, public),
         Answer::DeleteGist => crate::gist::delete(state, route),
-        Answer::Site(a) => crate::site::answer(state, route, a),
-        Answer::Housekeeping(a) => crate::housekeeping::answer(state, route, a),
         Answer::CommitSuggestions(job) => crate::suggest::send(state, *job),
-        Answer::CommitMerge(job) => crate::conflicts::send(state, *job),
         Answer::Change(_) => Cmds::new(),
     }
 }

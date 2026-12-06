@@ -248,7 +248,7 @@ pub fn save(state: &mut State, id: u64, name: &str) -> Cmds {
 fn workflow_here(state: &State) -> Option<(RepoId, String)> {
     let file = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
     match state.route()? {
-        Route::Runs(runs::Workflow { repo, file }) | Route::Runs(runs::Dispatch { repo, file }) => {
+        Route::Runs(runs::Workflow { repo, file } | runs::Dispatch { repo, file }) => {
             Some((repo.clone(), file.clone()))
         }
         Route::Runs(runs::WorkflowRun { repo, run, attempt }) => {

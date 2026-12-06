@@ -30,7 +30,7 @@ fn threads_show_navigate_and_resolve() {
         AnnotationKey::Thread(NodeId::new("open"))
     );
     // The status bar leads with what fits a thread.
-    let hints = s.key_hints();
+    let hints = Vec::from_iter(s.key_hints().into_iter().map(|(_, k, w)| (k, w)));
     assert_eq!(
         hints.get(1..3),
         Some(&[("c".into(), "reply".into()), ("x".into(), "resolve".into())][..])

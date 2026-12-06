@@ -3,7 +3,7 @@
 
 use serde::Deserialize;
 
-use crate::api::browse::UserLogin;
+use crate::api::browse::Actor;
 use crate::api::model::RepoId;
 use crate::api::{ApiError, GitHub};
 
@@ -30,7 +30,7 @@ impl GitHub {
         let users = format!("{base}/assignees?per_page=100");
         let issues = format!("{base}/issues?state=all&sort=updated&per_page=100");
         let (users, issues) = futures::join!(
-            self.rest_json::<Vec<UserLogin>>(&users, format!("{repo}'s assignable users")),
+            self.rest_json::<Vec<Actor>>(&users, format!("{repo}'s assignable users")),
             self.rest_json::<Vec<Issue>>(&issues, format!("{repo}'s issues")),
         );
         Ok(Mentionable {

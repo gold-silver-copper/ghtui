@@ -1,0 +1,39 @@
+query ($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviews(first: 100, after: $after) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          id
+          fullDatabaseId
+          author {
+            login
+          }
+          state
+          body
+          submittedAt
+          createdAt
+          commit {
+            oid
+          }
+          comments(first: 0) {
+            totalCount
+          }
+          viewerCanUpdate
+          viewerCanDelete
+          viewerCanReact
+          reactionGroups {
+            content
+            viewerHasReacted
+            reactors {
+              totalCount
+            }
+          }
+        }
+      }
+    }
+  }
+}

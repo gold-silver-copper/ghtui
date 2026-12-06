@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use crate::act::Step;
 use crate::api::browse::{Asset, Release};
 use crate::api::model::RepoId;
-use crate::data::DataKey;
 use crate::forms::Answer;
 use crate::keymap::Action;
 use crate::picker::{Choice, entry};
@@ -288,27 +287,11 @@ pub fn delete(state: &mut State, name: &str) -> Cmds {
     work::start(Delete(of))
 }
 
-/// The release's page, if it's on screen, follows GitHub until it shows
-/// the asset there (or gone).
-fn follow(state: &mut State, of: Of, there: bool) -> Cmds {
-    let route = super::page(of.repo.clone(), of.tag.clone());
+/// Refreshes the release's page if it's on screen.
+fn follow(state: &mut State, of: Of, _there: bool) -> Cmds {
+    let route = super::page(of.repo, of.tag);
     if state.route() != Some(&route) {
         return Cmds::new();
     }
-    let what = super::Expected::Asset {
-        repo: of.repo,
-        tag: of.tag,
-        name: of.name,
-        there,
-    };
-    crate::follow::expect(state, route.clone(), what);
     state.ensure_route(&route, true)
-}
-
-/// Whether the release's page shows asset `name` there (or gone).
-pub fn shows(state: &State, repo: &RepoId, tag: &str, name: &str, there: bool) -> bool {
-    let key = DataKey::Release(repo.clone(), tag.to_owned());
-    state
-        .picked::<Release>(&key)
-        .is_some_and(|r| asset(r, name).is_some() == there)
 }

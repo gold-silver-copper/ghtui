@@ -132,8 +132,6 @@ impl State {
             Link::Artifact { id, name } => crate::workflows::save(self, *id, name),
             Link::Asset(name) => crate::release::assets::open(self, name),
             Link::Review(link) => crate::talk::follow(self, link),
-            Link::Setting(link) => crate::settings::follow_link(self, link),
-            Link::Queued(id) => crate::offline::follow(self, *id),
             Link::State(state) => set_list_state(self, state),
             // Enter on a comment doesn't start writing: `>` does.
             Link::Quote { .. } => {

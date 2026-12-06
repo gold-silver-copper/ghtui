@@ -48,11 +48,14 @@ pub fn decode(shape: u8, json: &[u8]) {
         15 => model!(b::wire_discussions::Hit, v => v.into_hit()),
         16 => model!(b::wire_discussions::Detail, v => v.into_detail(repo)),
         17 => model!(b::WireContributions, v => v.into_contributions()),
-        18 => model!(b::PagedRepos, v => v.filter_results(b::RepoCard::into_summary)),
-        19 => model!(b::PagedStars, v => v.filter_results(b::RepoCard::into_summary)),
-        20 => model!(b::ReleaseList, v => v.filter_results(|r| Some(r.into_release()))),
+        18 | 19 => {
+            model!(wire::Connection<b::RepoCard>, v => v.nodes.into_iter().flatten().filter_map(b::RepoCard::into_summary).collect::<Vec<_>>());
+        }
+        20 => {
+            model!(wire::Connection<b::WireRelease>, v => v.into_results(b::WireRelease::into_release));
+        }
         21 => model!(b::WireReleaseFull, v => v.into_release()),
-        22 => model!(b::TagRefs, v => v.filter_results(b::TagRef::into_info)),
+        22 => model!(wire::Connection<b::TagRef>, v => v.into_results(b::TagRef::into_info)),
         23 => model!(b::WireCommit, v => v.into_detail()),
         24 => model!(b::RepoFull, v => v.into_overview()),
         25 => model!(b::BrowseItem, v => v.into_issue()),
@@ -64,7 +67,9 @@ pub fn decode(shape: u8, json: &[u8]) {
             (b::rest_actions::Job, b::rest_actions::Run),
             (job, run) => job.into_job(run.into_job_run(None))
         ),
-        31 => model!(b::CommitHistory, v => v.filter_results(|c| Some(c.into_info()))),
+        31 => {
+            model!(crate::api::queries::Paged<b::CommitCard>, v => v.filter_results(|c| Some(c.into_info())));
+        }
         _ => model!(
             wire::Connection<b::wire_branches::Branch>,
             v => v.into_results(|b| b.into_info(&repo, None))

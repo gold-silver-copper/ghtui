@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::api::client::{ApiError, GitHub};
-use crate::api::housekeeping::RefKind;
 use crate::api::model::{Capped, NodeId, RepoId};
 use crate::api::raw;
 pub use crate::api::timeline::LockReason;
@@ -256,10 +255,19 @@ impl GitHub {
     pub(crate) async fn manage(&self, change: &Manage) -> Result<(), ApiError> {
         let (query, vars) = match change {
             Manage::DeleteBranch { repo, branch } => {
-                return self.delete_ref(repo, RefKind::Branch, branch).await;
+                let encoded = crate::ui::pages::url::encode_path(branch);
+                let path = format!(
+                    "/repos/{}/{}/git/refs/heads/{encoded}",
+                    repo.owner, repo.name
+                );
+                return self.rest_write(http::Method::DELETE, &path, None).await;
             }
             Manage::RestoreBranch { repo, branch, oid } => {
-                return self.create_ref(repo, RefKind::Branch, branch, oid).await;
+                let path = format!("/repos/{}/{}/git/refs", repo.owner, repo.name);
+                let body = json!({ "ref": format!("refs/heads/{branch}"), "sha": oid });
+                return self
+                    .rest_write(http::Method::POST, &path, Some(&body))
+                    .await;
             }
             Manage::ConvertToDraft { pr } => (raw::CONVERT_TO_DRAFT, json!({ "id": pr })),
             Manage::ChangeBase { pr, base } => {

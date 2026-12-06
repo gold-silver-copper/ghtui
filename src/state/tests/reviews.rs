@@ -4,8 +4,7 @@
 
 use crate::act::{By, Subject};
 use crate::api::edit::{Edit, Written};
-use crate::api::model::ReviewState;
-use crate::api::timeline::{Item, What};
+use crate::api::timeline::What;
 use crate::route::pulls;
 
 use super::*;
@@ -211,7 +210,6 @@ fn an_issues_timeline_and_development() {
     assert!(aside.contains("Development"), "{aside}");
     assert!(aside.contains("#12 Cap the reading width"), "{aside}");
     assert!(aside.contains("Bug"), "{aside}");
-    assert!(aside.contains("▦ Roadmap · In progress"), "{aside}");
 }
 
 /// A closed pull request says who closed it and when.
@@ -234,39 +232,6 @@ fn a_closed_pr_says_who_closed_it() {
         "{}",
         text(&s)
     );
-}
-
-/// Another's review that comes in while you look is marked New and named
-/// in the status bar; yours isn't.
-#[test]
-fn a_new_review_is_marked_new() {
-    let mut s = conversation();
-    s.viewer = Some("octocat".into());
-    let _ = crate::live::schedule(&mut s);
-    let mut activity = fixtures::activity();
-    activity.timeline.items.push(Item::Review(fixtures::review(
-        2_000_009,
-        "defunkt",
-        ReviewState::ChangesRequested,
-        "Please split this.",
-        "2026-10-03T11:00:00Z",
-    )));
-    activity.timeline.items.push(Item::Review(fixtures::review(
-        2_000_010,
-        "octocat",
-        ReviewState::Commented,
-        "Done.",
-        "2026-10-03T11:30:00Z",
-    )));
-    fetched(&mut s, DataKey::PrActivity(pr()), Data::from(activity));
-    fixtures::says(&s, "defunkt requested changes");
-    let page = text(&s);
-    let defunkt = page
-        .lines()
-        .find(|l| l.contains("defunkt requested changes"));
-    assert!(defunkt.is_some_and(|l| l.contains("New")), "{page}");
-    let mine = page.lines().find(|l| l.contains("octocat reviewed"));
-    assert!(mine.is_some_and(|l| !l.contains("New")), "{page}");
 }
 
 /// Once git has read the file at the thread's commit, the thread shows

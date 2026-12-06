@@ -34,7 +34,6 @@ fn home_selects_the_first_row_and_opens_it() {
         cmds,
         vec![
             fixtures::fetch_pr(&pr),
-            fetch(DataKey::InProjects(pr.repo.clone(), pr.number)),
             fetch(DataKey::PrActivity(pr.clone()))
         ]
     );

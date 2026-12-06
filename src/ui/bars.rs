@@ -3,7 +3,10 @@
 
 #![deny(clippy::arithmetic_side_effects)]
 
+use std::borrow::Cow;
+
 use crate::api::model::ChecksState;
+use crate::keymap::Action;
 use crate::theme::Bg;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -22,28 +25,31 @@ pub enum Notice {
     Error(String),
 }
 
+/// A key hint: what a click on it runs, its keys, and what they do.
+pub type Hint = (Option<Action>, String, Cow<'static, str>);
+
 pub struct StatusBar<'a> {
     pub ctx: Ctx<'a>,
     /// What's loading, if anything, and the spinner's frame.
-    pub busy: Option<&'a str>,
+    pub busy: Option<String>,
     pub spinner: &'a str,
     pub notice: Option<&'a Notice>,
     /// `(label, remaining, limit)` for the tightest rate-limit bucket.
     pub rate_limit: Option<(&'a str, u64, u64)>,
     /// How what's on screen is shown, when there's a choice (a diff by
     /// syntax or by lines).
-    pub view: Option<&'a str>,
-    /// `(keys, what they do)` here, most useful first; shown when there's no
-    /// notice, as many as fit.
-    pub hints: &'a [(String, std::borrow::Cow<'static, str>)],
+    pub view: Option<String>,
+    /// The hints here, most useful first; shown when there's no notice, as
+    /// many as fit.
+    pub hints: Vec<Hint>,
 }
 
-impl Widget for StatusBar<'_> {
-    fn render(self, area: Rect, buf: &mut Buffer) {
+impl StatusBar<'_> {
+    /// What's drawn at the left before the hints, and at the right.
+    fn ends(&self) -> (Vec<Span<'_>>, Vec<Span<'_>>) {
         let theme = self.ctx.theme;
-        fill(buf, area, theme, BAR);
         let mut left = Vec::new();
-        if let Some(busy) = self.busy {
+        if let Some(busy) = &self.busy {
             left.push(Span::styled(
                 format!("{} {busy}", self.spinner),
                 theme.accent(BAR),
@@ -60,8 +66,8 @@ impl Widget for StatusBar<'_> {
         }
 
         let mut right = Vec::new();
-        if let Some(view) = self.view {
-            right.push(Span::styled(view, theme.meta(BAR)));
+        if let Some(view) = &self.view {
+            right.push(Span::styled(view.as_str(), theme.meta(BAR)));
             right.push(Span::styled("   ", theme.body(BAR)));
         }
         if let Some((label, remaining, limit)) = self.rate_limit {
@@ -74,21 +80,44 @@ impl Widget for StatusBar<'_> {
             right.push(Span::styled(format!("{label} {remaining}/{limit}"), style));
             right.push(Span::styled("   ", theme.body(BAR)));
         }
-        if self.notice.is_none() {
-            // As many hints as fit, whole.
-            let used = text::spans_width(right.iter().chain(&left));
-            let mut room = usize::from(area.width.saturating_sub(2 * PAD_X))
-                .saturating_sub(used.saturating_add(1));
-            for (i, (keys, what)) in self.hints.iter().enumerate() {
-                let gap = if i == 0 { 1 } else { 4 };
-                let w = text::width(keys).saturating_add(text::width(what));
-                let Some(rest) = room.checked_sub(w.saturating_add(gap)) else { break };
-                room = rest;
-                if i > 0 {
-                    left.push(Span::styled("   ", theme.body(BAR)));
-                }
-                left.extend(key_hints(theme, BAR, &[(keys.as_str(), &**what)]));
+        (left, right)
+    }
+
+    /// The hints that fit `area` whole, and where each is: what's drawn,
+    /// and what a click lands on. None under a notice.
+    pub fn hints_at(&self, area: Rect) -> Vec<(Rect, &Hint)> {
+        if self.notice.is_some() || area.height == 0 {
+            return Vec::new();
+        }
+        let (left, right) = self.ends();
+        let inner = inset(area, PAD_X, 0);
+        let lead = text::spans_width(left.iter());
+        let used = lead.saturating_add(text::spans_width(right.iter()));
+        let mut room = usize::from(inner.width).saturating_sub(used.saturating_add(1));
+        let mut x = inner.x.saturating_add(cols(lead));
+        let placed = self.hints.iter().enumerate().map_while(|(i, hint)| {
+            let gap = if i == 0 { 1 } else { 4 };
+            let w = text::width(&hint.1).saturating_add(text::width(&hint.2));
+            room = room.checked_sub(w.saturating_add(gap))?;
+            x = x.saturating_add(if i == 0 { 0 } else { 3 });
+            let rect = Rect::new(x, inner.y, cols(w.saturating_add(1)), 1);
+            x = rect.right();
+            Some((rect, hint))
+        });
+        placed.collect()
+    }
+}
+
+impl Widget for StatusBar<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        let theme = self.ctx.theme;
+        fill(buf, area, theme, BAR);
+        let (mut left, mut right) = self.ends();
+        for (i, (_, (_, keys, what))) in self.hints_at(area).into_iter().enumerate() {
+            if i > 0 {
+                left.push(Span::styled("   ", theme.body(BAR)));
             }
+            left.extend(key_hints(theme, BAR, &[(keys.as_str(), &**what)]));
         }
         while right
             .last()

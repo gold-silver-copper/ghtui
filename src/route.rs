@@ -11,14 +11,11 @@ pub mod discussions;
 pub mod gists;
 pub mod issues;
 pub mod people;
-pub mod projects;
 pub mod pulls;
 pub mod releases;
 pub mod runs;
 pub mod search;
 pub mod security;
-pub mod settings;
-pub mod wiki;
 
 use std::borrow::Cow;
 
@@ -47,14 +44,8 @@ pub enum Route {
     Pulls(pulls::Page),
     /// Searches, and your notifications.
     Search(search::Page),
-    /// A repository's Settings tab.
-    Settings(settings::Page),
-    /// Projects.
-    Projects(projects::Page),
     /// Security advisories and alerts.
     Security(security::Page),
-    /// A repository's wiki.
-    Wiki(wiki::Page),
     /// Discussions, a repository's or an organization's.
     Discussions(discussions::Page),
     /// Gists.
@@ -65,12 +56,6 @@ pub enum Route {
     Releases(releases::Page),
     /// Its Actions: runs, jobs, workflows and deployments.
     Runs(runs::Page),
-    /// Insights, Explore and topics, starred lists, packages
-    /// ([`crate::site`]).
-    Site(crate::site::Page),
-    /// One of housekeeping's forms: a label, a milestone, a fork, a new
-    /// repository, a file.
-    Housekeeping(crate::housekeeping::FormOf),
 }
 
 /// Where a link leads.
@@ -171,17 +156,12 @@ impl Route {
             Route::Issues(p) => p,
             Route::Pulls(p) => p,
             Route::Search(p) => p,
-            Route::Settings(p) => p,
-            Route::Projects(p) => p,
             Route::Security(p) => p,
-            Route::Wiki(p) => p,
             Route::Discussions(p) => p,
             Route::Gists(p) => p,
             Route::People(p) => p,
             Route::Releases(p) => p,
             Route::Runs(p) => p,
-            Route::Site(p) => p,
-            Route::Housekeeping(p) => p,
         }
     }
 
@@ -338,10 +318,8 @@ type RepoParse = fn(&RepoId, &[&str], &Url<'_>) -> Option<Target>;
 const TOP: &[fn(&Url<'_>) -> Option<Target>] = &[
     app::parse,
     search::parse,
-    projects::parse,
     security::parse,
     discussions::parse,
-    crate::housekeeping::parse,
     // A profile is any name GitHub hasn't taken.
     people::parse,
 ];
@@ -349,18 +327,14 @@ const TOP: &[fn(&Url<'_>) -> Option<Target>] = &[
 /// What they make of the path after `/<owner>/<repo>`, asked in this
 /// order: housekeeping's forms (`milestones/new`) before the milestones.
 const REPO: &[RepoParse] = &[
-    crate::housekeeping::parse_repo,
     code::parse_repo,
     issues::parse_repo,
     pulls::parse_repo,
     runs::parse_repo,
     releases::parse_repo,
     discussions::parse_repo,
-    wiki::parse_repo,
     people::parse_repo,
-    projects::parse_repo,
     security::parse_repo,
-    settings::parse_repo,
 ];
 
 /// What a URL opens in ghtui, or `None` for the browser.
@@ -392,9 +366,6 @@ fn parse(parsed: &url::Url) -> Option<Target> {
         segments: &segments,
         url: parsed,
     };
-    if let Some(page) = crate::site::parse(&segments, |name| url.param(name)) {
-        return Some(Target::Page(Route::Site(page)));
-    }
     // Names that can't be GitHub's are pages GitHub doesn't have.
     if let ["stars" | "orgs" | "users", login, ..] = segments.as_slice()
         && !valid_login(login)
@@ -645,7 +616,6 @@ pub(crate) mod arb {
 pub(crate) mod tests {
     use super::*;
     use crate::api::browse::RepoSort;
-    use crate::api::project::{ProjectOwner, ProjectRef, ProjectsOf};
     use crate::git::Oid;
     use crate::route::security::valid_ghsa;
 
@@ -719,8 +689,6 @@ pub(crate) mod tests {
                 false,
             ),
             ("https://github.com/o/r/blame/main".to_owned(), false),
-            ("https://github.com/o/r/wiki/Some%20Page".to_owned(), true),
-            ("https://github.com/o/r/wiki/a%01b".to_owned(), false),
             (
                 "https://github.com/o/r/actions/workflows/ci.yml".to_owned(),
                 true,
@@ -1094,7 +1062,7 @@ pub(crate) mod tests {
         ] {
             assert_eq!(Dest::from_url(&of.url()).target, Target::Files(of.clone()));
             let dest = Dest::from_url(&of.file_url("a.rs", Some(lines)));
-            assert_eq!(dest.target, Target::Files(of.clone()));
+            assert_eq!(dest.target, Target::Files(of));
             assert_eq!(dest.anchor.as_deref(), Some(anchor.as_str()));
         }
         // A repository (or owner) named `blob` keeps its blame.
@@ -1243,73 +1211,6 @@ pub(crate) mod tests {
     }
 
     /// Projects open from their owner's, their own and their views'
-    /// URLs, and an item from a view's side pane; each URL leads back.
-    #[test]
-    fn projects_open_from_their_urls() {
-        let org = ProjectRef {
-            owner: ProjectOwner::Org("octo-org".into()),
-            number: 5,
-        };
-        let user = ProjectRef {
-            owner: ProjectOwner::User("octocat".into()),
-            number: 3,
-        };
-        let cases = [
-            (
-                "https://github.com/orgs/octo-org/projects",
-                Route::Projects(projects::Projects(ProjectsOf::Owner(org.owner.clone()))),
-            ),
-            (
-                "https://github.com/users/octocat/projects",
-                Route::Projects(projects::Projects(ProjectsOf::Owner(user.owner.clone()))),
-            ),
-            (
-                "https://github.com/octocat?tab=projects",
-                Route::Projects(projects::Projects(ProjectsOf::Owner(user.owner.clone()))),
-            ),
-            (
-                "https://github.com/o/r/projects",
-                Route::Projects(projects::Projects(ProjectsOf::Repo(RepoId::new("o", "r")))),
-            ),
-            (
-                "https://github.com/orgs/octo-org/projects/5",
-                Route::Projects(projects::Project {
-                    project: org.clone(),
-                    view: None,
-                }),
-            ),
-            (
-                "https://github.com/users/octocat/projects/3/views/2",
-                Route::Projects(projects::Project {
-                    project: user,
-                    view: Some(2),
-                }),
-            ),
-            (
-                "https://github.com/orgs/octo-org/projects/5/views/1?pane=issue&itemId=42&issue=o%7Cr%7C1",
-                Route::Projects(projects::ProjectItem {
-                    project: org,
-                    view: Some(1),
-                    item: 42,
-                }),
-            ),
-        ];
-        for (url, route) in cases {
-            assert_eq!(page(url), route, "{url}");
-            assert_eq!(reopened(&route), Target::Page(route), "{url}");
-        }
-        for url in [
-            "https://github.com/orgs/octo-org/projects/5/settings",
-            "https://github.com/orgs/octo-org/projects/x",
-            "https://github.com/o/r/projects/1",
-        ] {
-            assert!(
-                matches!(Dest::from_url(url).target, Target::External(_)),
-                "{url}"
-            );
-        }
-    }
-
     /// A ref with slashes in it (`feature/x`, `dependabot/cargo/serde-1.0`,
     /// a `release/1.0` tag) is one revision: the page's URL leads back to
     /// that revision, not to its first segment with the rest as a path.
@@ -1528,7 +1429,6 @@ pub(crate) mod tests {
         fn route() -> impl Strategy<Value = Route> {
             prop_oneof![
                 1 => app::arb(),
-                7 => crate::site::arb(),
                 10 => code::arb(),
                 5 => issues::arb(),
                 3 => pulls::arb(),
@@ -1537,10 +1437,7 @@ pub(crate) mod tests {
                 6 => people::arb(),
                 4 => gists::arb(),
                 2 => discussions::arb(),
-                2 => wiki::arb(),
                 4 => security::arb(),
-                3 => projects::arb(),
-                1 => settings::arb(),
                 2 => search::arb(),
             ]
         }
@@ -1599,7 +1496,7 @@ pub(crate) mod tests {
                     prop_assert!(as_expected(&target, expect, reason), "{varied}: {target:?}, not {expect}");
                     if let Target::Page(route) = &target {
                         let route = route.split(None).unwrap_or_else(|| route.clone());
-                        prop_assert_eq!(reopened(&route), Target::Page(route.clone()), "{}", varied);
+                        prop_assert_eq!(reopened(&route), Target::Page(route), "{}", varied);
                     }
                 }
             }

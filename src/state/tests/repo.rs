@@ -1,7 +1,7 @@
 //! A repository's pages.
 
 use super::*;
-use crate::route::{code, discussions, issues, pulls, runs, security, wiki};
+use crate::route::{code, discussions, issues, pulls, runs, security};
 
 /// An empty repository says what it's about, in its sidebar on a
 /// wide screen and above its note on a narrow one.
@@ -50,26 +50,6 @@ fn a_repositorys_pages_are_under_their_tabs() {
             Route::Security(security::Advisories(Some(ghtui()))),
             "Security",
         ),
-        (
-            Route::Site(crate::site::Page::Insights {
-                repo: ghtui(),
-                tab: crate::ui::pages::InsightsTab::Traffic,
-            }),
-            "Insights",
-        ),
-        (
-            Route::Site(crate::site::Page::Packages(
-                crate::api::packages::PackagesOf::Repo(ghtui()),
-            )),
-            "Code",
-        ),
-        (
-            Route::Wiki(wiki::Wiki {
-                repo: ghtui(),
-                page: None,
-            }),
-            "Wiki",
-        ),
         (Route::Code(code::Branches(ghtui())), "Code"),
         (
             Route::Runs(runs::Job {
@@ -86,11 +66,11 @@ fn a_repositorys_pages_are_under_their_tabs() {
         let _ = state.push(route.clone());
         assert_eq!(active(&state).as_deref(), Some(tab), "{route:?}");
     }
-    // Every tab has a number key: `5` is Actions, `8` Security.
+    // Every tab has a number key: `5` is Actions, `6` Security.
     let _ = state.push(Route::code(ghtui()));
     press(&mut state, "5gt");
     assert_eq!(route(&state), Route::actions(ghtui()));
-    press(&mut state, "8gt");
+    press(&mut state, "6gt");
     assert_eq!(
         route(&state),
         Route::Security(security::Advisories(Some(ghtui())))
@@ -114,10 +94,7 @@ fn repo_tabs_filters_state_sort_and_star() {
             "Pull requests",
             "Discussions",
             "Actions",
-            "Projects",
-            "Wiki",
             "Security",
-            "Insights"
         ]
     );
     let cmds = fetches(press(&mut state, "2"));

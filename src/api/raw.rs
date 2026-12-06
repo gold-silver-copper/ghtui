@@ -1,19 +1,18 @@
-//! The GraphQL queries not typed with cynic: those built at run time, and
-//! those read as JSON. They're all here so a test can check each against
-//! GitHub's schema, and that none cuts a list short without saying so.
+//! Every GraphQL query, as text: the long ones in `graphql/`, the ones
+//! built at run time as functions. They're all here so a test can check
+//! each against GitHub's schema, and that none cuts a list short without
+//! saying so.
 
 /// Queries given as text, one row each, and `RAW`: every one by name, so
 /// the schema checks can't miss one.
 macro_rules! raw {
-    ($($(#[$doc:meta])* $name:ident = $query:literal;)*) => {
+    ($($(#[$doc:meta])* $name:ident = $query:expr;)*) => {
         $($(#[$doc])* pub(crate) const $name: &str = $query;)*
 
         #[cfg(test)]
         pub(crate) const RAW: &[(&str, &str)] = &[$((stringify!($name), $name)),*];
     };
 }
-
-pub(crate) use raw;
 
 /// A team's fields, as [`crate::api::browse::wire_teams::Team`] reads them.
 const TEAM: &str =
@@ -110,62 +109,28 @@ pub(crate) fn team() -> String {
     )
 }
 
-/// A field's ID, of the fields a view or a value names.
-const FIELD_ID: &str = "... on ProjectV2FieldCommon { id }";
-
-/// A project's fields, with a single select's options and an
-/// iteration field's iterations.
-const FIELDS: &str = "fields(first: 50) { totalCount nodes { ... on ProjectV2FieldCommon { id name dataType } ... on ProjectV2SingleSelectField { options { id name color description } } ... on ProjectV2IterationField { configuration { iterations { id title startDate duration } completedIterations { id title startDate duration } } } } }";
-
-/// An item's values of its project's fields.
-fn values() -> String {
-    format!(
-        "fieldValues(first: 50) {{ totalCount nodes {{ __typename ... on ProjectV2ItemFieldTextValue {{ text field {{ {FIELD_ID} }} }} ... on ProjectV2ItemFieldNumberValue {{ number field {{ {FIELD_ID} }} }} ... on ProjectV2ItemFieldDateValue {{ date field {{ {FIELD_ID} }} }} ... on ProjectV2ItemFieldSingleSelectValue {{ optionId name field {{ {FIELD_ID} }} }} ... on ProjectV2ItemFieldIterationValue {{ iterationId title field {{ {FIELD_ID} }} }} }} }}"
-    )
-}
-
-/// A project, its fields and its views.
-pub(crate) fn project() -> String {
-    format!(
-        "query($login: String!, $number: Int!) {{ repositoryOwner(login: $login) {{ ... on ProjectV2Owner {{ projectV2(number: $number) {{ id title shortDescription url closed public viewerCanUpdate {FIELDS} views(first: 20) {{ totalCount nodes {{ number name layout filter fields(first: 50) {{ totalCount nodes {{ {FIELD_ID} }} }} verticalGroupByFields(first: 1) {{ nodes {{ {FIELD_ID} }} }} groupByFields(first: 1) {{ nodes {{ {FIELD_ID} }} }} sortByFields(first: 5) {{ totalCount nodes {{ direction field {{ {FIELD_ID} }} }} }} }} }} }} }} }} }}"
-    )
-}
-
-/// The projects an issue or pull request is in: each one's fields, and
-/// the item's values of them.
-pub(crate) fn projects_of() -> String {
-    let items = format!(
-        "projectItems(first: 10, includeArchived: false) {{ totalCount nodes {{ id project {{ id title url viewerCanUpdate {FIELDS} }} {} }} }}",
-        values()
-    );
-    format!(
-        "query($owner: String!, $name: String!, $number: Int!) {{ repository(owner: $owner, name: $name) {{ issueOrPullRequest(number: $number) {{ ... on Issue {{ {items} }} ... on PullRequest {{ {items} }} }} }} }}"
-    )
-}
-
-/// What an issue or pull request in a project shows.
-const LINKED: &str = "number title url state repository { nameWithOwner } assignees(first: 5) { totalCount nodes { login } } labels(first: 5) { totalCount nodes { name color } } milestone { title }";
-
-/// A project's items that a view's filter finds, 50 at a time, with
-/// their values.
-pub(crate) fn project_items() -> String {
-    format!(
-        "query($login: String!, $number: Int!, $after: String, $query: String, $archived: [ProjectV2ItemArchivedState!]) {{ repositoryOwner(login: $login) {{ ... on ProjectV2Owner {{ projectV2(number: $number) {{ items(first: 50, after: $after, query: $query, archivedStates: $archived) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ id fullDatabaseId isArchived content {{ __typename ... on DraftIssue {{ id title body assignees(first: 5) {{ totalCount nodes {{ login }} }} }} ... on Issue {{ {LINKED} stateReason }} ... on PullRequest {{ {LINKED} isDraft }} }} {} }} }} }} }} }} }}",
-        values()
-    )
-}
-
-/// What a starred list's repository row shows.
-const LIST_REPO: &str = "nameWithOwner description stargazerCount forkCount primaryLanguage { name color } pushedAt isPrivate isFork isArchived";
-
-/// A starred list's repositories, 30 at a time, newest added first.
-pub(crate) fn star_list_items() -> String {
-    format!(
-        "query($id: ID!, $after: String) {{ node(id: $id) {{ ... on UserList {{ items(first: 30, after: $after) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ ... on Repository {{ {LIST_REPO} }} }} }} }} }} }}"
-    )
-}
-
 raw! {
+    PULL_REQUEST = include_str!("graphql/pull_request.graphql");
+    THREADS = include_str!("graphql/threads.graphql");
+    REPO = include_str!("graphql/repo.graphql");
+    BROWSE_SEARCH = include_str!("graphql/browse_search.graphql");
+    ISSUE = include_str!("graphql/issue.graphql");
+    PR_ACTIVITY = include_str!("graphql/pr_activity.graphql");
+    /// A commit by revision (`<sha>`, short or full).
+    COMMIT = include_str!("graphql/commit.graphql");
+    /// A revision's commits, newest first (touching `path`, if given).
+    HISTORY = include_str!("graphql/history.graphql");
+    /// The checks on a pull request's head.
+    PR_CHECKS = include_str!("graphql/pr_checks.graphql");
+    /// A later page of a commit's checks (by its oid in `expression`): a
+    /// re-run on a later page is a check's newest run.
+    CONTEXTS = include_str!("graphql/contexts.graphql");
+    /// The checks on a commit, by revision.
+    COMMIT_CHECKS = include_str!("graphql/commit_checks.graphql");
+    PROFILE = include_str!("graphql/profile.graphql");
+    /// A page of a pull request's reviews, oldest first.
+    REVIEWS = include_str!("graphql/reviews.graphql");
+
     /// A search for discussions, 30 at a time.
     DISCUSSION_SEARCH = "query($q: String!, $after: String) { search(type: DISCUSSION, query: $q, first: 30, after: $after) { discussionCount pageInfo { hasNextPage endCursor } nodes { ... on Discussion { repository { nameWithOwner } number title author { login } category { name } comments { totalCount } isAnswered upvoteCount updatedAt } } } }";
 
@@ -205,10 +170,6 @@ raw! {
 
     UNMARK_ANSWER = "mutation($id: ID!) { unmarkDiscussionCommentAsAnswer(input: {id: $id}) { discussion { id } } }";
 
-    /// What says a discussion changed: its title, text and answer, and how
-    /// many comments it has, with the newest and its newest reply.
-    DISCUSSION_PROBE = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { discussion(number: $number) { title body updatedAt isAnswered comments(last: 1) { totalCount nodes { databaseId updatedAt replies(last: 1) { totalCount nodes { databaseId updatedAt } } } } } } }";
-
     /// What a new issue or pull request can have: labels, people to assign,
     /// open milestones, the issue templates' files, the pull request template,
     /// and what you may do.
@@ -221,34 +182,8 @@ raw! {
     /// couldn't make one.
     DEPENDABOT_UPDATE = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { vulnerabilityAlert(number: $number) { dependabotUpdate { pullRequest { number title state } error { title body } } } } }";
 
-    /// An owner's projects, most recently updated first, 30 at a time.
-    OWNER_PROJECTS = "query($login: String!, $after: String) { repositoryOwner(login: $login) { ... on ProjectV2Owner { projectsV2(first: 30, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount pageInfo { hasNextPage endCursor } nodes { number title shortDescription url closed public updatedAt items { totalCount } } } } } }";
-
-    /// The projects linked to a repository, most recently updated first, 30
-    /// at a time.
-    REPO_PROJECTS = "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { projectsV2(first: 30, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount pageInfo { hasNextPage endCursor } nodes { number title shortDescription url closed public updatedAt items { totalCount } } } } }";
-
-    /// Sets an item's field.
-    SET_PROJECT_FIELD = "mutation($project: ID!, $item: ID!, $field: ID!, $value: ProjectV2FieldValue!) { updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item, fieldId: $field, value: $value}) { projectV2Item { id } } }";
-
-    /// Clears an item's field.
-    CLEAR_PROJECT_FIELD = "mutation($project: ID!, $item: ID!, $field: ID!) { clearProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item, fieldId: $field}) { projectV2Item { id } } }";
-
-    /// An issue's or pull request's node ID, to add it to a project.
+    /// An issue's or pull request's node ID.
     ISSUE_OR_PR_ID = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issueOrPullRequest(number: $number) { ... on Issue { id } ... on PullRequest { id } } } }";
-
-    /// Adds an issue or pull request to a project.
-    ADD_PROJECT_ITEM = "mutation($project: ID!, $content: ID!) { addProjectV2ItemById(input: {projectId: $project, contentId: $content}) { item { id } } }";
-
-    /// Adds a draft issue to a project.
-    ADD_PROJECT_DRAFT = "mutation($project: ID!, $title: String!, $body: String) { addProjectV2DraftIssue(input: {projectId: $project, title: $title, body: $body}) { projectItem { id } } }";
-
-    ARCHIVE_PROJECT_ITEM = "mutation($project: ID!, $item: ID!) { archiveProjectV2Item(input: {projectId: $project, itemId: $item}) { item { id } } }";
-
-    UNARCHIVE_PROJECT_ITEM = "mutation($project: ID!, $item: ID!) { unarchiveProjectV2Item(input: {projectId: $project, itemId: $item}) { item { id } } }";
-
-    /// A draft issue's new title and body.
-    UPDATE_PROJECT_DRAFT = "mutation($draft: ID!, $title: String!, $body: String!) { updateProjectV2DraftIssue(input: {draftIssueId: $draft, title: $title, body: $body}) { draftIssue { id } } }";
 
     // ---- managing an issue, a pull request or a discussion ([`crate::api::manage`]) ----
 
@@ -305,43 +240,8 @@ raw! {
     /// A repository's discussion categories, and their forms' files.
     DISCUSSION_FORMS = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id discussionCategories(first: 50) { totalCount nodes { id name slug description isAnswerable } } templates: object(expression: \"HEAD:.github/DISCUSSION_TEMPLATE\") { ... on Tree { entries { name object { ... on Blob { text } } } } } } }";
 
-    // ---- Insights, Explore, starred lists, saved replies -------------------------
-
-    /// A repository's dependency graph: 20 manifests, the first 100
-    /// dependencies of each (under the hawkgirl preview).
-    DEPENDENCY_GRAPH = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { dependencyGraphManifests(first: 20) { totalCount nodes { filename blobPath parseable exceedsMaxSize dependenciesCount dependencies(first: 100) { totalCount nodes { packageName packageManager requirements repository { nameWithOwner } } } } } } }";
-
-    /// Where a repository's security policy is, if it has one: what the
-    /// community profile leaves out.
-    SECURITY_POLICY = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { securityPolicyUrl } }";
-
     /// A branch's merge queue: the first 50 entries, in order.
     MERGE_QUEUE = "query($owner: String!, $name: String!, $branch: String) { repository(owner: $owner, name: $name) { mergeQueue(branch: $branch) { configuration { mergeMethod } entries(first: 50) { totalCount nodes { position state enqueuedAt estimatedTimeToMerge solo jump enqueuer { login } pullRequest { number title author { login } } } } } } }";
-
-    /// A topic's stars and the topics GitHub relates to it.
-    TOPIC = "query($name: String!) { topic(name: $name) { name stargazerCount relatedTopics(first: 10) { name } } }";
-
-    /// Someone's starred lists (yours include the private ones).
-    STAR_LISTS = "query($login: String!) { user(login: $login) { lists(first: 100) { totalCount nodes { id name slug description isPrivate lastAddedAt items { totalCount } } } } }";
-
-    /// Your lists, with what's in them, and a repository's ID: what adding
-    /// it to a list or taking it out starts from.
-    MY_LISTS = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id viewerHasStarred } viewer { login lists(first: 100) { totalCount nodes { id name slug isPrivate items(first: 100) { totalCount pageInfo { hasNextPage endCursor } nodes { ... on Repository { id } } } } } } }";
-
-    /// More of one of your lists' repositories, after the first 100.
-    LIST_MEMBERS = "query($id: ID!, $after: String) { node(id: $id) { ... on UserList { items(first: 100, after: $after) { totalCount pageInfo { hasNextPage endCursor } nodes { ... on Repository { id } } } } } }";
-
-    /// Makes a starred list.
-    CREATE_LIST = "mutation($name: String!) { createUserList(input: {name: $name}) { list { id } } }";
-
-    /// Sets the lists a repository is in.
-    SET_LISTS = "mutation($item: ID!, $lists: [ID!]!) { updateUserListsForItem(input: {itemId: $item, listIds: $lists}) { lists { id } } }";
-
-    /// Deletes one of your starred lists.
-    DELETE_LIST = "mutation($list: ID!) { deleteUserList(input: {listId: $list}) { clientMutationId } }";
-
-    /// Your saved replies, most recently changed first.
-    SAVED_REPLIES = "query { viewer { savedReplies(first: 100) { totalCount nodes { id title body } } } }";
 
     // ---- following people, and your status ([`crate::api::social`]) ----
 
@@ -365,20 +265,100 @@ raw! {
     /// Only the problems, where git read the file.
     CODEOWNERS_ERRORS = "query($owner: String!, $name: String!, $ref: String) { repository(owner: $owner, name: $name) { codeowners(refName: $ref) { errors { line column kind message suggestion } } } }";
 
-    // ---- a repository's settings ([`crate::api::settings`]) ----
+    // ---- changes ([`crate::api::change`]) ----
 
-    /// A repository's branch protection rules, with what each asks.
-    PROTECTION_RULES = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id branchProtectionRules(first: 100) { totalCount nodes { id pattern requiresApprovingReviews requiredApprovingReviewCount dismissesStaleReviews requiresCodeOwnerReviews requireLastPushApproval requiresStatusChecks requiresStrictStatusChecks requiredStatusChecks { context app { id } } requiresConversationResolution requiresCommitSignatures requiresLinearHistory lockBranch isAdminEnforced allowsForcePushes allowsDeletions matchingRefs(first: 10) { totalCount nodes { name } } } } } }";
+    ADD_COMMENT = "mutation($subject: ID!, $body: String!) { addComment(input: {subjectId: $subject, body: $body}) { clientMutationId } }";
+    REPLY_THREAD = "mutation($threadId: ID!, $body: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $threadId, body: $body}) { clientMutationId } }";
+    ADD_STAR = "mutation($id: ID!) { addStar(input: {starrableId: $id}) { clientMutationId } }";
+    REMOVE_STAR = "mutation($id: ID!) { removeStar(input: {starrableId: $id}) { clientMutationId } }";
+    MERGE_PR = "mutation($pr: ID!, $method: PullRequestMergeMethod, $head: GitObjectID) { mergePullRequest(input: {pullRequestId: $pr, mergeMethod: $method, expectedHeadOid: $head}) { clientMutationId } }";
+    ENABLE_AUTO_MERGE = "mutation($pr: ID!, $method: PullRequestMergeMethod, $head: GitObjectID) { enablePullRequestAutoMerge(input: {pullRequestId: $pr, mergeMethod: $method, expectedHeadOid: $head}) { clientMutationId } }";
+    DISABLE_AUTO_MERGE = "mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }";
+    ENQUEUE_PR = "mutation($pr: ID!, $head: GitObjectID) { enqueuePullRequest(input: {pullRequestId: $pr, expectedHeadOid: $head}) { clientMutationId } }";
+    DEQUEUE_PR = "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }";
+    CLOSE_PR = "mutation($id: ID!) { closePullRequest(input: {pullRequestId: $id}) { clientMutationId } }";
+    REOPEN_PR = "mutation($id: ID!) { reopenPullRequest(input: {pullRequestId: $id}) { clientMutationId } }";
+    CLOSE_ISSUE = "mutation($issue: ID!, $reason: IssueClosedStateReason) { closeIssue(input: {issueId: $issue, stateReason: $reason}) { clientMutationId } }";
+    REOPEN_ISSUE = "mutation($id: ID!) { reopenIssue(input: {issueId: $id}) { clientMutationId } }";
+    MARK_READY = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { clientMutationId } }";
+    UPDATE_BRANCH = "mutation($pr: ID!, $method: PullRequestBranchUpdateMethod, $head: GitObjectID) { updatePullRequestBranch(input: {pullRequestId: $pr, updateMethod: $method, expectedHeadOid: $head}) { clientMutationId } }";
 
-    CREATE_PROTECTION_RULE = "mutation($input: CreateBranchProtectionRuleInput!) { createBranchProtectionRule(input: $input) { branchProtectionRule { id } } }";
+    // ---- subscriptions ([`crate::api::watch`]) ----
 
-    UPDATE_PROTECTION_RULE = "mutation($input: UpdateBranchProtectionRuleInput!) { updateBranchProtectionRule(input: $input) { branchProtectionRule { id } } }";
+    WATCH_REPO = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id viewerSubscription viewerCanSubscribe } }";
+    WATCH_THREAD = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issueOrPullRequest(number: $number) { ... on Issue { id viewerSubscription viewerCanSubscribe } ... on PullRequest { id viewerSubscription viewerCanSubscribe } } } }";
+    WATCH_DISCUSSION = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { discussion(number: $number) { id viewerSubscription viewerCanSubscribe } } }";
+    UPDATE_SUBSCRIPTION = "mutation($id: ID!, $state: SubscriptionState!) { updateSubscription(input: {subscribableId: $id, state: $state}) { clientMutationId } }";
 
-    DELETE_PROTECTION_RULE = "mutation($id: ID!) { deleteBranchProtectionRule(input: {branchProtectionRuleId: $id}) { clientMutationId } }";
+    // ---- releases ([`crate::api::release`]) ----
+
+    TAG_LOOK = "query($owner: String!, $name: String!, $qualified: String!, $tag: String!) { repository(owner: $owner, name: $name) { tag: ref(qualifiedName: $qualified) { name } release(tagName: $tag) { isDraft url } } }";
+
+    // ---- creating issues & PRs ([`crate::api::create`]) ----
+
+    CREATE_ISSUE = "mutation($repo: ID!, $title: String!, $body: String, $labels: [ID!], $assignees: [ID!], $milestone: ID) { createIssue(input: {repositoryId: $repo, title: $title, body: $body, labelIds: $labels, assigneeIds: $assignees, milestoneId: $milestone}) { issue { number } } }";
+    CREATE_PR = "mutation($repo: ID!, $base: String!, $head: String!, $title: String!, $body: String, $draft: Boolean) { createPullRequest(input: {repositoryId: $repo, baseRefName: $base, headRefName: $head, title: $title, body: $body, draft: $draft}) { pullRequest { number } } }";
+
+    // ---- edits ([`crate::api::edit`]) ----
+
+    UPDATE_ISSUE_BODY = "mutation($id: ID!, $body: String!) { updateIssue(input: {id: $id, body: $body}) { clientMutationId } }";
+    UPDATE_PR_BODY = "mutation($id: ID!, $body: String!) { updatePullRequest(input: {pullRequestId: $id, body: $body}) { clientMutationId } }";
+    UPDATE_ISSUE_COMMENT = "mutation($id: ID!, $body: String!) { updateIssueComment(input: {id: $id, body: $body}) { clientMutationId } }";
+    UPDATE_REVIEW_COMMENT = "mutation($id: ID!, $body: String!) { updatePullRequestReviewComment(input: {pullRequestReviewCommentId: $id, body: $body}) { clientMutationId } }";
+    DELETE_ISSUE_COMMENT = "mutation($id: ID!) { deleteIssueComment(input: {id: $id}) { clientMutationId } }";
+    DELETE_REVIEW_COMMENT = "mutation($id: ID!) { deletePullRequestReviewComment(input: {id: $id}) { clientMutationId } }";
+    UPDATE_REVIEW = "mutation($id: ID!, $body: String!) { updatePullRequestReview(input: {pullRequestReviewId: $id, body: $body}) { clientMutationId } }";
+    DELETE_REVIEW = "mutation($id: ID!) { deletePullRequestReview(input: {pullRequestReviewId: $id}) { clientMutationId } }";
+    UPDATE_ISSUE_TITLE = "mutation($id: ID!, $title: String!) { updateIssue(input: {id: $id, title: $title}) { clientMutationId } }";
+    UPDATE_PR_TITLE = "mutation($id: ID!, $title: String!) { updatePullRequest(input: {pullRequestId: $id, title: $title}) { clientMutationId } }";
+    ADD_REACTION = "mutation($subject: ID!, $content: ReactionContent!) { addReaction(input: {subjectId: $subject, content: $content}) { clientMutationId } }";
+    REMOVE_REACTION = "mutation($subject: ID!, $content: ReactionContent!) { removeReaction(input: {subjectId: $subject, content: $content}) { clientMutationId } }";
+    ADD_LABELS = "mutation($subject: ID!, $ids: [ID!]!) { addLabelsToLabelable(input: {labelableId: $subject, labelIds: $ids}) { clientMutationId } }";
+    REMOVE_LABELS = "mutation($subject: ID!, $ids: [ID!]!) { removeLabelsFromLabelable(input: {labelableId: $subject, labelIds: $ids}) { clientMutationId } }";
+    ADD_ASSIGNEES = "mutation($subject: ID!, $ids: [ID!]!) { addAssigneesToAssignable(input: {assignableId: $subject, assigneeIds: $ids}) { clientMutationId } }";
+    REMOVE_ASSIGNEES = "mutation($subject: ID!, $ids: [ID!]!) { removeAssigneesFromAssignable(input: {assignableId: $subject, assigneeIds: $ids}) { clientMutationId } }";
+    REQUEST_REVIEWS = "mutation($pr: ID!, $users: [ID!], $teams: [ID!], $bots: [ID!]) { requestReviews(input: {pullRequestId: $pr, userIds: $users, teamIds: $teams, botIds: $bots}) { clientMutationId } }";
+    SET_ISSUE_MILESTONE = "mutation($id: ID!, $milestone: ID) { updateIssue(input: {id: $id, milestoneId: $milestone}) { clientMutationId } }";
+    SET_PR_MILESTONE = "mutation($id: ID!, $milestone: ID) { updatePullRequest(input: {pullRequestId: $id, milestoneId: $milestone}) { clientMutationId } }";
+    SET_ISSUE_TYPE = "mutation($issue: ID!, $issueType: ID) { updateIssueIssueType(input: {issueId: $issue, issueTypeId: $issueType}) { clientMutationId } }";
+    SIDEBAR = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issueOrPullRequest(number: $number) { __typename ... on Issue { labels(first: 100) { totalCount nodes { id name } } assignees(first: 100) { totalCount nodes { id login } } milestone { id title } issueType { id name } } ... on PullRequest { labels(first: 100) { totalCount nodes { id name } } assignees(first: 100) { totalCount nodes { id login } } milestone { id title } author { login } reviewRequests(first: 100) { totalCount nodes { requestedReviewer { __typename ... on User { id login } ... on Bot { id login } ... on Team { id combinedSlug } } } } } } labels(first: 100) { totalCount nodes { id name } } assignableUsers(first: 100) { totalCount nodes { id login } } milestones(first: 100, states: [OPEN]) { totalCount nodes { id title } } issueTypes(first: 100) { totalCount nodes { id name isEnabled } } owner { __typename ... on Organization { login } } } }";
+    ORG_TEAMS = "query($org: String!) { organization(login: $org) { teams(first: 100) { totalCount nodes { id combinedSlug } } } }";
+
+    // ---- pull request review mutations ([`crate::api::client`]) ----
+
+    MARK_FILE_VIEWED = "mutation($pullRequestId: ID!, $path: String!) { markFileAsViewed(input: {pullRequestId: $pullRequestId, path: $path}) { clientMutationId } }";
+    UNMARK_FILE_VIEWED = "mutation($pullRequestId: ID!, $path: String!) { unmarkFileAsViewed(input: {pullRequestId: $pullRequestId, path: $path}) { clientMutationId } }";
+    START_REVIEW = "mutation($pullRequestId: ID!, $commit: GitObjectID!) { addPullRequestReview(input: {pullRequestId: $pullRequestId, commitOID: $commit}) { pullRequestReview { id } } }";
+    ADD_REVIEW_THREAD = "mutation($input: AddPullRequestReviewThreadInput!) { addPullRequestReviewThread(input: $input) { thread { id } } }";
+    SUBMIT_REVIEW = "mutation($reviewId: ID!, $event: PullRequestReviewEvent!, $body: String) { submitPullRequestReview(input: {pullRequestReviewId: $reviewId, event: $event, body: $body}) { pullRequestReview { id } } }";
+    RESOLVE_THREAD = "mutation($threadId: ID!) { resolveReviewThread(input: {threadId: $threadId}) { thread { id } } }";
+    UNRESOLVE_THREAD = "mutation($threadId: ID!) { unresolveReviewThread(input: {threadId: $threadId}) { thread { id } } }";
+
+    // ---- pull request queries ([`crate::api::client`]) ----
+
+    BEHIND = "query($owner: String!, $name: String!, $base: String!, $head: String!) { repository(owner: $owner, name: $name) { ref(qualifiedName: $base) { compare(headRef: $head) { behindBy } } } }";
+    PR_FILES = "query($owner: String!, $name: String!, $number: Int!, $after: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { id files(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { path viewerViewedState } } } } }";
+    PENDING_REVIEW = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { id reviews(first: 1, states: [PENDING]) { nodes { id commit { oid } comments { totalCount } } } } } }";
+    LAST_REVIEW = "query($owner: String!, $name: String!, $number: Int!, $login: String!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviews(author: $login, last: 20) { nodes { state commit { oid } } } } } }";
+    ROLLUPS = "query($ids: [ID!]!) { nodes(ids: $ids) { __typename ... on PullRequest { id commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } }";
+
+    // ---- releases and tags ([`crate::api::browse`]) ----
+
+    RELEASES = "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { releases(first: 20, after: $after, orderBy: {field: CREATED_AT, direction: DESC}) { totalCount pageInfo { hasNextPage endCursor } nodes { databaseId name tagName publishedAt isPrerelease isDraft isLatest author { login } } } } }";
+    RELEASE = "query($owner: String!, $name: String!, $tag: String!) { repository(owner: $owner, name: $name) { release(tagName: $tag) { databaseId name tagName publishedAt isPrerelease isDraft isLatest author { login } description releaseAssets(first: 50) { totalCount nodes { name size downloadCount downloadUrl } } } } }";
+    TAGS = "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { refs(refPrefix: \"refs/tags/\", first: 30, after: $after, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) { totalCount pageInfo { hasNextPage endCursor } nodes { name target { __typename ... on Commit { oid committedDate } ... on Tag { target { __typename ... on Commit { oid committedDate } } } } } } } }";
+
+    // ---- repository lists, state counts, objects ([`crate::api::browse`]) ----
+
+    FORKS = "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { forks(first: 30, after: $after, orderBy: {field: STARGAZERS, direction: DESC}) { totalCount pageInfo { hasNextPage endCursor } nodes { nameWithOwner description stargazerCount forkCount primaryLanguage { name color } pushedAt isPrivate isFork isArchived } } } }";
+    OWNER_REPOS = "query($login: String!, $after: String, $order: RepositoryOrder) { repositoryOwner(login: $login) { repositories(first: 30, after: $after, orderBy: $order, ownerAffiliations: [OWNER]) { totalCount pageInfo { hasNextPage endCursor } nodes { nameWithOwner description stargazerCount forkCount primaryLanguage { name color } pushedAt isPrivate isFork isArchived } } } }";
+    STARRED = "query($login: String!, $after: String) { user(login: $login) { starredRepositories(first: 30, after: $after, orderBy: {field: STARRED_AT, direction: DESC}) { totalCount pageInfo { hasNextPage endCursor } nodes { nameWithOwner description stargazerCount forkCount primaryLanguage { name color } pushedAt isPrivate isFork isArchived } } } }";
+    WATCHING = "query($after: String) { viewer { watching(first: 30, after: $after) { totalCount pageInfo { hasNextPage endCursor } nodes { nameWithOwner description stargazerCount forkCount primaryLanguage { name color } pushedAt isPrivate isFork isArchived } } } }";
+    STATE_COUNTS = "query($open: String!, $closed: String!) { open: search(query: $open, type: ISSUE, first: 0) { issueCount } closed: search(query: $closed, type: ISSUE, first: 0) { issueCount } }";
+    OBJECT = "query($owner: String!, $name: String!, $expression: String!) { repository(owner: $owner, name: $name) { object(expression: $expression) { __typename ... on Tree { entries { name path type mode size } } ... on Blob { text isBinary byteSize isTruncated } } } }";
 }
 
-/// Every query here and in [`crate::api::housekeeping`], by name; those
-/// built at run time with sample input.
+/// Every query here, by name; those built at run time with sample input.
 #[cfg(test)]
 pub(crate) fn all() -> Vec<(&'static str, String)> {
     let built = [
@@ -393,10 +373,6 @@ pub(crate) fn all() -> Vec<(&'static str, String)> {
         ("milestone", milestone()),
         ("teams", teams()),
         ("team", team()),
-        ("project", project()),
-        ("projects_of", projects_of()),
-        ("project_items", project_items()),
-        ("star_list_items", star_list_items()),
         (
             "users(repository)",
             users("repository(owner: $owner, name: $name)", "stargazers"),
@@ -409,8 +385,6 @@ pub(crate) fn all() -> Vec<(&'static str, String)> {
         ("users(user)", users("user(login: $login)", "following")),
     ];
     RAW.iter()
-        .chain(crate::api::housekeeping::RAW)
-        .chain(crate::api::org::RAW)
         .map(|&(name, query)| (name, query.to_owned()))
         .chain(built)
         .collect()

@@ -13,13 +13,12 @@ use crate::api::model::{
     Capped, ChecksState, Label, MilestoneRef, NodeId, PrStatus, RepoId, ReviewDecision, author,
     count, labels,
 };
+pub use crate::api::queries::{Actor, Named};
 use crate::api::queries::{
-    Actor, CommentCount, CommitCount, CommitOid, DateTime, FollowCount, FollowingCount,
-    GitObjectId, IssueCount, LabelConnection, NumberVariablesFields, PageInfo, PrCount, RefCount,
-    RepositoryName, StatusState, Uri, UserCount, fragments, nodes,
+    CommitOid, Counted, DateTime, GitObjectId, Nodes, Numbered, PageInfo, Paged, RepositoryName,
+    StatusState, Total, Uri, fragments, nodes,
 };
 use crate::api::timeline;
-use crate::schema::schema;
 
 pub use crate::api::model::{IssueState, PrState, Status};
 pub use crate::api::person::{Login, Person};
@@ -278,6 +277,7 @@ impl RepoSort {
     }
 
     /// The next order, round and round.
+    #[must_use]
     pub fn next(self) -> RepoSort {
         match self {
             RepoSort::Updated => RepoSort::Name,
@@ -714,8 +714,8 @@ pub struct Contributed {
 
 // ---- wire types: shared fragments ---------------------------------------------
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Repository")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct RepoCard {
     pub name_with_owner: String,
     pub description: Option<String>,
@@ -728,138 +728,48 @@ pub struct RepoCard {
     pub is_archived: bool,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Language {
     pub name: String,
     pub color: Option<String>,
 }
 
-// A conversation's lists: the newest page (`last:`, oldest first within
-// it) and how many there are, so what's left out can be said.
-fragments! {
-    counted:
-    PrCommits = "PullRequestCommitConnection" => PrCommitNode,
+/// What a revision or a ref names, where only a commit will do (not a
+/// tree, a blob or a tag).
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "__typename")]
+pub enum OnCommit<T> {
+    Commit(T),
+    #[serde(other)]
+    Other,
 }
 
-// Lists of nodes, and their nodes' types.
-fragments! {
-    counted:
-    Topics = "RepositoryTopicConnection" => RepoTopic,
-    Assignees = "UserConnection" => UserLogin,
-    CommitParents = "CommitConnection" => CommitOid,
-    OrgLogins = "OrganizationConnection" => OrgLogin,
-    MemberList = "OrganizationMemberConnection" => UserLogin,
-    RepoList = "RepositoryConnection" => RepoCard,
-    AssetList = "ReleaseAssetConnection" => WireAsset,
-}
-
-fragments! {
-    total_count: i32;
-    StarCount = "StarredRepositoryConnection",
-}
-
-fragments! {
-    nodes:
-    Pinned = "PinnableItemConnection" => PinnedItem,
-}
-
-// Pages of lists, and how many there are in all.
-fragments! {
-    paged:
-    CommitHistory = "CommitHistoryConnection" => CommitCard,
-    RollupContexts = "StatusCheckRollupContextConnection" => RollupContext,
-    PagedRepos = "RepositoryConnection" => RepoCard,
-    PagedStars = "StarredRepositoryConnection" => RepoCard,
-    ReleaseList = "ReleaseConnection" => WireRelease,
-    TagRefs = "RefConnection" => TagRef,
-}
-
-// The roots of the queries below, and what they open in a repository.
-fragments! {
-    root "Query" repository(owner, name);
-    RepoQuery("RepoVariables") => RepoFull,
-    /// A directory listing or file by `<ref>:<path>`.
-    ObjectQuery("RepoVariables") => RepoObject,
-    IssueQuery("NumberVariables") => RepoIssue,
-    PrActivityQuery("NumberVariables") => RepoPrActivity,
-    /// A commit by revision (`<sha>`, short or full).
-    CommitQuery("RepoVariables") => RepoCommit,
-    /// A revision's commits, newest first (touching `path`, if given).
-    HistoryQuery("HistoryVariables") => RepoHistory,
-    /// The checks on a pull request's head.
-    PrChecksQuery("NumberVariables") => RepoPrChecks,
-    ContextsQuery("ContextsVariables") => ContextsRepo,
-    /// The checks on a commit, by revision.
-    CommitChecksQuery("RepoVariables") => RepoCommitChecks,
-    /// A repository's forks, most starred first.
-    ForksQuery("ListVariables") => RepoForks,
-    /// A repository's releases, newest first.
-    ReleasesQuery("ListVariables") => RepoReleases,
-    /// One release, with its notes and assets.
-    ReleaseQuery("ReleaseVariables") => RepoRelease,
-    /// A repository's tags, most recently committed first.
-    TagsQuery("ListVariables") => RepoTags,
-}
-fragments! {
-    root "Repository" object(expression);
-    RepoObject("RepoVariables") => GitObject,
-    RepoCommit("RepoVariables") => CommitObject,
-    RepoHistory("HistoryVariables") => HistoryObject,
-    ContextsRepo("ContextsVariables") => ContextsTarget,
-    RepoCommitChecks("RepoVariables") => ChecksTarget,
-}
-fragments! {
-    root "Repository" pull_request(number);
-    RepoPrActivity("NumberVariables") => WirePrActivity,
-    RepoPrChecks("NumberVariables") => PrChecks,
-}
-fragments! {
-    root "Repository" issue_or_pull_request(number);
-    RepoIssue("NumberVariables") => IssueOrPr,
-}
-
-// ---- repository ---------------------------------------------------------------------
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct RepoVariables {
-    pub owner: String,
-    pub name: String,
-    /// `HEAD:` for the root of the default branch.
-    pub expression: String,
-}
-
-impl RepoVariables {
-    /// `repo`'s object at `expression`.
-    pub fn at(repo: &RepoId, expression: impl Into<String>) -> Self {
-        Self {
-            owner: repo.owner.to_string(),
-            name: repo.name.to_string(),
-            expression: expression.into(),
+impl<T> OnCommit<T> {
+    pub fn commit(self) -> Option<T> {
+        match self {
+            Self::Commit(commit) => Some(commit),
+            Self::Other => None,
         }
     }
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Repository", variables = "RepoVariables")]
+// ---- repository ---------------------------------------------------------------------
+
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct RepoFull {
-    pub id: cynic::Id,
-    #[cynic(spread)]
+    pub id: NodeId,
+    #[serde(flatten)]
     pub card: RepoCard,
     pub homepage_url: Option<Uri>,
-    pub watchers: UserCount,
-    #[arguments(states: [OPEN])]
-    pub issues: IssueCount,
-    #[arguments(states: [OPEN])]
-    pub pull_requests: PrCount,
-    #[cynic(rename = "issues", alias)]
-    #[arguments(states: [CLOSED])]
-    pub closed_issues: IssueCount,
-    #[cynic(rename = "pullRequests", alias)]
-    #[arguments(states: [CLOSED, MERGED])]
-    pub closed_pull_requests: PrCount,
+    pub watchers: Total,
+    pub issues: Total,
+    pub pull_requests: Total,
+    pub closed_issues: Total,
+    pub closed_pull_requests: Total,
     pub license_info: Option<License>,
-    #[arguments(first: 20)]
-    pub repository_topics: Topics,
+    pub repository_topics: Counted<RepoTopic>,
     pub default_branch_ref: Option<BranchRef>,
     pub parent: Option<RepositoryName>,
     pub viewer_has_starred: bool,
@@ -867,116 +777,85 @@ pub struct RepoFull {
     pub has_issues_enabled: bool,
     pub has_discussions_enabled: bool,
     pub has_wiki_enabled: bool,
-    #[cynic(rename = "refs", alias)]
-    #[arguments(refPrefix: "refs/heads/")]
-    pub branch_count: Option<RefCount>,
-    #[cynic(rename = "refs", alias)]
-    #[arguments(refPrefix: "refs/tags/")]
-    pub tag_count: Option<RefCount>,
+    pub branch_count: Option<Total>,
+    pub tag_count: Option<Total>,
     /// The issues pinned at the top of its Issues tab (GitHub pins up to 3).
-    #[arguments(first: 3)]
-    pub pinned_issues: Option<timeline::PinnedIssues>,
-    #[arguments(expression: $expression)]
+    pub pinned_issues: Option<Counted<timeline::PinnedIssue>>,
     pub object: Option<GitObject>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct License {
     pub name: String,
     pub spdx_id: Option<String>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "RepositoryTopic")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct RepoTopic {
-    pub topic: Topic,
+    pub topic: Named,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Ref")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct BranchRef {
     pub name: String,
-    pub target: Option<RefTarget>,
+    pub target: Option<OnCommit<HeadCommit>>,
 }
 
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "GitObject")]
-pub enum RefTarget {
-    Commit(HeadCommit),
-    #[cynic(fallback)]
-    Other,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Commit")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct HeadCommit {
-    #[cynic(spread)]
+    #[serde(flatten)]
     pub commit: CommitCard,
-    #[arguments(first: 0)]
-    pub history: CommitCount,
+    pub history: Total,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct GitActor {
     pub name: Option<String>,
-    pub user: Option<UserLogin>,
+    pub user: Option<Actor>,
 }
 
-// Objects by the one field asked of them.
-fragments! {
-    login: String;
-    UserLogin = "User",
-    BotLogin = "Bot",
-    OrgLogin = "Organization",
-}
-fragments! {
-    name: String;
-    RefName = "Ref",
-    AppName = "App",
-    WorkflowName = "Workflow",
-    TypeName = "IssueType",
-    Topic = "Topic",
-}
-fragments! {
-    number: i32;
-    PrNumber = "PullRequest",
-    IssueNumber = "Issue",
-}
 // Its `org/slug`.
-fragments! { combined_slug: String; TeamSlug = "Team" }
+fragments! { combined_slug: String; TeamSlug }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequestCommit")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct PrCommitNode {
     pub commit: CommitCard,
 }
 
-#[derive(cynic::InlineFragments, Debug)]
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "__typename")]
 pub enum GitObject {
     Tree(Tree),
     Blob(BlobObject),
-    #[cynic(fallback)]
+    #[serde(other)]
     Other,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Tree {
     pub entries: Option<Vec<WireEntry>>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "TreeEntry")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireEntry {
     pub name: String,
     pub path: Option<String>,
-    #[cynic(rename = "type")]
+    #[serde(rename = "type")]
     pub kind: String,
     pub mode: i32,
     pub size: i32,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Blob")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct BlobObject {
     pub text: Option<String>,
     pub is_binary: Option<bool>,
@@ -986,7 +865,8 @@ pub struct BlobObject {
 
 // ---- search ----------------------------------------------------------------------
 
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum SearchType {
     Discussion,
     Issue,
@@ -997,23 +877,8 @@ pub enum SearchType {
     User,
 }
 
-#[derive(cynic::QueryVariables, Debug)]
-pub struct BrowseSearchVariables {
-    pub query: String,
-    pub kind: SearchType,
-    pub first: i32,
-    pub after: Option<String>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Query", variables = "BrowseSearchVariables")]
-pub struct BrowseSearch {
-    #[arguments(query: $query, type: $kind, first: $first, after: $after)]
-    pub search: BrowseSearchConnection,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "SearchResultItemConnection")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct BrowseSearchConnection {
     pub issue_count: i32,
     pub repository_count: i32,
@@ -1022,26 +887,6 @@ pub struct BrowseSearchConnection {
     pub nodes: Option<Vec<Option<BrowseItem>>>,
 }
 
-#[derive(cynic::QueryVariables, Debug)]
-pub struct StateCountsVariables {
-    pub open: String,
-    pub closed: String,
-}
-
-/// How many issues or pull requests two searches find, and nothing else.
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Query", variables = "StateCountsVariables")]
-pub struct StateCountsQuery {
-    #[cynic(rename = "search", alias)]
-    #[arguments(query: $open, type: ISSUE, first: 0)]
-    pub open: SearchCount,
-    #[cynic(rename = "search", alias)]
-    #[arguments(query: $closed, type: ISSUE, first: 0)]
-    pub closed: SearchCount,
-}
-
-fragments! { issue_count: i32; SearchCount = "SearchResultItemConnection" }
-
 /// A filtered issue or pull request list's open and closed counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StateCounts {
@@ -1049,20 +894,20 @@ pub struct StateCounts {
     pub closed: u64,
 }
 
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "SearchResultItem")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "__typename")]
 pub enum BrowseItem {
     Repository(RepoCard),
     Issue(IssueCard),
     PullRequest(PrCard),
     User(UserCard),
     Organization(OrgCard),
-    #[cynic(fallback)]
+    #[serde(other)]
     Other,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Issue")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct IssueCard {
     pub number: i32,
     pub title: String,
@@ -1071,59 +916,56 @@ pub struct IssueCard {
     pub author: Option<Actor>,
     pub created_at: DateTime,
     pub updated_at: DateTime,
-    pub comments: CommentCount,
-    #[arguments(first: 6)]
-    pub labels: Option<LabelConnection>,
+    pub comments: Total,
+    pub labels: Option<Counted<Label>>,
     pub repository: RepositoryName,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequest")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct PrCard {
     /// For its checks, read apart (see `GitHub::search`).
-    pub id: cynic::Id,
+    pub id: NodeId,
     pub number: i32,
     pub title: String,
-    #[cynic(spread)]
+    #[serde(flatten)]
     pub status: PrStatus,
     pub author: Option<Actor>,
     pub created_at: DateTime,
     pub updated_at: DateTime,
     pub review_decision: Option<ReviewDecision>,
     /// Each reviewer's latest approval or change request.
-    #[arguments(first: 20)]
-    pub latest_opinionated_reviews: Option<timeline::Opinions>,
-    pub comments: CommentCount,
-    #[arguments(first: 6)]
-    pub labels: Option<LabelConnection>,
+    pub latest_opinionated_reviews: Option<Counted<timeline::Opinion>>,
+    pub comments: Total,
+    pub labels: Option<Counted<Label>>,
     pub repository: RepositoryName,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "User")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct UserCard {
     pub login: String,
     pub name: Option<String>,
     pub bio: Option<String>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Organization")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct OrgCard {
     pub login: String,
     pub name: Option<String>,
     pub description: Option<String>,
 }
 
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq)]
-#[cynic(graphql_type = "IssueState")]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum WireIssueState {
     Closed,
     Open,
 }
 
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq)]
-#[cynic(graphql_type = "IssueStateReason")]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum StateReason {
     Completed,
     Duplicate,
@@ -1133,19 +975,19 @@ pub enum StateReason {
 
 // ---- issue ------------------------------------------------------------------------
 
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "IssueOrPullRequest")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "__typename")]
 pub enum IssueOrPr {
     Issue(Box<IssueFull>),
-    PullRequest(PrNumber),
-    #[cynic(fallback)]
+    PullRequest(Numbered),
+    #[serde(other)]
     Other,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Issue")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct IssueFull {
-    pub id: cynic::Id,
+    pub id: NodeId,
     pub number: i32,
     pub title: String,
     pub body: String,
@@ -1153,27 +995,19 @@ pub struct IssueFull {
     pub state_reason: Option<StateReason>,
     pub author: Option<Actor>,
     pub created_at: DateTime,
-    #[arguments(first: 20)]
-    pub labels: Option<LabelConnection>,
-    #[arguments(first: 10)]
-    pub assignees: Assignees,
+    pub labels: Option<Counted<Label>>,
+    pub assignees: Counted<Actor>,
     pub milestone: Option<crate::api::queries::MilestoneName>,
-    pub comments: CommentCount,
-    #[arguments(last: 100, itemTypes: [ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT, CROSS_REFERENCED_EVENT, REFERENCED_EVENT, LABELED_EVENT, UNLABELED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT, ADDED_TO_PROJECT_V2_EVENT, REMOVED_FROM_PROJECT_V2_EVENT, PROJECT_V2_ITEM_STATUS_CHANGED_EVENT, RENAMED_TITLE_EVENT, LOCKED_EVENT, UNLOCKED_EVENT, PINNED_EVENT, UNPINNED_EVENT, TRANSFERRED_EVENT, MARKED_AS_DUPLICATE_EVENT, UNMARKED_AS_DUPLICATE_EVENT, SUB_ISSUE_ADDED_EVENT, SUB_ISSUE_REMOVED_EVENT, PARENT_ISSUE_ADDED_EVENT, PARENT_ISSUE_REMOVED_EVENT, ISSUE_TYPE_ADDED_EVENT, ISSUE_TYPE_CHANGED_EVENT, ISSUE_TYPE_REMOVED_EVENT, CONVERTED_TO_DISCUSSION_EVENT])]
-    pub timeline_items: timeline::IssueTimeline,
-    #[arguments(first: 10, includeClosedPrs: true)]
-    pub closed_by_pull_requests_references: Option<timeline::ClosedBy>,
-    #[arguments(first: 10)]
-    pub linked_branches: timeline::Branches,
+    pub comments: Total,
+    pub timeline_items: Counted<timeline::TimelineItem>,
+    pub closed_by_pull_requests_references: Option<Counted<timeline::LinkedPr>>,
+    pub linked_branches: Counted<timeline::WireLinkedBranch>,
     pub parent: Option<timeline::LinkedIssue>,
-    #[arguments(first: 50)]
-    pub sub_issues: timeline::Issues,
+    pub sub_issues: Counted<timeline::LinkedIssue>,
     pub sub_issues_summary: timeline::WireProgress,
-    #[arguments(first: 20)]
-    pub blocked_by: timeline::Issues,
-    #[arguments(first: 20)]
-    pub blocking: timeline::Issues,
-    pub issue_type: Option<TypeName>,
+    pub blocked_by: Counted<timeline::LinkedIssue>,
+    pub blocking: Counted<timeline::LinkedIssue>,
+    pub issue_type: Option<Named>,
     pub repository: RepoAccess,
     pub locked: bool,
     pub active_lock_reason: Option<timeline::LockReason>,
@@ -1189,17 +1023,17 @@ pub struct IssueFull {
 }
 
 /// A repository's name, and what you may do in it.
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Repository")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct RepoAccess {
     pub name_with_owner: String,
     pub viewer_permission: Option<crate::api::queries::RepositoryPermission>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "IssueComment")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireComment {
-    pub id: cynic::Id,
+    pub id: NodeId,
     /// `databaseId` overflows GraphQL's `Int` on newer comments.
     pub full_database_id: Option<crate::api::queries::BigInt>,
     pub author: Option<Actor>,
@@ -1217,39 +1051,33 @@ pub struct WireComment {
 
 // ---- PR activity -----------------------------------------------------------------
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequest")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WirePrActivity {
-    pub id: cynic::Id,
-    pub comments: CommentCount,
-    #[arguments(last: 100, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, PULL_REQUEST_COMMIT, CLOSED_EVENT, REOPENED_EVENT, MERGED_EVENT, CROSS_REFERENCED_EVENT, REFERENCED_EVENT, LABELED_EVENT, UNLABELED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT, ADDED_TO_PROJECT_V2_EVENT, REMOVED_FROM_PROJECT_V2_EVENT, PROJECT_V2_ITEM_STATUS_CHANGED_EVENT, REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, REVIEW_DISMISSED_EVENT, RENAMED_TITLE_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, BASE_REF_FORCE_PUSHED_EVENT, HEAD_REF_DELETED_EVENT, HEAD_REF_RESTORED_EVENT, BASE_REF_CHANGED_EVENT, LOCKED_EVENT, UNLOCKED_EVENT, MARKED_AS_DUPLICATE_EVENT, UNMARKED_AS_DUPLICATE_EVENT, AUTO_MERGE_ENABLED_EVENT, AUTO_MERGE_DISABLED_EVENT, ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT])]
-    pub timeline_items: timeline::PrTimeline,
-    #[arguments(last: 100)]
-    pub commits: PrCommits,
-    #[arguments(first: 100)]
-    pub review_requests: Option<timeline::Requests>,
-    #[arguments(first: 100)]
-    pub latest_reviews: Option<timeline::LatestReviews>,
-    #[arguments(first: 10)]
-    pub closing_issues_references: Option<timeline::Issues>,
+    pub id: NodeId,
+    pub comments: Total,
+    pub timeline_items: Counted<timeline::TimelineItem>,
+    pub commits: Counted<PrCommitNode>,
+    pub review_requests: Option<Counted<timeline::WireRequest>>,
+    pub latest_reviews: Option<Counted<timeline::WireLatest>>,
+    pub closing_issues_references: Option<Counted<timeline::LinkedIssue>>,
     pub merge_commit: Option<crate::api::queries::CommitOid>,
     /// Your pending review: GitHub shows it only to you.
-    #[arguments(first: 1, states: [PENDING])]
-    #[cynic(rename = "reviews", alias)]
-    pub pending_review: Option<timeline::PendingReviews>,
+    pub pending_review: Option<Counted<timeline::WireReview>>,
 }
 
-#[derive(cynic::InlineFragments, Debug)]
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "__typename")]
 pub enum RequestedReviewer {
-    User(UserLogin),
-    Bot(BotLogin),
+    User(Actor),
+    Bot(Actor),
     Team(TeamSlug),
-    #[cynic(fallback)]
+    #[serde(other)]
     Other,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Commit")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct CommitCard {
     pub oid: GitObjectId,
     /// The whole message: GitHub cuts `messageHeadline` at 72 columns.
@@ -1260,16 +1088,8 @@ pub struct CommitCard {
 
 // ---- commits -------------------------------------------------------------------------
 
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "GitObject")]
-pub enum CommitObject {
-    Commit(Box<WireCommit>),
-    #[cynic(fallback)]
-    Other,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Commit")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireCommit {
     pub oid: GitObjectId,
     pub message: String,
@@ -1277,127 +1097,77 @@ pub struct WireCommit {
     pub committed_date: DateTime,
     pub author: Option<GitActor>,
     pub committer: Option<GitActor>,
-    #[arguments(first: 5)]
-    pub parents: CommitParents,
+    pub parents: Counted<CommitOid>,
     pub additions: i32,
     pub deletions: i32,
     pub changed_files_if_available: Option<i32>,
     pub signature: Option<WireSignature>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "GitSignature")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireSignature {
     pub is_valid: bool,
 }
 
-#[derive(cynic::QueryVariables, Debug)]
-pub struct HistoryVariables {
-    pub owner: String,
-    pub name: String,
-    pub expression: String,
-    pub path: Option<String>,
-    pub after: Option<String>,
-}
-
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "GitObject", variables = "HistoryVariables")]
-pub enum HistoryObject {
-    Commit(HistoryCommit),
-    #[cynic(fallback)]
-    Other,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Commit", variables = "HistoryVariables")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct HistoryCommit {
-    #[arguments(first: 30, after: $after, path: $path)]
-    pub history: CommitHistory,
+    pub history: Paged<CommitCard>,
 }
 
 // ---- checks --------------------------------------------------------------------------
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequest")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct PrChecks {
     /// What the newest commit should be.
     pub head_ref_oid: GitObjectId,
-    #[arguments(last: 1)]
-    pub commits: PrHeadCommits,
+    pub commits: Nodes<PrHeadCommit>,
 }
 
-fragments! { nodes: PrHeadCommits = "PullRequestCommitConnection" => PrHeadCommit }
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequestCommit")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct PrHeadCommit {
     pub commit: ChecksCommit,
 }
 
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "GitObject")]
-pub enum ChecksTarget {
-    Commit(ChecksCommit),
-    #[cynic(fallback)]
-    Other,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Commit")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct ChecksCommit {
     pub oid: GitObjectId,
     pub status_check_rollup: Option<WireRollup>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "StatusCheckRollup")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireRollup {
-    #[arguments(first: 100)]
-    pub contexts: RollupContexts,
+    pub contexts: Paged<RollupContext>,
 }
 
-/// A later page of a commit's checks (by its oid in `expression`): a
-/// re-run on a later page is a check's newest run.
-#[derive(cynic::QueryVariables, Debug)]
-pub struct ContextsVariables {
-    pub owner: String,
-    pub name: String,
-    pub expression: String,
-    pub after: Option<String>,
-}
-
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "GitObject", variables = "ContextsVariables")]
-pub enum ContextsTarget {
-    Commit(ContextsCommit),
-    #[cynic(fallback)]
-    Other,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Commit", variables = "ContextsVariables")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct ContextsCommit {
     pub status_check_rollup: Option<ContextsRollup>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "StatusCheckRollup", variables = "ContextsVariables")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct ContextsRollup {
-    #[arguments(first: 100, after: $after)]
-    pub contexts: RollupContexts,
+    pub contexts: Paged<RollupContext>,
 }
 
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "StatusCheckRollupContext")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "__typename")]
 pub enum RollupContext {
     CheckRun(Box<WireCheckRun>),
     StatusContext(WireStatusContext),
-    #[cynic(fallback)]
+    #[serde(other)]
     Other,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "CheckRun")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireCheckRun {
     pub name: String,
     pub status: CheckStatusState,
@@ -1407,25 +1177,24 @@ pub struct WireCheckRun {
     pub title: Option<String>,
     pub details_url: Option<Uri>,
     pub check_suite: Option<WireSuite>,
-    #[arguments(first: 50)]
-    pub annotations: Option<crate::api::workflows::WireAnnotations>,
+    pub annotations: Option<Counted<crate::api::workflows::WireAnnotation>>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "CheckSuite")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireSuite {
-    pub app: Option<AppName>,
+    pub app: Option<Named>,
     pub workflow_run: Option<WireWorkflowRun>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "WorkflowRun")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireWorkflowRun {
-    pub workflow: WorkflowName,
+    pub workflow: Named,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "StatusContext")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireStatusContext {
     pub context: String,
     pub state: StatusState,
@@ -1434,7 +1203,8 @@ pub struct WireStatusContext {
     pub created_at: DateTime,
 }
 
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum CheckStatusState {
     Completed,
     InProgress,
@@ -1442,11 +1212,12 @@ pub enum CheckStatusState {
     Queued,
     Requested,
     Waiting,
-    #[cynic(fallback)]
+    #[serde(other)]
     Other,
 }
 
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum CheckConclusionState {
     ActionRequired,
     Cancelled,
@@ -1457,7 +1228,7 @@ pub enum CheckConclusionState {
     StartupFailure,
     Success,
     TimedOut,
-    #[cynic(fallback)]
+    #[serde(other)]
     Other,
 }
 
@@ -1550,7 +1321,7 @@ mod tests {
     /// directories first, then by name whatever its case.
     #[test]
     fn tags_resolve_to_commits_and_trees_list_dirs_first() {
-        let tags: TagRefs = serde_json::from_value(serde_json::json!({
+        let tags: wire::Connection<TagRef> = serde_json::from_value(serde_json::json!({
             "totalCount": 3,
             "pageInfo": {"hasNextPage": true, "endCursor": "c"},
             "nodes": [
@@ -1560,7 +1331,7 @@ mod tests {
             ]
         }))
         .unwrap();
-        let tags = tags.filter_results(TagRef::into_info);
+        let tags = tags.into_results(TagRef::into_info);
         let got: Vec<(&str, Option<&str>)> = tags
             .items
             .iter()
@@ -1724,7 +1495,7 @@ mod tests {
                 "conclusion": "SUCCESS", "startedAt": null, "completedAt": null, "title": title,
                 "detailsUrl": null, "checkSuite": null, "annotations": null})
         };
-        let contexts: RollupContexts = serde_json::from_value(serde_json::json!({
+        let contexts: Paged<RollupContext> = serde_json::from_value(serde_json::json!({
             "totalCount": 5, "pageInfo": {"hasNextPage": true, "endCursor": "c"},
             "nodes": [run("a", "  "), run("b", "Built")]
         }))
@@ -2301,7 +2072,7 @@ pub(crate) mod wire {
     pub struct RestCommit {
         pub sha: String,
         pub commit: Message,
-        pub author: Option<super::UserLogin>,
+        pub author: Option<super::Actor>,
     }
 
     /// Which signature dates a REST commit.
@@ -2456,7 +2227,7 @@ pub(crate) mod rest_actions {
     use serde::de::IntoDeserializer;
     use serde::{Deserialize, Deserializer};
 
-    pub use super::UserLogin as Actor;
+    pub use super::Actor;
     use super::{CheckConclusionState, CheckStatusState};
 
     /// REST spells GraphQL's enum values in lower case.
@@ -2820,7 +2591,7 @@ pub struct DeploymentList {
 pub(crate) mod wire_deployments {
     use serde::Deserialize;
 
-    pub use super::{UserLogin, wire::Name};
+    pub use super::{Actor, wire::Name};
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -2835,7 +2606,7 @@ pub(crate) mod wire_deployments {
         pub environment: Option<String>,
         pub state: Option<String>,
         pub created_at: String,
-        pub creator: Option<UserLogin>,
+        pub creator: Option<Actor>,
         #[serde(rename = "ref")]
         pub branch: Option<Name>,
         pub commit_oid: String,
@@ -3058,7 +2829,7 @@ pub(crate) mod rest_gists {
 
     use serde::Deserialize;
 
-    pub use super::UserLogin;
+    pub use super::Actor;
 
     #[derive(Deserialize)]
     pub struct File {
@@ -3073,7 +2844,7 @@ pub(crate) mod rest_gists {
     #[derive(Deserialize)]
     pub struct Gist {
         pub id: String,
-        pub owner: Option<UserLogin>,
+        pub owner: Option<Actor>,
         pub description: Option<String>,
         pub public: bool,
         pub created_at: String,
@@ -3168,7 +2939,7 @@ pub struct TeamRepo {
     pub description: String,
     pub stars: u64,
     /// The team's role there.
-    pub permission: Option<crate::api::settings::Permission>,
+    pub permission: Option<String>,
 }
 
 /// A team: its members, repositories and child teams (the first 50 of
@@ -3290,10 +3061,7 @@ impl wire_teams::Detail {
                     repo: RepoId::parse(&r.name_with_owner)?,
                     description: r.description.unwrap_or_default(),
                     stars: r.stargazer_count,
-                    permission: e
-                        .permission
-                        .as_deref()
-                        .and_then(|p| crate::api::settings::Permission::parse(&p.to_lowercase())),
+                    permission: e.permission.map(|p| p.to_lowercase()),
                 })
             })
             .collect();
@@ -3356,7 +3124,7 @@ pub struct Advisory {
 pub(crate) mod rest_advisories {
     use serde::Deserialize;
 
-    pub use super::UserLogin;
+    pub use super::Actor;
 
     #[derive(Deserialize)]
     pub struct Package {
@@ -3387,7 +3155,7 @@ pub(crate) mod rest_advisories {
     #[derive(Deserialize)]
     pub struct Credit {
         pub login: Option<String>,
-        pub user: Option<UserLogin>,
+        pub user: Option<Actor>,
     }
 
     #[derive(Deserialize)]
@@ -3461,66 +3229,6 @@ impl rest_advisories::Advisory {
             references: self.references.unwrap_or_default(),
         }
     }
-}
-// ---- wikis -------------------------------------------------------------------------------------
-
-/// A wiki page (or, without one, the wiki's list of pages), read from
-/// the wiki's git repository.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WikiPage {
-    /// Its title (the file's name, without its extension).
-    pub title: Option<String>,
-    pub text: Option<String>,
-    /// Whether the text is Markdown (wikis may use other markups).
-    pub markdown: bool,
-    /// Every page's title, in order.
-    pub pages: Vec<String>,
-    pub sidebar: Option<String>,
-    /// The commit it was read at, and the page's file there: what an
-    /// edit is made on.
-    pub commit: Option<String>,
-    pub file: Option<String>,
-}
-
-/// A change to a wiki, as its history lists it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WikiRevision {
-    pub oid: String,
-    /// Its author's git name.
-    pub author: String,
-    /// ISO 8601.
-    pub at: String,
-    pub message: String,
-    /// The titles of the pages it changed.
-    pub pages: Vec<String>,
-}
-
-/// A wiki's history (a page's, with its title), newest first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WikiHistory {
-    pub page: Option<String>,
-    pub revisions: Capped<WikiRevision>,
-}
-
-/// What a wiki's change did (or what changed between two of its
-/// revisions), page by page.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WikiDiff {
-    /// The revision (or the later of two) and what it says.
-    pub to: WikiRevision,
-    /// The earlier of two revisions compared.
-    pub from: Option<String>,
-    pub files: Vec<WikiFileDiff>,
-    /// The diff was longer than is shown.
-    pub cut: bool,
-}
-
-/// One page's changes in a [`WikiDiff`]: its hunks' lines, as git
-/// prints them (`@@ … @@`, then ` `, `+` and `-` lines).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WikiFileDiff {
-    pub title: String,
-    pub lines: Vec<String>,
 }
 // ---- search: discussions, commits, code -------------------------------------------------------
 
@@ -3864,37 +3572,36 @@ impl wire_discussions::Detail {
 
 // ---- profiles ------------------------------------------------------------------------
 
-#[derive(cynic::Scalar, Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
+#[serde(transparent)]
 pub struct Date(pub String);
 
 /// A profile README: `<login>/<login>`'s for a user, `.github`'s
 /// `profile/README.md` for an organization.
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Repository")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct UserReadmeRepo {
-    #[arguments(expression: "HEAD:README.md")]
     pub object: Option<ReadmeObject>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Repository")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct OrgReadmeRepo {
-    #[arguments(expression: "HEAD:profile/README.md")]
     pub object: Option<ReadmeObject>,
 }
 
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "GitObject")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "__typename")]
 pub enum ReadmeObject {
     Blob(ReadmeBlob),
-    #[cynic(fallback)]
+    #[serde(other)]
     Other,
 }
 
-fragments! { text: Option<String>; ReadmeBlob = "Blob" }
+fragments! { text: Option<String>; ReadmeBlob }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "UserStatus")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireStatus {
     pub emoji: Option<String>,
     pub message: Option<String>,
@@ -3902,53 +3609,48 @@ pub struct WireStatus {
     pub expires_at: Option<DateTime>,
 }
 
-fragments! { nodes: SocialList = "SocialAccountConnection" => WireSocial }
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "SocialAccount")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireSocial {
     pub display_name: String,
     pub url: Uri,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "ContributionsCollection")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireContributions {
     pub contribution_calendar: WireCalendar,
     /// The 10 repositories with the most, and how many there are.
-    #[arguments(maxRepositories: 10)]
     pub commit_contributions_by_repository: Vec<WireRepoCommits>,
     pub total_repositories_with_contributed_commits: i32,
     // These lists are newest first, so `first` is the newest.
-    #[arguments(first: 20)]
-    pub pull_request_contributions: PrContributions,
-    #[arguments(first: 20)]
-    pub issue_contributions: IssueContributions,
-    #[arguments(first: 20)]
-    pub pull_request_review_contributions: ReviewContributions,
+    pub pull_request_contributions: Counted<WirePrContribution>,
+    pub issue_contributions: Counted<WireIssueContribution>,
+    pub pull_request_review_contributions: Counted<WireReviewContribution>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "ContributionCalendar")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireCalendar {
     pub total_contributions: i32,
     pub weeks: Vec<WireWeek>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "ContributionCalendarWeek")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireWeek {
     pub contribution_days: Vec<WireDay>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "ContributionCalendarDay")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireDay {
     pub date: Date,
     pub contribution_level: ContributionLevel,
 }
 
-#[derive(cynic::Enum, Debug, Clone, Copy)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ContributionLevel {
     None,
     FirstQuartile,
@@ -3957,61 +3659,51 @@ pub enum ContributionLevel {
     FourthQuartile,
 }
 
-// A profile's contributions of each kind, and how many there are.
-fragments! {
-    counted:
-    CommitContributions = "CreatedCommitContributionConnection" => WireCommitContribution,
-    PrContributions = "CreatedPullRequestContributionConnection" => WirePrContribution,
-    IssueContributions = "CreatedIssueContributionConnection" => WireIssueContribution,
-    ReviewContributions = "CreatedPullRequestReviewContributionConnection" => WireReviewContribution,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "CommitContributionsByRepository")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireRepoCommits {
     pub repository: RepositoryName,
-    #[arguments(first: 100)]
-    pub contributions: CommitContributions,
+    pub contributions: Counted<WireCommitContribution>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "CreatedCommitContribution")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireCommitContribution {
     pub occurred_at: DateTime,
     pub commit_count: i32,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "CreatedPullRequestContribution")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WirePrContribution {
     pub occurred_at: DateTime,
     pub pull_request: ContributedPr,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "CreatedIssueContribution")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireIssueContribution {
     pub occurred_at: DateTime,
     pub issue: ContributedIssue,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "CreatedPullRequestReviewContribution")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireReviewContribution {
     pub occurred_at: DateTime,
     pub pull_request: ContributedPr,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequest")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct ContributedPr {
     pub number: i32,
     pub title: String,
     pub repository: RepositoryName,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Issue")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct ContributedIssue {
     pub number: i32,
     pub title: String,
@@ -4143,30 +3835,19 @@ fn cut<'a>(total: i32, at: impl Iterator<Item = &'a DateTime>) -> Option<String>
         .map(|a| month(a))
 }
 
-#[derive(cynic::QueryVariables, Debug)]
-pub struct ProfileVariables {
-    pub login: String,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Query", variables = "ProfileVariables")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct ProfileQuery {
-    #[arguments(login: $login)]
     pub user: Option<UserFull>,
-    #[arguments(login: $login)]
     pub organization: Option<OrgFull>,
-    #[cynic(rename = "repository", alias)]
-    #[arguments(owner: $login, name: $login)]
     pub user_readme: Option<UserReadmeRepo>,
-    #[cynic(rename = "repository", alias)]
-    #[arguments(owner: $login, name: ".github")]
     pub org_readme: Option<OrgReadmeRepo>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "User")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct UserFull {
-    pub id: cynic::Id,
+    pub id: NodeId,
     pub is_viewer: bool,
     pub viewer_is_following: bool,
     pub login: String,
@@ -4175,221 +3856,76 @@ pub struct UserFull {
     pub company: Option<String>,
     pub location: Option<String>,
     pub website_url: Option<Uri>,
-    pub followers: FollowCount,
-    pub following: FollowingCount,
-    #[arguments(first: 6, types: [REPOSITORY])]
-    pub pinned_items: Pinned,
-    #[arguments(first: 30, orderBy: { field: PUSHED_AT, direction: DESC }, ownerAffiliations: [OWNER])]
-    pub repositories: RepoList,
-    pub starred_repositories: StarCount,
+    pub followers: Total,
+    pub following: Total,
+    pub pinned_items: Nodes<PinnedItem>,
+    pub repositories: Counted<RepoCard>,
+    pub starred_repositories: Total,
     pub status: Option<WireStatus>,
     pub pronouns: Option<String>,
-    #[arguments(first: 10)]
-    pub social_accounts: SocialList,
-    #[arguments(first: 20)]
-    pub organizations: OrgLogins,
+    pub social_accounts: Nodes<WireSocial>,
+    pub organizations: Counted<Actor>,
     pub contributions_collection: WireContributions,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Organization")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct OrgFull {
-    pub id: cynic::Id,
+    pub id: NodeId,
     pub viewer_is_following: Option<bool>,
     pub login: String,
     pub name: Option<String>,
     pub description: Option<String>,
     pub location: Option<String>,
     pub website_url: Option<Uri>,
-    #[arguments(first: 6, types: [REPOSITORY])]
-    pub pinned_items: Pinned,
-    #[arguments(first: 30, orderBy: { field: PUSHED_AT, direction: DESC })]
-    pub repositories: RepoList,
+    pub pinned_items: Nodes<PinnedItem>,
+    pub repositories: Counted<RepoCard>,
     pub is_verified: bool,
-    #[arguments(first: 12)]
-    pub members_with_role: MemberList,
+    pub members_with_role: Counted<Actor>,
 }
 
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "PinnableItem")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "__typename")]
 pub enum PinnedItem {
     Repository(RepoCard),
-    #[cynic(fallback)]
+    #[serde(other)]
     Other,
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct ListVariables {
-    pub owner: String,
-    pub name: String,
-    pub after: Option<String>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Repository", variables = "ListVariables")]
-pub struct RepoForks {
-    #[arguments(first: 30, after: $after, orderBy: { field: STARGAZERS, direction: DESC })]
-    pub forks: PagedRepos,
-}
-
-#[derive(cynic::Enum, Debug, Clone, Copy)]
-pub enum RepositoryOrderField {
-    CreatedAt,
-    Name,
-    PushedAt,
-    Stargazers,
-    UpdatedAt,
-}
-
-#[derive(cynic::Enum, Debug, Clone, Copy)]
-pub enum OrderDirection {
-    Asc,
-    Desc,
-}
-
-#[derive(cynic::InputObject, Debug)]
-pub struct RepositoryOrder {
-    pub field: RepositoryOrderField,
-    pub direction: OrderDirection,
-}
-
-impl From<RepoSort> for RepositoryOrder {
-    fn from(sort: RepoSort) -> Self {
-        let (field, direction) = match sort {
-            RepoSort::Updated => (RepositoryOrderField::PushedAt, OrderDirection::Desc),
-            RepoSort::Name => (RepositoryOrderField::Name, OrderDirection::Asc),
-            RepoSort::Stars => (RepositoryOrderField::Stargazers, OrderDirection::Desc),
-        };
-        RepositoryOrder { field, direction }
-    }
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct OwnerReposVariables {
-    pub login: String,
-    pub after: Option<String>,
-    pub order: RepositoryOrder,
-}
-
-/// A user's or organization's own repositories.
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Query", variables = "OwnerReposVariables")]
-pub struct OwnerReposQuery {
-    #[arguments(login: $login)]
-    pub repository_owner: Option<OwnerRepos>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "RepositoryOwner", variables = "OwnerReposVariables")]
-pub struct OwnerRepos {
-    #[arguments(first: 30, after: $after, orderBy: $order, ownerAffiliations: [OWNER])]
-    pub repositories: PagedRepos,
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct LoginPageVariables {
-    pub login: String,
-    pub after: Option<String>,
-}
-
-/// What a user starred, most recently first.
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Query", variables = "LoginPageVariables")]
-pub struct StarredQuery {
-    #[arguments(login: $login)]
-    pub user: Option<UserStarred>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "User", variables = "LoginPageVariables")]
-pub struct UserStarred {
-    #[arguments(first: 30, after: $after, orderBy: { field: STARRED_AT, direction: DESC })]
-    pub starred_repositories: PagedStars,
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct AfterVariables {
-    pub after: Option<String>,
-}
-
-/// The repositories you watch.
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Query", variables = "AfterVariables")]
-pub struct WatchingQuery {
-    pub viewer: ViewerWatching,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "User", variables = "AfterVariables")]
-pub struct ViewerWatching {
-    #[arguments(first: 30, after: $after)]
-    pub watching: PagedRepos,
 }
 
 // ---- releases and tags ---------------------------------------------------------------------
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Repository", variables = "ListVariables")]
-pub struct RepoReleases {
-    #[arguments(first: 20, after: $after, orderBy: { field: CREATED_AT, direction: DESC })]
-    pub releases: ReleaseList,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Release")]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WireRelease {
-    pub database_id: Option<i32>,
+    pub database_id: Option<u64>,
     pub name: Option<String>,
     pub tag_name: String,
-    pub published_at: Option<DateTime>,
+    pub published_at: Option<String>,
     pub is_prerelease: bool,
     pub is_draft: bool,
     pub is_latest: bool,
-    pub author: Option<UserLogin>,
+    pub author: Option<Actor>,
 }
 
-#[derive(cynic::QueryVariables, Debug)]
-pub struct ReleaseVariables {
-    pub owner: String,
-    pub name: String,
-    pub tag: String,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Repository", variables = "ReleaseVariables")]
-pub struct RepoRelease {
-    #[arguments(tagName: $tag)]
-    pub release: Option<WireReleaseFull>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Release")]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WireReleaseFull {
-    #[cynic(spread)]
+    #[serde(flatten)]
     pub card: WireRelease,
     pub description: Option<String>,
-    #[arguments(first: 50)]
-    pub release_assets: AssetList,
+    pub release_assets: wire::Counted<WireAsset>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "ReleaseAsset")]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WireAsset {
     pub name: String,
-    pub size: i32,
-    pub download_count: i32,
-    pub download_url: Uri,
+    pub size: u64,
+    pub download_count: u64,
+    pub download_url: String,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Repository", variables = "ListVariables")]
-pub struct RepoTags {
-    #[arguments(refPrefix: "refs/tags/", first: 30, after: $after, orderBy: { field: TAG_COMMIT_DATE, direction: DESC })]
-    pub refs: Option<TagRefs>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Ref")]
+#[derive(Deserialize)]
 pub struct TagRef {
     pub name: String,
     pub target: Option<TagTarget>,
@@ -4397,46 +3933,37 @@ pub struct TagRef {
 
 /// A lightweight tag points at a commit; an annotated one at a tag
 /// object that points at it.
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "GitObject")]
+#[derive(Deserialize)]
+#[serde(tag = "__typename")]
 pub enum TagTarget {
     Commit(TagCommit),
     Tag(AnnotatedTag),
-    #[cynic(fallback)]
+    #[serde(other)]
     Other,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Commit")]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TagCommit {
-    pub oid: GitObjectId,
-    pub committed_date: DateTime,
+    pub oid: String,
+    pub committed_date: String,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Tag")]
+#[derive(Deserialize)]
 pub struct AnnotatedTag {
-    pub target: TaggedObject,
-}
-
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "GitObject")]
-pub enum TaggedObject {
-    Commit(TagCommit),
-    #[cynic(fallback)]
-    Other,
+    pub target: OnCommit<TagCommit>,
 }
 
 impl WireRelease {
     pub(crate) fn into_release(self) -> Release {
         Release {
-            id: self.database_id.and_then(|id| u64::try_from(id).ok()),
+            id: self.database_id,
             name: self
                 .name
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| self.tag_name.clone()),
             tag: self.tag_name,
-            published_at: self.published_at.map(|d| d.0),
+            published_at: self.published_at,
             prerelease: self.is_prerelease,
             draft: self.is_draft,
             latest: self.is_latest,
@@ -4451,11 +3978,13 @@ impl WireReleaseFull {
     pub(crate) fn into_release(self) -> Release {
         Release {
             notes: self.description.filter(|d| !d.trim().is_empty()),
-            assets: self.release_assets.into_capped(|a| Asset {
-                name: a.name,
-                size: count(a.size),
-                downloads: count(a.download_count),
-                url: a.download_url.0,
+            assets: self.release_assets.into_capped(|a| {
+                Some(Asset {
+                    name: a.name,
+                    size: a.size,
+                    downloads: a.download_count,
+                    url: a.download_url,
+                })
             }),
             ..self.card.into_release()
         }
@@ -4464,22 +3993,22 @@ impl WireReleaseFull {
 
 impl TagRef {
     /// The tag and its commit, through an annotated tag's object.
-    pub(crate) fn into_info(self) -> Option<TagInfo> {
+    pub(crate) fn into_info(self) -> TagInfo {
         let commit = match self.target {
             Some(
                 TagTarget::Commit(c)
                 | TagTarget::Tag(AnnotatedTag {
-                    target: TaggedObject::Commit(c),
+                    target: OnCommit::Commit(c),
                 }),
             ) => Some(c),
             _ => None,
         };
-        let (oid, date) = commit.map(|c| (c.oid.0, c.committed_date.0)).unzip();
-        Some(TagInfo {
+        let (oid, date) = commit.map(|c| (c.oid, c.committed_date)).unzip();
+        TagInfo {
             name: self.name,
             oid,
             date,
-        })
+        }
     }
 }
 
@@ -4587,9 +4116,7 @@ impl RepoFull {
     pub(crate) fn into_overview(self) -> Option<RepoOverview> {
         let (default_branch, head) = self.default_branch_ref.map(|r| (r.name, r.target)).unzip();
         let (last_commit, commits) = match head.flatten() {
-            Some(RefTarget::Commit(c)) => {
-                (Some(c.commit.into_info()), count(c.history.total_count))
-            }
+            Some(OnCommit::Commit(c)) => (Some(c.commit.into_info()), count(c.history.total_count)),
             _ => (None, 0),
         };
         let entries = match self.object {
@@ -4616,7 +4143,7 @@ impl RepoFull {
             can_write: crate::api::queries::RepositoryPermission::writes(self.viewer_permission),
             can_admin: self.viewer_permission
                 == Some(crate::api::queries::RepositoryPermission::Admin),
-            id: self.id.into(),
+            id: self.id,
             has_issues: self.has_issues_enabled,
             has_discussions: self.has_discussions_enabled,
             has_wiki: self.has_wiki_enabled,
@@ -4653,7 +4180,7 @@ impl BrowseItem {
             BrowseItem::PullRequest(p) => summary!(
                 p,
                 IssueKind::Pr {
-                    id: p.id.into(),
+                    id: p.id,
                     state: p.status.into(),
                     review: p.review_decision,
                     approvals: timeline::approvals(p.latest_opinionated_reviews),
@@ -4715,13 +4242,13 @@ impl IssueFull {
             ),
             issue_type: self.issue_type.map(|t| t.name),
             editable: Editable {
-                id: self.id.clone().into(),
+                id: self.id.clone(),
                 can_update: self.viewer_can_update,
                 can_delete: false,
                 can_react: self.viewer_can_react,
                 reactions: reactions(self.reaction_groups),
             },
-            id: self.id.into(),
+            id: self.id,
             can_close: self.viewer_can_close,
             can_reopen: self.viewer_can_reopen,
             sidebar: SidebarPermits {
@@ -4741,7 +4268,7 @@ pub(crate) fn comment(c: WireComment) -> Comment {
         body: c.body,
         created_at: c.created_at.0,
         editable: Some(Editable {
-            id: c.id.into(),
+            id: c.id,
             can_update: c.viewer_can_update,
             can_delete: c.viewer_can_delete,
             can_react: c.viewer_can_react,
@@ -4762,7 +4289,7 @@ impl WirePrActivity {
     /// fetched apart, a page at a time).
     pub(crate) fn into_activity(self) -> PrActivity {
         PrActivity {
-            id: self.id.into(),
+            id: self.id,
             timeline: timeline::pr_timeline(self.timeline_items, self.pending_review),
             comment_count: count(self.comments.total_count),
             commits: self.commits.into_capped(|n| n.commit.into_info()),
@@ -4776,7 +4303,7 @@ impl WirePrActivity {
     }
 }
 
-fn pinned(p: Pinned) -> Vec<RepoSummary> {
+fn pinned(p: Nodes<PinnedItem>) -> Vec<RepoSummary> {
     nodes(p.nodes)
         .filter_map(|i| match i {
             PinnedItem::Repository(r) => r.into_summary(),
@@ -4785,7 +4312,7 @@ fn pinned(p: Pinned) -> Vec<RepoSummary> {
         .collect()
 }
 
-pub(crate) fn repo_list(list: RepoList) -> Capped<RepoSummary> {
+pub(crate) fn repo_list(list: Counted<RepoCard>) -> Capped<RepoSummary> {
     let repos = nodes(list.nodes)
         .filter_map(RepoCard::into_summary)
         .collect();
@@ -4810,7 +4337,7 @@ impl ProfileQuery {
             });
             let status = status.filter(|s| s.text().is_some() || s.busy);
             return Some(Profile {
-                id: Some(u.id.into()),
+                id: Some(u.id),
                 is_viewer: u.is_viewer,
                 followed: Some(u.viewer_is_following),
                 readme: readme_text(self.user_readme.and_then(|r| r.object)),
@@ -4837,7 +4364,7 @@ impl ProfileQuery {
         }
         let o = self.organization?;
         Some(Profile {
-            id: Some(o.id.into()),
+            id: Some(o.id),
             followed: o.viewer_is_following,
             login: o.login,
             name: o.name.filter(|n| !n.is_empty()),
