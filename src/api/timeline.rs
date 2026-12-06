@@ -317,46 +317,27 @@ macro_rules! events {
 }
 
 events! {
-    ReopenedEv {},
-    ReadyEv {},
-    DraftEv {},
-    RestoredEv {},
-    UnlockedEv {},
-    PinnedEv {},
-    UnpinnedEv {},
-    AutoMergeOnEv {},
-    AutoMergeOffEv {},
-    QueuedEv {},
-    DiscussionEv {},
+    BareEv {},
     ClosedEv { closer: Option<WireCloser>, state_reason: Option<StateReason> },
     MergedEv { commit: Option<CommitOid>, merge_ref_name: String },
     ReferencedEv { commit: Option<CommitOid>, commit_repository: RepositoryName },
     LabeledEv { label: Label },
-    UnlabeledEv { label: Label },
     AssignedEv { assignee: Option<WireAssignee> },
-    UnassignedEv { assignee: Option<WireAssignee> },
     MilestonedEv { milestone_title: String },
-    DemilestonedEv { milestone_title: String },
     ReviewRequestedEv { requested_reviewer: Option<RequestedReviewer> },
-    ReviewUnrequestedEv { requested_reviewer: Option<RequestedReviewer> },
     DismissedEv { dismissal_message: Option<String>, review: Option<ReviewAuthor> },
     RenamedEv { previous_title: String, current_title: String },
-    HeadPushedEv { before_commit: Option<CommitOid>, after_commit: Option<CommitOid> },
-    BasePushedEv { before_commit: Option<CommitOid>, after_commit: Option<CommitOid> },
+    PushedEv { before_commit: Option<CommitOid>, after_commit: Option<CommitOid> },
     DeletedEv { head_ref_name: String },
     BaseChangedEv { previous_ref_name: String, current_ref_name: String },
     LockedEv { lock_reason: Option<LockReason> },
     TransferredEv { from_repository: Option<RepositoryName> },
-    DuplicateEv { canonical: Option<IssueOrPrLink> },
-    NotDuplicateEv { canonical: Option<IssueOrPrLink> },
+    DuplicateEv { canonical: Option<Subject> },
     DequeuedEv { reason: Option<String> },
-    SubAddedEv { sub_issue: Option<LinkedIssue> },
-    SubRemovedEv { sub_issue: Option<LinkedIssue> },
-    ParentAddedEv { parent: Option<LinkedIssue> },
-    ParentRemovedEv { parent: Option<LinkedIssue> },
-    TypeAddedEv { issue_type: Option<Named> },
+    SubIssueEv { sub_issue: Option<LinkedIssue> },
+    ParentIssueEv { parent: Option<LinkedIssue> },
+    TypeEv { issue_type: Option<Named> },
     TypeChangedEv { issue_type: Option<Named>, prev_issue_type: Option<Named> },
-    TypeRemovedEv { issue_type: Option<Named> },
     CrossReferencedEv { source: Subject, will_close_target: bool },
 }
 
@@ -385,15 +366,6 @@ pub struct LinkedPr {
 #[derive(serde::Deserialize, Debug)]
 #[serde(tag = "__typename")]
 pub enum Subject {
-    Issue(LinkedIssue),
-    PullRequest(LinkedPr),
-    #[serde(other)]
-    Other,
-}
-
-#[derive(serde::Deserialize, Debug)]
-#[serde(tag = "__typename")]
-pub enum IssueOrPrLink {
     Issue(LinkedIssue),
     PullRequest(LinkedPr),
     #[serde(other)]
@@ -463,46 +435,46 @@ pub enum TimelineItem {
     PullRequestReview(Box<WireReview>),
     PullRequestCommit(PrCommitNode),
     ClosedEvent(ClosedEv),
-    ReopenedEvent(ReopenedEv),
+    ReopenedEvent(BareEv),
     MergedEvent(MergedEv),
     CrossReferencedEvent(CrossReferencedEv),
     ReferencedEvent(ReferencedEv),
     LabeledEvent(LabeledEv),
-    UnlabeledEvent(UnlabeledEv),
+    UnlabeledEvent(LabeledEv),
     AssignedEvent(AssignedEv),
-    UnassignedEvent(UnassignedEv),
+    UnassignedEvent(AssignedEv),
     MilestonedEvent(MilestonedEv),
-    DemilestonedEvent(DemilestonedEv),
+    DemilestonedEvent(MilestonedEv),
     ReviewRequestedEvent(ReviewRequestedEv),
-    ReviewRequestRemovedEvent(ReviewUnrequestedEv),
+    ReviewRequestRemovedEvent(ReviewRequestedEv),
     ReviewDismissedEvent(DismissedEv),
     RenamedTitleEvent(RenamedEv),
-    ReadyForReviewEvent(ReadyEv),
-    ConvertToDraftEvent(DraftEv),
-    HeadRefForcePushedEvent(HeadPushedEv),
-    BaseRefForcePushedEvent(BasePushedEv),
+    ReadyForReviewEvent(BareEv),
+    ConvertToDraftEvent(BareEv),
+    HeadRefForcePushedEvent(PushedEv),
+    BaseRefForcePushedEvent(PushedEv),
     HeadRefDeletedEvent(DeletedEv),
-    HeadRefRestoredEvent(RestoredEv),
+    HeadRefRestoredEvent(BareEv),
     BaseRefChangedEvent(BaseChangedEv),
     LockedEvent(LockedEv),
-    UnlockedEvent(UnlockedEv),
+    UnlockedEvent(BareEv),
     MarkedAsDuplicateEvent(DuplicateEv),
-    UnmarkedAsDuplicateEvent(NotDuplicateEv),
-    AutoMergeEnabledEvent(AutoMergeOnEv),
-    AutoMergeDisabledEvent(AutoMergeOffEv),
-    AddedToMergeQueueEvent(QueuedEv),
+    UnmarkedAsDuplicateEvent(DuplicateEv),
+    AutoMergeEnabledEvent(BareEv),
+    AutoMergeDisabledEvent(BareEv),
+    AddedToMergeQueueEvent(BareEv),
     RemovedFromMergeQueueEvent(DequeuedEv),
-    PinnedEvent(PinnedEv),
-    UnpinnedEvent(UnpinnedEv),
+    PinnedEvent(BareEv),
+    UnpinnedEvent(BareEv),
     TransferredEvent(TransferredEv),
-    SubIssueAddedEvent(SubAddedEv),
-    SubIssueRemovedEvent(SubRemovedEv),
-    ParentIssueAddedEvent(ParentAddedEv),
-    ParentIssueRemovedEvent(ParentRemovedEv),
-    IssueTypeAddedEvent(TypeAddedEv),
+    SubIssueAddedEvent(SubIssueEv),
+    SubIssueRemovedEvent(SubIssueEv),
+    ParentIssueAddedEvent(ParentIssueEv),
+    ParentIssueRemovedEvent(ParentIssueEv),
+    IssueTypeAddedEvent(TypeEv),
     IssueTypeChangedEvent(TypeChangedEv),
-    IssueTypeRemovedEvent(TypeRemovedEv),
-    ConvertedToDiscussionEvent(DiscussionEv),
+    IssueTypeRemovedEvent(TypeEv),
+    ConvertedToDiscussionEvent(BareEv),
     #[serde(other)]
     Other,
 }
@@ -619,16 +591,6 @@ impl Subject {
     }
 }
 
-impl IssueOrPrLink {
-    fn into_linked(self) -> Option<Linked> {
-        match self {
-            IssueOrPrLink::Issue(i) => i.into_linked(),
-            IssueOrPrLink::PullRequest(p) => p.into_linked(),
-            IssueOrPrLink::Other => None,
-        }
-    }
-}
-
 fn assignee(a: Option<WireAssignee>) -> String {
     match a {
         Some(WireAssignee::User(u)) => u.login,
@@ -721,11 +683,11 @@ impl TimelineItem {
             LockedEvent(e) => What::Locked { reason: e.lock_reason.map(|r| r.said().to_owned()) },
             UnlockedEvent(e) => What::Unlocked,
             MarkedAsDuplicateEvent(e) => What::MarkedDuplicate {
-                of: e.canonical.and_then(IssueOrPrLink::into_linked),
+                of: e.canonical.and_then(Subject::into_linked),
                 undone: false,
             },
             UnmarkedAsDuplicateEvent(e) => What::MarkedDuplicate {
-                of: e.canonical.and_then(IssueOrPrLink::into_linked),
+                of: e.canonical.and_then(Subject::into_linked),
                 undone: true,
             },
             MergedEvent(e) => What::Merged { commit: oid(e.commit), into: e.merge_ref_name },
