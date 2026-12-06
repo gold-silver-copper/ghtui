@@ -1,0 +1,208 @@
+query ($login: String!) {
+  user(login: $login) {
+    id
+    isViewer
+    viewerIsFollowing
+    login
+    name
+    bio
+    company
+    location
+    websiteUrl
+    followers {
+      totalCount
+    }
+    following {
+      totalCount
+    }
+    pinnedItems(first: 6, types: [REPOSITORY]) {
+      nodes {
+        __typename
+        ... on Repository {
+          nameWithOwner
+          description
+          stargazerCount
+          forkCount
+          primaryLanguage {
+            name
+            color
+          }
+          pushedAt
+          isPrivate
+          isFork
+          isArchived
+        }
+      }
+    }
+    repositories(first: 30, orderBy: {field: PUSHED_AT, direction: DESC}, ownerAffiliations: [OWNER]) {
+      totalCount
+      nodes {
+        nameWithOwner
+        description
+        stargazerCount
+        forkCount
+        primaryLanguage {
+          name
+          color
+        }
+        pushedAt
+        isPrivate
+        isFork
+        isArchived
+      }
+    }
+    starredRepositories {
+      totalCount
+    }
+    status {
+      emoji
+      message
+      indicatesLimitedAvailability
+      expiresAt
+    }
+    pronouns
+    socialAccounts(first: 10) {
+      nodes {
+        displayName
+        url
+      }
+    }
+    organizations(first: 20) {
+      totalCount
+      nodes {
+        login
+      }
+    }
+    contributionsCollection {
+      contributionCalendar {
+        totalContributions
+        weeks {
+          contributionDays {
+            date
+            contributionLevel
+          }
+        }
+      }
+      commitContributionsByRepository(maxRepositories: 10) {
+        repository {
+          nameWithOwner
+        }
+        contributions(first: 100) {
+          totalCount
+          nodes {
+            occurredAt
+            commitCount
+          }
+        }
+      }
+      totalRepositoriesWithContributedCommits
+      pullRequestContributions(first: 20) {
+        totalCount
+        nodes {
+          occurredAt
+          pullRequest {
+            number
+            title
+            repository {
+              nameWithOwner
+            }
+          }
+        }
+      }
+      issueContributions(first: 20) {
+        totalCount
+        nodes {
+          occurredAt
+          issue {
+            number
+            title
+            repository {
+              nameWithOwner
+            }
+          }
+        }
+      }
+      pullRequestReviewContributions(first: 20) {
+        totalCount
+        nodes {
+          occurredAt
+          pullRequest {
+            number
+            title
+            repository {
+              nameWithOwner
+            }
+          }
+        }
+      }
+    }
+  }
+  organization(login: $login) {
+    id
+    viewerIsFollowing
+    login
+    name
+    description
+    location
+    websiteUrl
+    pinnedItems(first: 6, types: [REPOSITORY]) {
+      nodes {
+        __typename
+        ... on Repository {
+          nameWithOwner
+          description
+          stargazerCount
+          forkCount
+          primaryLanguage {
+            name
+            color
+          }
+          pushedAt
+          isPrivate
+          isFork
+          isArchived
+        }
+      }
+    }
+    repositories(first: 30, orderBy: {field: PUSHED_AT, direction: DESC}) {
+      totalCount
+      nodes {
+        nameWithOwner
+        description
+        stargazerCount
+        forkCount
+        primaryLanguage {
+          name
+          color
+        }
+        pushedAt
+        isPrivate
+        isFork
+        isArchived
+      }
+    }
+    isVerified
+    membersWithRole(first: 12) {
+      totalCount
+      nodes {
+        login
+      }
+    }
+  }
+  userReadme: repository(owner: $login, name: $login) {
+    object(expression: "HEAD:README.md") {
+      __typename
+      ... on Blob {
+        text
+      }
+    }
+  }
+  orgReadme: repository(owner: $login, name: ".github") {
+    object(expression: "HEAD:profile/README.md") {
+      __typename
+      ... on Blob {
+        text
+      }
+    }
+  }
+}

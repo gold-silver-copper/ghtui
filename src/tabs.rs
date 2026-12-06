@@ -45,9 +45,7 @@ pub fn title(screen: &Screen) -> String {
         Screen::Page(p) => match &p.route {
             Route::Issues(issues::Issue { repo, number }) => format!("{}#{number}", repo.name),
             Route::Pulls(pulls::Pr { pr, .. }) => format!("{}#{}", pr.repo.name, pr.number),
-            Route::Code(code::Blob { path, .. }) | Route::Code(code::Tree { path, .. })
-                if !path.is_empty() =>
-            {
+            Route::Code(code::Blob { path, .. } | code::Tree { path, .. }) if !path.is_empty() => {
                 path.rsplit('/').next().unwrap_or(path).to_owned()
             }
             Route::Code(code::Commit { oid, .. }) => short_sha(oid).to_owned(),

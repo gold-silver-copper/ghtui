@@ -248,7 +248,7 @@ pub fn save(state: &mut State, id: u64, name: &str) -> Cmds {
 fn workflow_here(state: &State) -> Option<(RepoId, String)> {
     let file = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
     match state.route()? {
-        Route::Runs(runs::Workflow { repo, file }) | Route::Runs(runs::Dispatch { repo, file }) => {
+        Route::Runs(runs::Workflow { repo, file } | runs::Dispatch { repo, file }) => {
             Some((repo.clone(), file.clone()))
         }
         Route::Runs(runs::WorkflowRun { repo, run, attempt }) => {
@@ -342,8 +342,8 @@ pub fn build(state: &State, page: &mut Page, repo: &RepoId, file: &str) {
         git_ref: &git_ref,
         inputs: inputs.as_deref().map_err(String::clone),
         values: &form.values,
-        sending: sent.sending,
-        error: sent.error.as_deref(),
+        sending: sent.sending(),
+        error: sent.error(),
         run_key: &run_key,
     };
     pages::dispatch_form(page, &view);
@@ -379,7 +379,7 @@ fn run(state: &mut State) -> Cmds {
     let Some((route, repo, file)) = here(state) else { return Cmds::new() };
     let (route, repo, file) = (route.clone(), repo.clone(), file.to_owned());
     let why = refused(state, &repo, &file)
-        .or_else(|| (state.forms.sent(&route).sending).then(|| "It's being started".to_owned()));
+        .or_else(|| (state.forms.sent(&route).sending()).then(|| "It's being started".to_owned()));
     let inputs = inputs_of(state);
     let (why, inputs) = match (why, inputs) {
         (Some(why), _) | (None, Err(why)) => (Some(why), Vec::new()),

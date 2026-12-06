@@ -87,24 +87,3 @@ pub(super) fn plan(
 fn loaded_only(n: usize) -> String {
     format!("Only the {n} loaded: those further down stay as they are")
 }
-
-/// Whether the inbox shows a change to many threads: none it was about
-/// is unread, or, marked done, none is still there.
-pub(super) fn shows(inbox: &Inbox, change: &Change) -> bool {
-    let rows = &inbox.list.items;
-    match change {
-        Change::MarkAllRead { last_read_at, .. } => rows
-            .iter()
-            .all(|n| !n.unread || n.updated_at.as_str() > last_read_at.as_str()),
-        Change::MarkEach { threads, done } => {
-            let marked = |id: &str| threads.iter().any(|t| t.id == id);
-            let mut about = rows.iter().filter(|n| marked(&n.id));
-            if *done {
-                about.next().is_none()
-            } else {
-                about.all(|n| !n.unread)
-            }
-        }
-        _ => true,
-    }
-}

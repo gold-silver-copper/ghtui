@@ -7,11 +7,12 @@ use serde::{Deserialize, Serialize};
 use crate::api::client::{ApiError, GitHub};
 use crate::api::model::{Capped, RepoId};
 use crate::api::queries::fragments;
-use crate::schema::schema;
 
 /// How serious an annotation is.
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[cynic(graphql_type = "CheckAnnotationLevel")]
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord,
+)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Level {
     Failure,
     Warning,
@@ -182,11 +183,8 @@ pub fn dispatch_inputs(file: &str) -> Option<Vec<Input>> {
     Some(inputs.collect())
 }
 
-// Annotations as GraphQL has them, on a check run.
-fragments! { counted: WireAnnotations = "CheckAnnotationConnection" => WireAnnotation }
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "CheckAnnotation")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireAnnotation {
     pub path: String,
     pub blob_url: crate::api::queries::Uri,
@@ -196,25 +194,25 @@ pub struct WireAnnotation {
     pub message: String,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "CheckAnnotationSpan")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireSpan {
     pub start: WirePosition,
     pub end: WirePosition,
 }
 
-fragments! { line: i32; WirePosition = "CheckAnnotationPosition" }
+fragments! { line: i64; WirePosition }
 
 impl From<WireAnnotation> for Annotation {
     fn from(a: WireAnnotation) -> Self {
         Annotation::new(Raw {
             path: a.path,
-            start: a.location.start.line.into(),
-            end: a.location.end.line.into(),
+            start: a.location.start.line,
+            end: a.location.end.line,
             level: a.annotation_level.unwrap_or(Level::Notice),
             title: a.title.unwrap_or_default(),
             message: a.message,
-            blob: a.blob_url.0,
+            blob: a.blob_url,
         })
     }
 }

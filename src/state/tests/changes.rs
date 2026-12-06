@@ -2,7 +2,7 @@ use crate::api::browse::CheckOutcome;
 use crate::api::change::MergeMethod;
 use crate::api::model::MergeState;
 use crate::api::notifications::ThreadAt;
-use crate::route::{app, runs, search};
+use crate::route::{app, search};
 
 use super::*;
 use crate::act::{By, Subject};
@@ -46,16 +46,15 @@ fn merging_asks_first_and_ends_up_as_github_has_it() {
         sent,
         vec![fixtures::change(merge, By::Confirm(Subject::Pr(pr())))]
     );
-    assert!(overlay!(s, Ask).sent.sending);
+    assert!(overlay!(s, Ask).sent.sending());
     // Keys wait while it's sent.
     assert!(press(&mut s, "<Enter>").is_empty());
 
     let refused = ApiError::GraphQl(vec!["Must have push access to repository".into()]);
     answer(&mut s, &sent, Err(refused));
-    let error = overlay!(s, Ask).sent.error.clone().unwrap_or_default();
+    let error = overlay!(s, Ask).sent.error().unwrap_or_default().to_owned();
     assert!(error.contains("Must have push access"), "{error}");
     assert!(error.contains("Contents: write"), "{error}");
-    assert!(!overlay!(s, Ask).sent.sending);
 
     press(&mut s, "<Enter>");
     let cmds = answer(&mut s, &sent, Ok(()));
@@ -65,12 +64,8 @@ fn merging_asks_first_and_ends_up_as_github_has_it() {
         fixtures::asks_pr(&cmds, &pr()),
         "the pull request is fetched again: {cmds:?}"
     );
-    // Until GitHub shows it merged, nothing else is offered.
-    press(&mut s, "x");
-    says(&s, "hasn't shown the last change");
     let merged = mergeable(|d| d.state = PrState::Merged);
     fixtures::pr_fetched(&mut s, &pr(), Ok(merged));
-    assert!(s.following.is_none());
 }
 
 /// On Home, an action works on the selected row: the pull request
@@ -107,18 +102,6 @@ fn acting_on_a_homes_row_is_about_that_row() {
     let sent = press(&mut s, "<Enter>");
     answer(&mut s, &sent, Ok(()));
     assert_eq!(s.route(), Some(&Route::App(app::Home)));
-    let w = crate::act::awaiting_here(&s).unwrap();
-    assert_eq!(w.about, crate::act::Subject::Pr(pr()));
-    // Home asked again at once; GitHub's search may not show it yet.
-    for i in 0..2 {
-        let none = fixtures::found_prs(Vec::new(), 0);
-        fixtures::section(&mut s, i, none);
-    }
-    let merged = mergeable(|d| d.state = PrState::Merged);
-    let cmds = fixtures::pr_fetched(&mut s, &pr(), Ok(merged));
-    assert!(s.following.is_none());
-    let home = s.home[1].search.clone().unwrap().key();
-    assert!(fixtures::asks(&cmds, &home), "{cmds:?}");
     // An issue row offers closing, not merging.
     fixtures::section(
         &mut s,
@@ -153,14 +136,6 @@ fn after_updating_the_branch_merging_waits_for_the_new_head() {
     );
     let sent = press(&mut s, "<Enter>");
     answer(&mut s, &sent, Ok(()));
-    // GitHub still shows the old head.
-    pr_shows(&mut s, |_| {});
-    press(&mut s, "M");
-    says(&s, "hasn't shown the last change");
-    let cmds = timers(&mut s);
-    assert!(cmds.contains(&Cmd::Timer(Timer::Live, 5_000)), "{cmds:?}");
-    let cmds = update(&mut s, Msg::Timer(Timer::Live));
-    assert!(fixtures::asks_pr(&cmds, &pr()), "{cmds:?}");
     let moved = mergeable(|d| {
         d.head_oid = "1".repeat(40);
         d.behind_by = Some(0);
@@ -193,7 +168,7 @@ fn what_github_forbids_is_refused() {
     press(&mut s, "M");
     says(
         &s,
-        "It conflicts with main: :resolve conflicts resolves that",
+        "It conflicts with main: resolve conflicts locally and push",
     );
     let mut s = pr_with(|d| d.merge_state = MergeState::Blocked);
     press(&mut s, "M");
@@ -283,7 +258,7 @@ fn a_draft_is_marked_ready_at_once_and_hears_back_alone() {
     press(&mut s, "x");
     let refused = ApiError::GraphQl(vec!["Not now".into()]);
     answer(&mut s, &sent, Err(refused));
-    assert_eq!(overlay!(s, Ask).sent.error, None);
+    assert_eq!(overlay!(s, Ask).sent.error(), None);
     warns(&s, "Not now");
     press(&mut s, "<Esc>WcLGTM");
     answer(&mut s, &sent, Ok(()));
@@ -306,11 +281,7 @@ fn a_star_leaves_the_wait_for_another_change_alone() {
     let star = act(&mut s, Action::Star);
     answer(&mut s, &star, Ok(()));
     answer(&mut s, &rerun, Ok(()));
-    // The page follows the run, not the list.
-    let run = vec![DataKey::Run(ghtui(), 7, None)];
-    assert_eq!(crate::follow::poll(&mut s), run);
     answer(&mut s, &star, Ok(()));
-    assert_eq!(crate::follow::poll(&mut s), run);
 }
 
 /// Approving from the pull request's page reads your saved drafts
@@ -427,12 +398,10 @@ fn notifications_are_marked_read_and_done() {
     // Until GitHub shows it read, the inbox is fetched again.
     let mut inbox = fixtures::notifications();
     fetched(&mut s, key.clone(), Data::from(inbox.clone()));
-    assert!(s.following.is_some());
     if let Some(n) = inbox.list.items.first_mut() {
         n.unread = false;
     }
     fetched(&mut s, key.clone(), Data::from(inbox.clone()));
-    assert!(s.following.is_none());
     press(&mut s, "m");
     says(&s, "It's read already");
 
@@ -448,10 +417,8 @@ fn notifications_are_marked_read_and_done() {
     assert_eq!(sent, vec![fixtures::change(done, By::Act(thread("103")))]);
     answer(&mut s, &sent, Ok(()));
     says(&s, "Marked done");
-    assert!(s.following.is_some());
     inbox.list.items.retain(|n| n.id != "103");
     fetched(&mut s, key, Data::from(inbox));
-    assert!(s.following.is_none());
 
     // Elsewhere, there's no notification to mark.
     let mut s = with_repo();
@@ -491,11 +458,8 @@ fn the_inbox_is_marked_read_and_done_all_at_once() {
     let mut inbox = fixtures::notifications();
     let shown = |i: &crate::api::notifications::Inbox| Data::from(i.clone());
     fetched(&mut s, key.clone(), shown(&inbox));
-    assert!(s.following.is_some());
     inbox.list.items.iter_mut().for_each(|n| n.unread = false);
-    let cmds = fetched(&mut s, key.clone(), shown(&inbox));
-    assert!(s.following.is_none());
-    assert!(fixtures::asks(&cmds, &DataKey::Unread), "{cmds:?}");
+    fetched(&mut s, key.clone(), shown(&inbox));
     act(&mut s, Action::MarkAllRead);
     says(&s, "Nothing shown is unread");
 
@@ -519,7 +483,6 @@ fn the_inbox_is_marked_read_and_done_all_at_once() {
     says(&s, "Marked 4 notifications done");
     (inbox.list.items, inbox.list.next) = (Vec::new(), None);
     fetched(&mut s, key, shown(&inbox));
-    assert!(s.following.is_none());
 
     // REST can't mark read by a reason: what's shown is marked thread
     // by thread.
@@ -563,44 +526,6 @@ fn a_finished_job_in_a_running_run_cancels_the_run() {
         )]
     );
     answer(&mut s, &sent, Ok(()));
-    // GitHub takes a while to stop it: it's asked for once.
-    press(&mut s, "x");
-    says(&s, "hasn't shown the last change");
-    assert!(s.busy().is_some_and(|b| b.starts_with("Cancel requested")));
     job.run.outcome = CheckOutcome::Cancelled;
     fetched(&mut s, DataKey::Job(ghtui(), 2), Data::from(job));
-    assert!(s.following.is_none());
-}
-
-/// Re-running a job, the page moves to the job GitHub re-runs it as,
-/// once GitHub has it, and follows that one.
-#[test]
-fn a_rerun_job_is_followed_to_its_new_attempt() {
-    let mut s = with_job(None);
-    let rerun = Change::RerunJob {
-        repo: ghtui(),
-        job: 2,
-    };
-    let by = By::Confirm(Subject::Job(ghtui(), Some(7), 2));
-    fixtures::changed(&mut s, rerun, by, Ok(()));
-    let (mut job, _) = fixtures::job();
-    job.run.attempt = 2;
-    job.run.outcome = CheckOutcome::Pending;
-    fetched(&mut s, DataKey::Job(ghtui(), 2), Data::from(job.clone()));
-    assert!(
-        matches!(s.route(), Some(Route::Runs(runs::Job { job: 2, .. }))),
-        "not there yet"
-    );
-    job.run.rerun = Some(9);
-    let cmds = update(
-        &mut s,
-        Msg::fetched(DataKey::Job(ghtui(), 2), Ok(Data::from(job))),
-    );
-    assert!(
-        matches!(s.route(), Some(Route::Runs(runs::Job { job: 9, .. }))),
-        "{:?}",
-        s.route()
-    );
-    let fetch = fetch(DataKey::Job(ghtui(), 9));
-    assert!(cmds.contains(&fetch), "{cmds:?}");
 }

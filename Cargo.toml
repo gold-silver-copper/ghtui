@@ -11,7 +11,7 @@ keywords = ["github", "tui", "terminal", "code-review", "diff"]
 categories = ["command-line-utilities", "development-tools"]
 # What the package needs to build; the tests and their recorded data stay
 # in the repository.
-include = ["/src/**/*.rs", "/src/schema/github.graphql", "/build.rs", "/README.md", "/LICENSE-*"]
+include = ["/src/**/*.rs", "/src/**/*.graphql", "/README.md", "/LICENSE-*"]
 
 # `cargo xtask live` (in `xtask/`) checks ghtui in the real app, against
 # real GitHub; it's run by hand, not by `cargo test`.
@@ -44,7 +44,6 @@ lang-bash = ["dep:tree-sitter-bash"]
 anyhow = "1.0.104"
 base64 = "0.23.1"
 clap = { version = "4.6.7", features = ["derive"] }
-crypto_box = { version = "0.9.1", features = ["seal"] }
 etcetera = "0.11.0"
 ratatui = "0.30.2"
 ratatui-textarea = "0.9.2"
@@ -58,8 +57,6 @@ tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 url = "2.5.8"
-cynic = { version = "3.14.0", features = ["rkyv"] }
-cynic-parser = { version = "0.11.2", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2", "json", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging", "tls12"] }
 http = "1"
@@ -85,10 +82,8 @@ tree-sitter-toml-ng = { version = "0.7.0", optional = true }
 tree-sitter-md = { version = "0.5.3", optional = true }
 tree-sitter-bash = { version = "0.25.1", optional = true }
 
-[build-dependencies]
-cynic-codegen = { version = "3.14.0", features = ["rkyv"] }
-
 [dev-dependencies]
+cynic-parser = { version = "0.11.2", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 insta = "1.49.0"
 proptest = { version = "1.11.0", default-features = false, features = ["std"] }
@@ -137,7 +132,19 @@ print_stderr = "deny"
 dbg_macro = "deny"
 # Tests say what they expect.
 assertions_on_result_states = "warn"
+# Purity: a copy that costs is written out, and nothing takes more than
+# it uses (a `self` it never reads, an `async` that never waits).
+implicit_clone = "warn"
+cloned_instead_of_copied = "warn"
+trivially_copy_pass_by_ref = "warn"
+needless_collect = "warn"
+ref_option = "warn"
+unused_self = "warn"
+unused_async = "warn"
+return_self_not_must_use = "warn"
+useless_let_if_seq = "warn"
 # Style.
+unnested_or_patterns = "warn"
 redundant_clone = "warn"
 needless_pass_by_value = "warn"
 manual_let_else = "warn"

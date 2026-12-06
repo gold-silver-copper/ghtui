@@ -1,0 +1,97 @@
+query ($query: String!, $kind: SearchType!, $first: Int!, $after: String) {
+  search(query: $query, type: $kind, first: $first, after: $after) {
+    issueCount
+    repositoryCount
+    userCount
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+    nodes {
+      __typename
+      ... on Repository {
+        nameWithOwner
+        description
+        stargazerCount
+        forkCount
+        primaryLanguage {
+          name
+          color
+        }
+        pushedAt
+        isPrivate
+        isFork
+        isArchived
+      }
+      ... on Issue {
+        number
+        title
+        state
+        stateReason
+        author {
+          login
+        }
+        createdAt
+        updatedAt
+        comments {
+          totalCount
+        }
+        labels(first: 6) {
+          totalCount
+          nodes {
+            name
+            color
+          }
+        }
+        repository {
+          nameWithOwner
+        }
+      }
+      ... on PullRequest {
+        id
+        number
+        title
+        __typename
+        ... {
+          isDraft
+          state
+        }
+        author {
+          login
+        }
+        createdAt
+        updatedAt
+        reviewDecision
+        latestOpinionatedReviews(first: 20) {
+          totalCount
+          nodes {
+            state
+          }
+        }
+        comments {
+          totalCount
+        }
+        labels(first: 6) {
+          totalCount
+          nodes {
+            name
+            color
+          }
+        }
+        repository {
+          nameWithOwner
+        }
+      }
+      ... on User {
+        login
+        name
+        bio
+      }
+      ... on Organization {
+        login
+        name
+        description
+      }
+    }
+  }
+}

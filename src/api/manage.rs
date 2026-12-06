@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::api::client::{ApiError, GitHub};
-use crate::api::housekeeping::RefKind;
 use crate::api::model::{Capped, NodeId, RepoId};
 use crate::api::raw;
 pub use crate::api::timeline::LockReason;
@@ -234,16 +233,11 @@ pub struct Categories {
     pub categories: Capped<Category>,
 }
 
-#[derive(Deserialize)]
-struct Id {
-    id: NodeId,
-}
-
 impl GitHub {
     /// An issue's node ID.
     async fn issue_id(&self, at: &IssueAt) -> Result<NodeId, ApiError> {
         let vars = json!({ "owner": at.repo.owner, "name": at.repo.name, "number": at.number });
-        let found: Id = (self.graphql_json(
+        let found: crate::api::queries::Id = (self.graphql_json(
             raw::ISSUE_OR_PR_ID,
             vars,
             at,
@@ -256,10 +250,19 @@ impl GitHub {
     pub(crate) async fn manage(&self, change: &Manage) -> Result<(), ApiError> {
         let (query, vars) = match change {
             Manage::DeleteBranch { repo, branch } => {
-                return self.delete_ref(repo, RefKind::Branch, branch).await;
+                let encoded = crate::ui::pages::url::encode_path(branch);
+                let path = format!(
+                    "/repos/{}/{}/git/refs/heads/{encoded}",
+                    repo.owner, repo.name
+                );
+                return self.rest_write(http::Method::DELETE, &path, None).await;
             }
             Manage::RestoreBranch { repo, branch, oid } => {
-                return self.create_ref(repo, RefKind::Branch, branch, oid).await;
+                let path = format!("/repos/{}/{}/git/refs", repo.owner, repo.name);
+                let body = json!({ "ref": format!("refs/heads/{branch}"), "sha": oid });
+                return self
+                    .rest_write(http::Method::POST, &path, Some(&body))
+                    .await;
             }
             Manage::ConvertToDraft { pr } => (raw::CONVERT_TO_DRAFT, json!({ "id": pr })),
             Manage::ChangeBase { pr, base } => {
@@ -413,7 +416,7 @@ impl GitHub {
         ))
         .await?;
         let total = found.total_count;
-        let items = (found.nodes.into_iter().flatten())
+        let items = (crate::api::queries::nodes(found.nodes))
             .filter(|r| {
                 let writes = matches!(
                     r.viewer_permission.as_deref(),
@@ -445,7 +448,7 @@ impl GitHub {
         }
         let found: crate::api::browse::wire::Counted<Issue> =
             (self.graphql_json(raw::OPEN_ISSUES, json!(repo), repo, "/repository/issues")).await?;
-        Ok(found.into_capped(|i| Some((i.number, i.title))))
+        Ok(found.into_capped(|i| (i.number, i.title)))
     }
 
     /// A repository's discussion categories, with their forms.
@@ -478,7 +481,7 @@ impl GitHub {
                 })
                 .map(|(_, text)| text.clone())
         };
-        let categories = found.discussion_categories.into_capped(|c| {
+        let categories = found.discussion_categories.filter_capped(|c| {
             Some(Category {
                 form: form(&c.slug),
                 id: c.id,

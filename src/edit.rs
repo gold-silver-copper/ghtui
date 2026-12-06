@@ -12,13 +12,12 @@ use std::collections::BTreeSet;
 
 use crate::api::change::Change;
 use crate::api::edit::{Edit, Editable, Named, ReactionContent, Sidebar, SidebarPermits, Written};
-use crate::api::model::{Capped, Label, MilestoneRef, NodeId, RepoId};
+use crate::api::model::{Capped, NodeId, RepoId};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::act::{By, Step, Subject, issue};
 use crate::compose;
 use crate::data::DataKey;
-use crate::discuss::same_text;
 use crate::keymap::Action;
 use crate::nav::Doable;
 use crate::picker::{self, Choice};
@@ -194,9 +193,6 @@ fn subject_here(state: &State) -> Option<Subject> {
 struct Detail<'a> {
     description: Spot<'a>,
     title: &'a str,
-    labels: &'a Capped<Label>,
-    assignees: &'a Capped<String>,
-    milestone: Option<&'a MilestoneRef>,
     sidebar: SidebarPermits,
     open: bool,
 }
@@ -214,9 +210,6 @@ fn detail<'a>(state: &'a State, about: &Subject) -> Option<Detail<'a>> {
                     at: &$d.created_at,
                 },
                 title: &$d.title,
-                labels: &$d.labels,
-                assignees: &$d.assignees,
-                milestone: $d.milestone.as_ref(),
                 sidebar: $d.sidebar,
                 open: $open,
             }
@@ -509,8 +502,7 @@ pub const FEATURE: crate::features::Feature = crate::features::Feature {
 
 /// Runs one of [`ACTIONS`] on what's on screen.
 pub fn act(state: &mut State, action: Action) -> Cmds {
-    let planned = plan(state, action).and_then(|step| crate::act::settled(state).map(|()| step));
-    crate::act::take(state, planned)
+    crate::act::take(state, plan(state, action))
 }
 
 /// Choosing in the picker.
@@ -949,104 +941,6 @@ fn apply(state: &mut State) -> Cmds {
     };
     let about = about.clone();
     send(state, about, edit)
-}
-
-// ---- following GitHub -----------------------------------------------------------
-
-/// The description, comments and reviews' summaries on the issue or pull
-/// request, each with its text; `None` until they're loaded.
-fn written<'a>(state: &'a State, about: &Subject) -> Option<Vec<(&'a Editable, &'a str)>> {
-    let d = detail(state, about)?;
-    let written = timeline(state, about)?.iter().filter_map(|i| match i {
-        crate::api::timeline::Item::Comment(c) => Some((c.editable.as_ref()?, c.body.as_str())),
-        crate::api::timeline::Item::Review(r) => Some((&r.editable, r.body.as_str())),
-        crate::api::timeline::Item::Event(_) => None,
-    });
-    let description = (d.description.editable, d.description.body);
-    Some(std::iter::once(description).chain(written).collect())
-}
-
-/// Whether the names `list` has are every one of `want` and none of
-/// `gone`.
-fn has(list: impl Fn(&str) -> bool, want: &[Named], gone: &[Named]) -> bool {
-    want.iter().all(|n| list(&n.name)) && !gone.iter().any(|n| list(&n.name))
-}
-
-/// Whether the issue or pull request `about` shows `edit`. A review
-/// comment shows in the diff's threads, which are fetched again after.
-pub fn shown(state: &State, edit: &Edit, about: &Subject) -> bool {
-    // `Some(None)`: everything's loaded, and it isn't there.
-    let find =
-        |id: &NodeId| written(state, about).map(|all| all.into_iter().find(|(e, _)| e.id == *id));
-    // Only an issue or a pull request is waited for, once it's loaded.
-    let Some(d) = detail(state, about) else { return numbered(about).is_none() };
-    match edit {
-        Edit::Body {
-            of: Written::ReviewComment,
-            ..
-        }
-        | Edit::Delete {
-            of: Written::ReviewComment,
-            ..
-        } => true,
-        Edit::Body { id, body, .. } => match find(id) {
-            Some(Some((_, now))) => same_text(now, body),
-            Some(None) => true,
-            None => false,
-        },
-        Edit::Delete { id, .. } => matches!(find(id), Some(None)),
-        Edit::React {
-            subject,
-            content,
-            on,
-        } => match find(subject) {
-            Some(Some((e, _))) => e.reacted(*content) == *on,
-            Some(None) => true,
-            None => false,
-        },
-        Edit::Title { title: new, .. } => same_text(d.title, new),
-        Edit::Labels { add, remove, .. } => {
-            has(|name| d.labels.iter().any(|l| l.name == name), add, remove)
-        }
-        Edit::Assignees { add, remove, .. } => {
-            has(|name| d.assignees.iter().any(|a| a == name), add, remove)
-        }
-        Edit::Milestone {
-            milestone: want, ..
-        } => d.milestone.map(|m| m.title.as_str()) == want.as_ref().map(|m| m.name.as_str()),
-        Edit::IssueType {
-            issue_type: want, ..
-        } => {
-            let Subject::Issue(repo, number) = about else { return true };
-            let now = issue(state, repo, *number).and_then(|i| i.issue_type.as_deref());
-            now == want.as_ref().map(|t| t.name.as_str())
-        }
-        Edit::Reviewers {
-            users, teams, bots, ..
-        } => {
-            let Subject::Pr(pr) = about else { return true };
-            let Some(a) = state.activity(pr) else { return false };
-            let asked: BTreeSet<&str> = (a.requested.iter())
-                .map(|r| match &r.who {
-                    crate::api::browse::Reviewer::User(n)
-                    | crate::api::browse::Reviewer::Team(n) => n.as_str(),
-                })
-                .collect();
-            let wanted: BTreeSet<&str> = (users.iter().chain(teams).chain(bots))
-                .map(|n| n.name.as_str())
-                .collect();
-            asked == wanted
-        }
-    }
-}
-
-/// What else the page fetches again while it waits for an edit: a pull
-/// request's comments and reviewers are its conversation's.
-pub fn polls(about: &Subject) -> Option<DataKey> {
-    match about {
-        Subject::Pr(pr) => Some(DataKey::PrActivity(pr.clone())),
-        _ => None,
-    }
 }
 
 /// After an edit made in a pull request's files: its threads, fetched

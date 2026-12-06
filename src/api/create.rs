@@ -2,13 +2,11 @@
 //! assignees, milestones, templates, and what you may set), the commits a
 //! pull request would hold, and the mutations that make them.
 
-use crate::schema::schema;
+use serde_json::json;
 
-use crate::api::browse::{IssueNumber, PrNumber};
-use crate::api::change::mutations;
 use crate::api::client::{ApiError, GitHub};
 use crate::api::model::{Capped, NodeId, RepoId};
-use crate::api::queries::fragments;
+use crate::api::raw;
 use crate::git::local::CommitMessage;
 
 /// What a new issue or pull request in a repository can have.
@@ -164,8 +162,8 @@ mod wire {
     }
 }
 
-fn capped<T, U>(c: Option<wire::Counted<T>>, mut f: impl FnMut(T) -> U) -> Capped<U> {
-    c.map_or_else(Capped::default, |c| c.into_capped(|t| Some(f(t))))
+fn capped<T, U>(c: Option<wire::Counted<T>>, f: impl FnMut(T) -> U) -> Capped<U> {
+    c.map_or_else(Capped::default, |c| c.into_capped(f))
 }
 
 impl GitHub {
@@ -244,68 +242,33 @@ impl GitHub {
 
     /// Opens an issue; its number.
     pub async fn create_issue(&self, new: &NewIssue) -> Result<u64, ApiError> {
-        use cynic::MutationBuilder;
-        let gql = |ids: &[NodeId]| Some(ids.iter().map(NodeId::gql).collect());
-        let op = CreateIssue::build(CreateIssueVariables {
-            repo: new.repo.gql(),
-            title: new.title.clone(),
-            body: new.body.clone(),
-            labels: gql(&new.labels),
-            assignees: gql(&new.assignees),
-            milestone: new.milestone.as_ref().map(NodeId::gql),
+        let vars = json!({
+            "repo": new.repo,
+            "title": new.title,
+            "body": new.body,
+            "labels": new.labels,
+            "assignees": new.assignees,
+            "milestone": new.milestone,
         });
-        let made = self.mutate(op).await?;
-        let issue = made.create_issue.and_then(|p| p.issue);
-        number(issue.map(|i| i.number), "issue")
+        let made: crate::api::queries::Numbered = self
+            .mutate_at(raw::CREATE_ISSUE, vars, "/createIssue/issue")
+            .await?;
+        Ok(made.number)
     }
 
     /// Opens a pull request; its number.
     pub async fn create_pull_request(&self, new: &NewPr) -> Result<u64, ApiError> {
-        use cynic::MutationBuilder;
-        let op = CreatePr::build(CreatePrVariables {
-            repo: new.repo.gql(),
-            base: new.base.clone(),
-            head: new.head.clone(),
-            title: new.title.clone(),
-            body: new.body.clone(),
-            draft: new.draft,
+        let vars = json!({
+            "repo": new.repo,
+            "base": new.base,
+            "head": new.head,
+            "title": new.title,
+            "body": new.body,
+            "draft": new.draft,
         });
-        let made = self.mutate(op).await?;
-        let pr = made.create_pull_request.and_then(|p| p.pull_request);
-        number(pr.map(|p| p.number), "pull request")
+        let made: crate::api::queries::Numbered = self
+            .mutate_at(raw::CREATE_PR, vars, "/createPullRequest/pullRequest")
+            .await?;
+        Ok(made.number)
     }
-}
-
-/// The number GitHub gave what it made.
-fn number(n: Option<i32>, what: &str) -> Result<u64, ApiError> {
-    let n = n.ok_or_else(|| ApiError::Decode(format!("GitHub didn't say which {what} it made")))?;
-    u64::try_from(n).map_err(|_| ApiError::Decode(format!("a {what} numbered {n}")))
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct CreateIssueVariables {
-    pub repo: cynic::Id,
-    pub title: String,
-    pub body: String,
-    pub labels: Option<Vec<cynic::Id>>,
-    pub assignees: Option<Vec<cynic::Id>>,
-    pub milestone: Option<cynic::Id>,
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct CreatePrVariables {
-    pub repo: cynic::Id,
-    pub base: String,
-    pub head: String,
-    pub title: String,
-    pub body: String,
-    pub draft: bool,
-}
-
-fragments! { issue: Option<IssueNumber>; CreateIssuePayload = "CreateIssuePayload" }
-fragments! { pull_request: Option<PrNumber>; CreatePrPayload = "CreatePullRequestPayload" }
-
-mutations! {
-    CreateIssue("CreateIssueVariables") create_issue: CreateIssuePayload { repositoryId: $repo, title: $title, body: $body, labelIds: $labels, assigneeIds: $assignees, milestoneId: $milestone }
-    CreatePr("CreatePrVariables") create_pull_request: CreatePrPayload { repositoryId: $repo, baseRefName: $base, headRefName: $head, title: $title, body: $body, draft: $draft }
 }

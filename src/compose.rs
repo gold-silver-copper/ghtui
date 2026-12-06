@@ -1,10 +1,9 @@
 //! The composer: text typed for whatever asked for it. That's a review's
 //! comment ([`crate::review`]), a comment on a conversation or a commit,
 //! an edit of one ([`crate::edit`]), a discussion's ([`crate::discuss`],
-//! [`crate::manage`]), a project's draft issue ([`crate::projects`]), a
-//! repository's setting ([`crate::settings`]), or a form's text on its
-//! page ([`crate::forms`]). Each says the composer's title, what ctrl-s
-//! does, and where the text goes.
+//! [`crate::manage`]), or a form's text on its page ([`crate::forms`]).
+//! Each says the composer's title, what ctrl-s does, and where the text
+//! goes.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui_textarea::TextArea;
@@ -39,11 +38,6 @@ pub enum Target {
     Discussion(crate::discuss::Writing),
     /// A new discussion: its title on the first line, then its text.
     NewDiscussion(crate::manage::Starting),
-    /// A project's draft issue, new or edited: its title on the first
-    /// line, then its text.
-    ProjectDraft(crate::projects::Drafting),
-    /// A repository's rule, webhook or deploy key, as `Name: value` lines.
-    Setting(crate::settings::Form),
     /// A form's text, on its page.
     Form(crate::forms::Text),
 }
@@ -58,8 +52,6 @@ impl Target {
             Target::Edit(e) => format!("Edit {}", e.name),
             Target::Discussion(w) => w.title.clone(),
             Target::NewDiscussion(s) => s.title(),
-            Target::ProjectDraft(d) => d.title.clone(),
-            Target::Setting(f) => f.title(),
             Target::Form(text) => text.title(state),
         }
     }
@@ -72,9 +64,6 @@ impl Target {
             Target::Edit(_) => "save",
             Target::Discussion(w) => w.save(),
             Target::NewDiscussion(_) => "start discussion",
-            Target::ProjectDraft(d) if d.draft.is_some() => "save",
-            Target::ProjectDraft(_) => "add draft",
-            Target::Setting(f) => f.save(),
             Target::Form(text) => text.save(state),
         }
     }
@@ -90,27 +79,15 @@ pub struct Compose {
     pub discard_armed: Option<&'static str>,
     /// The list of who or what an `@` or `#` being typed can be.
     pub completing: crate::typing::Completing,
-    /// Your saved replies, listed to insert one (`ctrl-g`).
-    pub saved: Option<crate::site::replies::Choosing>,
 }
 
 impl Compose {
     pub fn new(theme: &Theme, target: Target, text: &str) -> Self {
         let mut input = editor(theme, text);
-        match target {
-            // A draft's text goes below its title.
-            Target::ProjectDraft(_) if input.lines().len() == 1 => {
-                input.insert_newline();
-                input.insert_newline();
+        if matches!(target, Target::NewDiscussion(_)) {
+            for to in crate::forms::TITLE {
+                input.move_cursor(*to);
             }
-            // A form starts on its first field: a setting's first value,
-            // a discussion's title.
-            Target::Setting(_) | Target::NewDiscussion(_) => {
-                for to in crate::forms::TITLE {
-                    input.move_cursor(*to);
-                }
-            }
-            _ => {}
         }
         Self {
             target,
@@ -119,7 +96,6 @@ impl Compose {
             sent: Sent::default(),
             discard_armed: None,
             completing: crate::typing::Completing::default(),
-            saved: None,
         }
     }
 
@@ -158,11 +134,8 @@ pub(crate) fn on_key(state: &mut State, key: KeyEvent) -> Cmds {
     let Some(Overlay::Compose(compose)) = &mut state.overlay else {
         return Cmds::new();
     };
-    if compose.sent.sending {
+    if compose.sent.sending() {
         return Cmds::new();
-    }
-    if let Some(cmds) = crate::site::replies::on_key(state, key) {
-        return cmds;
     }
     if let Some(cmds) = crate::typing::on_compose_key(state, key) {
         return cmds;
@@ -193,7 +166,7 @@ pub(crate) fn on_key(state: &mut State, key: KeyEvent) -> Cmds {
         KeyCode::Char('s') if ctrl => return save(state),
         _ => {
             compose.discard_armed = None;
-            compose.sent.error = None;
+            compose.sent.clear();
             compose.completing.selected = 0;
             compose.input.input(key);
         }
@@ -205,12 +178,12 @@ pub(crate) fn on_key(state: &mut State, key: KeyEvent) -> Cmds {
 /// review summary: the first press only warns, a second of the same key
 /// goes ahead. Each key warns for itself, so esc then ctrl-c still asks.
 pub(crate) fn may_discard(state: &mut State, key: &'static str, verb: &str) -> bool {
-    let (text, armed, error, what) = match &mut state.overlay {
-        Some(Overlay::Compose(c)) => (c.text(), &mut c.discard_armed, &mut c.sent.error, "comment"),
+    let (text, armed, sent, what) = match &mut state.overlay {
+        Some(Overlay::Compose(c)) => (c.text(), &mut c.discard_armed, &mut c.sent, "comment"),
         Some(Overlay::Submit(d)) => (
             d.input.lines().join("\n"),
             &mut d.discard_armed,
-            &mut d.sent.error,
+            &mut d.sent,
             "summary",
         ),
         _ => return true,
@@ -219,7 +192,7 @@ pub(crate) fn may_discard(state: &mut State, key: &'static str, verb: &str) -> b
         return true;
     }
     *armed = Some(key);
-    *error = Some(format!("Press {key} again to {verb} this {what}"));
+    sent.fail(format!("Press {key} again to {verb} this {what}"));
     false
 }
 
@@ -257,14 +230,6 @@ pub(crate) fn save(state: &mut State) -> Cmds {
             crate::discuss::send(&w, body)
         }
         Target::NewDiscussion(s) => crate::manage::start(state, &s, &body),
-        Target::ProjectDraft(d) => match d.send(&body) {
-            Ok(cmds) => {
-                crate::forms::sending(state);
-                cmds
-            }
-            Err(why) => say(state, why),
-        },
-        Target::Setting(f) => crate::settings::submit(state, &f, &body),
     }
 }
 

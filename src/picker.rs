@@ -27,10 +27,7 @@ pub enum Kind {
     /// The command palette.
     Commands,
     /// The repository's files at `rev`.
-    Files {
-        repo: RepoId,
-        rev: String,
-    },
+    Files { repo: RepoId, rev: String },
     /// Branches and tags; you land on `path` (a file if `file`) there.
     Branches {
         repo: RepoId,
@@ -41,9 +38,7 @@ pub enum Kind {
     /// The diff's files.
     DiffFiles,
     /// The diff's commits; `mark` is where a range starts.
-    Commits {
-        mark: Option<usize>,
-    },
+    Commits { mark: Option<usize> },
     /// Recent notices and errors, newest first, as they were on opening.
     Messages(Vec<(u64, Notice)>),
     /// A Home section's title, for the config file at the path: the field is all of it.
@@ -52,13 +47,6 @@ pub enum Kind {
     Edit(crate::edit::Choosing),
     /// One of a new issue's or pull request's choices.
     Form(crate::create::Pick),
-    /// Places in code: a file's symbols, a name's definitions.
-    Code {
-        title: String,
-        rows: Vec<(PaletteItem, Choice)>,
-    },
-    /// A project item's columns, fields or a field's values.
-    Project(crate::projects::Pick),
     /// Why to dismiss a security alert; the field is the comment.
     Alert(crate::security::Dismissing),
     /// How you're notified of it ([`crate::watch`]).
@@ -77,17 +65,10 @@ pub enum Kind {
     Description(Route),
     /// A file's name (`None`: a new file's).
     FileName(Route, Option<usize>),
-    /// Your starred lists ([`crate::site`]).
-    Site(crate::site::Pick),
-    Housekeeping(crate::housekeeping::Pick),
     /// Where to save an artifact; a workflow's branch or input.
     Workflows(crate::workflows::Pick),
     /// Locking, hiding, a base, sub-issues and the like ([`crate::manage`]).
     Manage(crate::manage::Pick),
-    /// Someone to invite, a role, a repository's name ([`crate::settings`]).
-    Settings(crate::settings::Pick),
-    /// Someone to invite, a role, a team ([`crate::org`]).
-    Org(crate::org::Pick),
 }
 
 /// What a section's title is for.
@@ -105,38 +86,105 @@ pub struct Picker {
     pub selected: usize,
 }
 
+/// Pure metadata for opening and titling a [`Picker`].
+struct PickerSpec<'a> {
+    title: &'a str,
+    placeholder: &'static str,
+    need: Option<DataKey>,
+    start: Option<String>,
+}
+
+impl Kind {
+    fn spec(&self, state: Option<&State>) -> PickerSpec<'_> {
+        let p = |title, placeholder| PickerSpec {
+            title,
+            placeholder,
+            need: None,
+            start: None,
+        };
+        let mut spec = match self {
+            Kind::Commands => p(
+                ":",
+                "A command, owner/repo, owner/repo#123, @user, a URL, or a search",
+            ),
+            Kind::Files { .. } | Kind::DiffFiles => p("Go to file", "Type a file name"),
+            Kind::Branches { .. } => p("Switch branches/tags", "Find a branch or tag"),
+            Kind::Commits { .. } => p(
+                "Commits",
+                "space marks a range start · ↵ views · esc cancels",
+            ),
+            Kind::Messages(_) => p("Messages", "↵ copies a message"),
+            Kind::SectionTitle(Titling::New { .. }, _) => p("Save to Home", "The section's title"),
+            Kind::SectionTitle(Titling::Rename { .. }, _) => {
+                p("Rename the section", "The section's title")
+            }
+            Kind::Edit(c) => p(c.title(), c.placeholder()),
+            Kind::Form(pick) => p(
+                pick.title(),
+                if pick.several() {
+                    "Type to filter · ↵ picks or unpicks · esc when done"
+                } else {
+                    "Type to filter"
+                },
+            ),
+            Kind::Alert(d) => p(d.title(), crate::security::Dismissing::PLACEHOLDER),
+            Kind::Watch(Watched::Repo(_)) => p("Watch the repository", "Type to filter"),
+            Kind::Watch(_) => p("Notifications", "Type to filter"),
+            Kind::Status(_) => p("Your status", "An emoji and a message: 🌴 On vacation"),
+            Kind::Tag(_) => p("Choose a tag", "Find a tag, or type a new one"),
+            Kind::Target(_) => p(
+                "Target: a branch or commit",
+                "Find a branch, or type a commit's SHA",
+            ),
+            Kind::SaveAsset(_) => p(
+                "Save the asset",
+                "A file or folder (↵ saves in the current folder)",
+            ),
+            Kind::Upload(_) => p(
+                "Upload an asset",
+                "A file's path (a folder lists its files)",
+            ),
+            Kind::Description(_) => p("Gist description", "Type the description"),
+            Kind::FileName(_, None) => p("Add a file", "Type the file's name, with its extension"),
+            Kind::FileName(..) => p(
+                "Rename the file",
+                "Type the file's name, with its extension",
+            ),
+            Kind::Workflows(pick) => p(pick.title(), pick.placeholder()),
+            Kind::Manage(pick) => p(pick.title(), pick.placeholder()),
+        };
+        if let Some(state) = state {
+            spec.need = match self {
+                Kind::Files { repo, rev } => Some(DataKey::Files(repo.clone(), rev.clone())),
+                Kind::Branches { repo, .. } => Some(DataKey::Refs(repo.clone())),
+                Kind::Edit(c) => c.need(),
+                Kind::Watch(w) => Some(DataKey::Subscription(w.clone())),
+                Kind::Status(_) => crate::social::need(state),
+                Kind::Tag(route) => route.repo().map(|r| DataKey::Tags(r.clone())),
+                Kind::Target(route) => route.repo().map(|r| DataKey::Branches(r.clone())),
+                Kind::Manage(pick) => pick.need(),
+                Kind::Form(crate::create::Pick::Base | crate::create::Pick::Head) => state
+                    .route()
+                    .and_then(Route::repo)
+                    .map(|r| DataKey::Refs(r.clone())),
+                _ => None,
+            };
+            spec.start = match self {
+                Kind::Edit(crate::edit::Choosing::Title { was, .. }) => Some(was.clone()),
+                Kind::Description(route) => crate::gist::description(state, route),
+                Kind::FileName(route, Some(i)) => crate::gist::file_name(state, route, *i),
+                Kind::Manage(pick) => pick.start(),
+                Kind::Status(c) => c.start(state),
+                _ => None,
+            };
+        }
+        spec
+    }
+}
+
 impl Picker {
     pub fn title(&self) -> &str {
-        match self.kind {
-            Kind::Commands => ":",
-            Kind::Files { .. } | Kind::DiffFiles => "Go to file",
-            Kind::Branches { .. } => "Switch branches/tags",
-            Kind::Commits { .. } => "Commits",
-            Kind::Messages(_) => "Messages",
-            Kind::SectionTitle(Titling::New { .. }, _) => "Save to Home",
-            Kind::SectionTitle(Titling::Rename { .. }, _) => "Rename the section",
-            Kind::Edit(ref c) => c.title(),
-            Kind::Form(pick) => pick.title(),
-            Kind::Code { ref title, .. } => title,
-            Kind::Project(ref pick) => pick.title(),
-            Kind::Alert(ref d) => d.title(),
-            Kind::Watch(Watched::Repo(_)) => "Watch the repository",
-            Kind::Watch(_) => "Notifications",
-            Kind::Status(_) => "Your status",
-            Kind::Tag(_) => "Choose a tag",
-            Kind::Target(_) => "Target: a branch or commit",
-            Kind::SaveAsset(_) => "Save the asset",
-            Kind::Upload(_) => "Upload an asset",
-            Kind::Description(_) => "Gist description",
-            Kind::FileName(_, None) => "Add a file",
-            Kind::FileName(..) => "Rename the file",
-            Kind::Site(ref pick) => pick.title(),
-            Kind::Housekeeping(ref pick) => pick.title(),
-            Kind::Workflows(ref pick) => pick.title(),
-            Kind::Manage(ref pick) => pick.title(),
-            Kind::Settings(ref pick) => pick.title(),
-            Kind::Org(ref pick) => pick.title(),
-        }
+        self.kind.spec(None).title
     }
 }
 
@@ -244,24 +292,6 @@ pub(crate) fn save_rows(
     vec![(row, Some(Choice::Step(step)))]
 }
 
-/// Places in code listed at once.
-const CODE_ROWS: usize = 1000;
-
-/// Places in code that match `q`, best first; all of them in order
-/// before anything is typed.
-fn code_rows(rows: &[(PaletteItem, Choice)], q: &str) -> Rows {
-    let hits: Vec<_> = (rows.iter().enumerate())
-        .filter_map(|(i, (item, choice))| {
-            Some(((fuzzy_score(q, item.label.trim_start())?, i), item, choice))
-        })
-        .collect();
-    // A repository's symbols can be many: the best few are what's read.
-    let hits = best(hits, CODE_ROWS, |(key, ..)| *key);
-    (hits.into_iter())
-        .map(|(_, item, choice)| (item.clone(), Some(choice.clone())))
-        .collect()
-}
-
 /// The first `n` of `hits` by `key` (which ties nothing: it ends with
 /// each one's place), in order. Only those are sorted.
 fn best<T, K: Ord>(mut hits: Vec<T>, n: usize, key: impl Fn(&T) -> K + Copy) -> Vec<T> {
@@ -289,62 +319,12 @@ fn message_rows(kept: &[(u64, Notice)], q: &str, now: u64) -> Rows {
 
 impl State {
     pub fn open_picker(&mut self, kind: Kind) -> Cmds {
-        let placeholder = match kind {
-            Kind::Commands => "A command, owner/repo, owner/repo#123, @user, a URL, or a search",
-            Kind::Files { .. } | Kind::DiffFiles => "Type a file name",
-            Kind::Branches { .. } => "Find a branch or tag",
-            Kind::Commits { .. } => "space marks a range start · ↵ views · esc cancels",
-            Kind::Messages(_) => "↵ copies a message",
-            Kind::SectionTitle(..) => "The section's title",
-            Kind::Edit(ref c) => c.placeholder(),
-            Kind::Form(pick) if pick.several() => {
-                "Type to filter · ↵ picks or unpicks · esc when done"
-            }
-            Kind::Form(_) | Kind::Watch(_) => "Type to filter",
-            Kind::Status(_) => "An emoji and a message: 🌴 On vacation",
-            Kind::Code { .. } => "Type a name",
-            Kind::Project(ref pick) => pick.placeholder(),
-            Kind::Alert(ref d) => d.placeholder(),
-            Kind::Tag(_) => "Find a tag, or type a new one",
-            Kind::Target(_) => "Find a branch, or type a commit's SHA",
-            Kind::SaveAsset(_) => "A file or folder (↵ saves in the current folder)",
-            Kind::Upload(_) => "A file's path (a folder lists its files)",
-            Kind::Description(_) => "Type the description",
-            Kind::FileName(..) => "Type the file's name, with its extension",
-            Kind::Site(ref pick) => pick.placeholder(),
-            Kind::Housekeeping(ref pick) => pick.placeholder(),
-            Kind::Workflows(ref pick) => pick.placeholder(),
-            Kind::Manage(ref pick) => pick.placeholder(),
-            Kind::Settings(ref pick) => pick.placeholder(),
-            Kind::Org(ref pick) => pick.placeholder(),
-        };
-        let need = match &kind {
-            Kind::Files { repo, rev } => Some(DataKey::Files(repo.clone(), rev.clone())),
-            Kind::Branches { repo, .. } => Some(DataKey::Refs(repo.clone())),
-            Kind::Edit(c) => c.need(),
-            Kind::Watch(w) => Some(DataKey::Subscription(w.clone())),
-            Kind::Status(_) => crate::social::need(self),
-            Kind::Tag(route) => route.repo().map(|r| DataKey::Tags(r.clone())),
-            Kind::Target(route) => route.repo().map(|r| DataKey::Branches(r.clone())),
-            Kind::Site(pick) => pick.need(),
-            Kind::Housekeeping(pick) => pick.need(),
-            Kind::Manage(pick) => pick.need(),
-            Kind::Form(crate::create::Pick::Base | crate::create::Pick::Head) => self
-                .route()
-                .and_then(Route::repo)
-                .map(|r| DataKey::Refs(r.clone())),
-            _ => None,
-        };
-        // The field holds what's set now, to change.
-        let start = match &kind {
-            Kind::Edit(crate::edit::Choosing::Title { was, .. }) => Some(was.clone()),
-            Kind::Description(route) => crate::gist::description(self, route),
-            Kind::FileName(route, Some(i)) => crate::gist::file_name(self, route, *i),
-            Kind::Housekeeping(pick) => pick.start(self),
-            Kind::Manage(pick) => pick.start(),
-            Kind::Status(c) => c.start(self),
-            _ => None,
-        };
+        let PickerSpec {
+            placeholder,
+            need,
+            start,
+            ..
+        } = kind.spec(Some(self));
         let mut input = new_input(&self.theme, Bg::ContainerHigh);
         input.set_placeholder_text(placeholder);
         input.set_placeholder_style(self.theme.meta(Bg::ContainerHigh));
@@ -405,7 +385,6 @@ impl State {
             Kind::Messages(kept) => message_rows(kept, q, (self.clock)()),
             Kind::Edit(c) => crate::edit::rows(self, c, q),
             Kind::Form(pick) => crate::create::picker_rows(self, *pick, q),
-            Kind::Code { rows, .. } => code_rows(rows, q),
             Kind::SectionTitle(titling, path) => {
                 if q.is_empty() {
                     return vec![(item("Type a title", ""), None)];
@@ -418,7 +397,6 @@ impl State {
                 vec![(item(label, "↵"), Some(choice))]
             }
             Kind::Workflows(pick) => crate::workflows::rows(self, pick, q),
-            Kind::Project(pick) => crate::projects::rows(self, pick, q),
             Kind::Alert(d) => crate::security::rows(d, q),
             Kind::Watch(w) => crate::watch::rows(self, w, q),
             Kind::Status(c) => crate::social::rows(self, c, q),
@@ -428,15 +406,7 @@ impl State {
             Kind::Upload(of) => crate::release::assets::upload_rows(self, of, q),
             Kind::Description(route) => crate::gist::description_rows(route, q),
             Kind::FileName(route, file) => crate::gist::name_rows(self, route, *file, q),
-            Kind::Site(pick) => crate::site::rows(self, pick, q),
-            Kind::Housekeeping(pick) => crate::housekeeping::rows(self, pick, q),
             Kind::Manage(pick) => (crate::manage::rows(self, pick, q).into_iter())
-                .map(|(row, chosen)| (row, chosen.map(Choice::Step)))
-                .collect(),
-            Kind::Settings(pick) => (crate::settings::rows(pick, q).into_iter())
-                .map(|(row, chosen)| (row, chosen.map(Choice::Step)))
-                .collect(),
-            Kind::Org(pick) => (crate::org::rows(self, pick, q).into_iter())
                 .map(|(row, chosen)| (row, chosen.map(Choice::Step)))
                 .collect(),
         }
@@ -781,6 +751,34 @@ pub fn on_key(state: &mut State, key: KeyEvent) -> Cmds {
     Cmds::new()
 }
 
+fn go_to_line(state: &mut State, line: u32) -> Cmds {
+    use crate::diff::anchor::{LinePos, Side};
+    let Some((screen, diff)) = state.diff_parts() else {
+        return crate::nav::go_to_line(state, line as usize);
+    };
+    let file = screen.cursor.file;
+    let at = LinePos {
+        side: Side::Right,
+        line,
+    };
+    let row = |doc: &crate::ui::diff_doc::Doc| {
+        let pos = doc.line_row(file, at)?;
+        (doc.line_at(pos, Side::Right) == Some(at)).then_some(pos)
+    };
+    let mut pos = row(&diff.doc);
+    if pos.is_none() && diff.doc.files().get(file).is_some_and(|f| !f.full) {
+        diff.doc.toggle_full(file);
+        pos = row(&diff.doc);
+    }
+    match pos {
+        Some(pos) => {
+            (screen.cursor, screen.half, screen.word) = (pos, Side::Right, None);
+        }
+        None => state.info(format!("There's no line {line} here")),
+    }
+    Cmds::new()
+}
+
 fn choose(state: &mut State, choice: Choice, mark: Option<usize>) -> Cmds {
     match choice {
         Choice::Action(action) => apply(state, action),
@@ -799,7 +797,7 @@ fn choose(state: &mut State, choice: Choice, mark: Option<usize>) -> Cmds {
             Cmd::Copy(text).into()
         }
         Choice::Tab(i) => state.switch_to_tab(i),
-        Choice::Line(line) => crate::code_nav::go_to_line(state, line),
+        Choice::Line(line) => go_to_line(state, line),
         Choice::Title(Titling::New { kind, query }, path, title) => {
             let what = format!("Added “{title}” to Home");
             state.edit_home(path, crate::home::Edit::Add { title, kind, query }, what)

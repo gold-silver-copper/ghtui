@@ -9,7 +9,7 @@
 use crate::api::browse::{Comment, DiscussionComment, DiscussionDetail, DiscussionsOf};
 use crate::api::change::Change;
 use crate::api::discussion::Discuss;
-use crate::api::edit::{Edit, Editable};
+use crate::api::edit::Editable;
 use crate::api::model::NodeId;
 use crate::route::{Route, discussions};
 
@@ -362,9 +362,7 @@ fn plan(state: &State, h: &Here<'_>, action: Action) -> Result<Step, String> {
 /// Runs one of [`ACTIONS`] on the discussion on screen.
 pub fn act(state: &mut State, action: Action) -> Cmds {
     let Some(h) = here(state) else { return state.just_say(action.not_here()) };
-    let planned =
-        plan(state, &h, action).and_then(|step| crate::act::settled(state).map(|()| step));
-    crate::act::take(state, planned)
+    crate::act::take(state, plan(state, &h, action))
 }
 
 /// The menu's rows on a discussion's page.
@@ -404,58 +402,6 @@ pub fn doables(state: &State, out: &mut Vec<Doable>) {
         }
         let why = plan(state, &h, action).err();
         out.push(crate::nav::row(section, action, label, short, why));
-    }
-}
-
-/// Every comment and reply loaded, and the post's own.
-fn all(d: &DiscussionDetail) -> impl Iterator<Item = (&Editable, &str)> {
-    let comments = d.comments.iter().flat_map(|c| {
-        std::iter::once(&c.comment)
-            .chain(c.replies.iter())
-            .filter_map(|c| Some((c.editable.as_ref()?, c.body.as_str())))
-    });
-    std::iter::once((&d.editable, d.body.as_str())).chain(comments)
-}
-
-/// The same text, but for line endings and the ends' whitespace.
-pub fn same_text(a: &str, b: &str) -> bool {
-    // `lines` drops each line's `\r`, so nothing is copied.
-    a.trim().lines().eq(b.trim().lines())
-}
-
-/// Whether the discussion, as loaded, shows `change`.
-pub fn shows(state: &State, change: &Change, of: &DiscussionsOf, number: u64) -> bool {
-    let key = DataKey::Discussion(of.clone(), number);
-    let Some(d) = state.picked::<DiscussionDetail>(&key) else { return false };
-    let find = |id: &NodeId| all(d).find(|(e, _)| e.id == *id);
-    match change {
-        Change::Discussion(Discuss::Comment { body, reply_to, .. }) => {
-            let me = state.viewer.as_deref();
-            let mine = |c: &Comment| Some(c.author.as_str()) == me && same_text(&c.body, body);
-            // Past the comments loaded, it can't be seen: don't wait.
-            let more = match reply_to {
-                Some(_) => d.comments.iter().any(|c| c.replies.left_out() > 0),
-                None => d.comments.left_out() > 0,
-            };
-            more || d
-                .comments
-                .iter()
-                .any(|c| mine(&c.comment) || c.replies.iter().any(mine))
-        }
-        Change::Discussion(Discuss::Edit { id, body, .. }) => {
-            find(id).is_none_or(|(_, now)| same_text(now, body))
-        }
-        Change::Discussion(Discuss::Delete { id }) => find(id).is_none(),
-        Change::Discussion(Discuss::Answer { comment, on }) => {
-            let marked = d.answer.as_ref().and_then(|a| a.comment.editable.as_ref());
-            marked.is_some_and(|e| e.id == *comment) == *on
-        }
-        Change::Edit(Edit::React {
-            subject,
-            content,
-            on,
-        }) => find(subject).is_none_or(|(e, _)| e.reacted(*content) == *on),
-        _ => true,
     }
 }
 

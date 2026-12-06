@@ -411,9 +411,4 @@ impl Launch {
         self.cwd = Some(cwd.to_path_buf());
         self
     }
-
-    pub fn env(mut self, vars: impl IntoIterator<Item = (String, String)>) -> Launch {
-        self.env.extend(vars);
-        self
-    }
 }

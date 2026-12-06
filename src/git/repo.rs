@@ -18,7 +18,7 @@ use tokio::task::JoinHandle;
 use crate::git::blobs::BlobReader;
 use crate::git::credentials::Credentials;
 use crate::git::files::{ChangedFile, parse_raw};
-use crate::git::{GitError, Oid, Version, checked, git, piped, stdout};
+use crate::git::{GitError, Oid, Version, git, piped, stdout};
 
 /// `GIT_NO_LAZY_FETCH` lets us ask which objects are missing without
 /// fetching them.
@@ -181,13 +181,6 @@ impl Repo {
 
     pub(crate) async fn run(&self, args: &[&str]) -> Result<String, GitError> {
         stdout(&self.cmd().args(args).output().await?, &args.join(" "))
-    }
-
-    /// What `git <args>` printed, as bytes (a file's contents).
-    pub(crate) async fn run_bytes(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
-        let output = self.cmd().args(args).output().await?;
-        checked(&output, &args.join(" "))?;
-        Ok(output.stdout)
     }
 
     async fn is_promisor(&self) -> bool {

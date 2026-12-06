@@ -74,11 +74,9 @@ fn a_release_is_edited_and_its_page_follows() {
     // GitHub still shows the old title: the page waits.
     let key = DataKey::Release(ghtui(), "v0.2.0".into());
     fetched(&mut s, key.clone(), Data::from(fixtures::release(true)));
-    assert!(s.following.is_some());
     let mut edited = fixtures::release(true);
     edited.name = "ghtui 0.2.0, fixed".into();
     fetched(&mut s, key, Data::from(edited));
-    assert!(s.following.is_none(), "GitHub shows it");
 }
 
 /// `,D` on a release asks first; once it's deleted, the releases follow
@@ -118,11 +116,9 @@ fn a_release_is_deleted_then_its_tag_asked_about() {
         DataKey::Releases(ghtui()),
         Data::from(fixtures::releases()),
     );
-    assert!(s.following.is_some());
     let mut gone = fixtures::releases();
     gone.items.retain(|r| r.tag != "v0.2.0");
     fetched(&mut s, DataKey::Releases(ghtui()), Data::from(gone));
-    assert!(s.following.is_none());
 }
 
 /// Enter on an asset asks where to save it: by its name in the current
@@ -178,14 +174,12 @@ fn assets_are_uploaded_and_deleted() {
     assert_eq!(sent, upload);
     fixtures::done(&mut s, sent, Ok(()));
     says(&s, "Uploaded Cargo.toml");
-    assert!(s.following.is_some(), "it follows the upload");
     let mut with = fixtures::release(true);
     let mut toml = with.assets.items[0].clone();
     toml.name = "Cargo.toml".into();
     with.assets.items.push(toml);
     let key = DataKey::Release(ghtui(), "v0.2.0".into());
     fetched(&mut s, key.clone(), Data::from(with));
-    assert!(s.following.is_none());
 
     let name = "ghtui-aarch64-macos.tar.gz";
     fixtures::select_link(&mut s, &Link::Asset(name.into()));
@@ -204,5 +198,4 @@ fn assets_are_uploaded_and_deleted() {
     let mut without = fixtures::release(true);
     without.assets.items.retain(|a| a.name != name);
     fetched(&mut s, key, Data::from(without));
-    assert!(s.following.is_none());
 }

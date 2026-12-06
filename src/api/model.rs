@@ -4,7 +4,6 @@
 //! These are what get cached, so changing them requires bumping
 //! `crate::store::SCHEMA_VERSION`.
 
-use crate::schema::schema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -28,16 +27,6 @@ impl<T> Capped<T> {
     pub fn new(items: Vec<T>, total: u64) -> Self {
         let total = total.max(items.len() as u64);
         Self { items, total }
-    }
-
-    /// From a connection's total and nodes; its null nodes (ones your
-    /// token can't see) count as left out.
-    pub(crate) fn from_nodes<N>(
-        total: i32,
-        list: Option<Vec<Option<N>>>,
-        f: impl FnMut(N) -> T,
-    ) -> Self {
-        Self::new(nodes(list).map(f).collect(), count(total))
     }
 
     /// Each item made another by `f`, of the same total.
@@ -113,16 +102,6 @@ impl NodeId {
 
     pub fn as_str(&self) -> &str {
         &self.0
-    }
-
-    pub(crate) fn gql(&self) -> cynic::Id {
-        cynic::Id::new(&self.0)
-    }
-}
-
-impl From<cynic::Id> for NodeId {
-    fn from(id: cynic::Id) -> Self {
-        Self(id.into_inner())
     }
 }
 
@@ -221,8 +200,8 @@ impl std::fmt::Display for PrRef {
     }
 }
 
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq)]
-#[cynic(graphql_type = "PullRequestReviewDecision")]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ReviewDecision {
     Approved,
     ChangesRequested,
@@ -266,8 +245,8 @@ pub enum Status {
 /// A pull request's state with its draft flag. Every query spreads this
 /// in, and only it makes a [`PrState`], so none can get the state without
 /// the flag or forget that an open draft is a draft.
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequest")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct PrStatus {
     is_draft: bool,
     state: q::PullRequestState,
@@ -292,8 +271,8 @@ pub enum ChecksState {
 }
 
 /// Whether a pull request can merge now, and if not, why.
-#[derive(cynic::Enum, Debug, Clone, Default, Copy, PartialEq, Eq)]
-#[cynic(graphql_type = "MergeStateStatus")]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum MergeState {
     /// Its branch is behind its base, which requires it to be up to date.
     Behind,
@@ -310,18 +289,18 @@ pub enum MergeState {
     Unstable,
 }
 
-#[derive(cynic::Enum, Debug, Clone, Default, Copy, PartialEq, Eq)]
-#[cynic(graphql_type = "MergeableState")]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Mergeable {
-    #[cynic(rename = "MERGEABLE")]
+    #[serde(rename = "MERGEABLE")]
     Yes,
     Conflicting,
     #[default]
     Unknown,
 }
 
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq)]
-#[cynic(graphql_type = "PullRequestReviewState")]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ReviewState {
     Approved,
     ChangesRequested,
@@ -435,8 +414,8 @@ pub struct Queued {
     pub state: QueueState,
 }
 
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq)]
-#[cynic(graphql_type = "MergeQueueEntryState")]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum QueueState {
     /// Its checks in the queue are running.
     AwaitingChecks,
@@ -501,17 +480,8 @@ pub struct MilestoneRef {
     pub title: String,
 }
 
-impl MilestoneRef {
-    pub(crate) fn from_wire(m: q::MilestoneName) -> Self {
-        Self {
-            number: count(m.number),
-            title: m.title,
-        }
-    }
-}
-
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cynic(graphql_type = "FileViewedState")]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ViewedState {
     #[default]
     Unviewed,
@@ -528,8 +498,10 @@ pub struct ViewedFiles {
     pub states: std::collections::HashMap<String, ViewedState>,
 }
 
-#[derive(cynic::Enum, Debug, Clone, Default, Copy, PartialEq, Eq, Hash)]
-#[cynic(graphql_type = "DiffSide")]
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, Default, Copy, PartialEq, Eq, Hash,
+)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Side {
     /// Base (old) lines.
     Left,
@@ -613,7 +585,7 @@ pub struct NewThread {
 
 // ---- conversions from the wire types ---------------------------------------
 
-pub(crate) fn checks(commits: &q::CommitRollupConnection) -> Option<ChecksState> {
+pub(crate) fn checks(commits: &q::Nodes<q::CommitRollupNode>) -> Option<ChecksState> {
     let rollup = commits
         .nodes
         .as_ref()?
@@ -643,17 +615,8 @@ pub(crate) fn author(actor: Option<q::Actor>) -> String {
     actor.map_or_else(|| "ghost".to_owned(), |a| a.login)
 }
 
-pub(crate) fn labels(labels: Option<q::LabelConnection>) -> Capped<Label> {
-    labels.map_or_else(Capped::default, |l| {
-        l.into_capped(|l| Label {
-            name: l.name,
-            color: l.color,
-        })
-    })
-}
-
-pub(crate) fn count(n: i32) -> u64 {
-    u64::try_from(n).unwrap_or(0)
+pub(crate) fn labels(labels: Option<q::Counted<Label>>) -> Capped<Label> {
+    labels.map_or_else(Capped::default, |l| l.into_capped(|label| label))
 }
 
 impl PrDetail {
@@ -672,23 +635,23 @@ impl PrDetail {
         let writes = q::RepositoryPermission::writes(repo.viewer_permission);
         let pr = repo.pull_request?;
         Some(Self {
-            id: pr.id.clone().into(),
+            id: pr.id.clone(),
             title: pr.summary.title,
             author: author(pr.summary.author),
             state: pr.summary.status.into(),
-            updated_at: pr.summary.updated_at.0,
-            additions: count(pr.summary.additions),
-            deletions: count(pr.summary.deletions),
+            updated_at: pr.summary.updated_at,
+            additions: pr.summary.additions,
+            deletions: pr.summary.deletions,
             review: pr.summary.review_decision,
             checks: checks(&pr.summary.commits),
             body: pr.body,
-            created_at: pr.created_at.0,
+            created_at: pr.created_at,
             base_ref: pr.base_ref_name,
             head_ref: pr.head_ref_name,
-            base_oid: pr.base_ref_oid.0,
-            head_oid: pr.head_ref_oid.0,
+            base_oid: pr.base_ref_oid,
+            head_oid: pr.head_ref_oid,
             head_repo: pr.head_repository.map(|r| r.name_with_owner),
-            changed_files: count(pr.changed_files),
+            changed_files: pr.changed_files,
             mergeable: pr.mergeable,
             merge_state: pr.merge_state_status,
             behind_by: None,
@@ -700,14 +663,14 @@ impl PrDetail {
             }),
             merge_queue: pr.is_merge_queue_enabled,
             queued: pr.merge_queue_entry.map(|e| Queued {
-                position: count(e.position),
+                position: e.position,
                 state: e.state,
             }),
             labels: labels(pr.labels),
-            milestone: pr.milestone.map(MilestoneRef::from_wire),
+            milestone: pr.milestone,
             assignees: pr.assignees.into_capped(|u| u.login),
             editable: Editable {
-                id: pr.id.into(),
+                id: pr.id,
                 can_update: pr.viewer_can_update,
                 can_delete: false,
                 can_react: pr.viewer_can_react,
@@ -746,17 +709,16 @@ impl PrDetail {
 
 impl ReviewThread {
     pub(crate) fn from_wire(t: q::ReviewThread) -> Self {
-        let line = |n: Option<i32>| n.and_then(|n| u32::try_from(n).ok());
         let mut diff_hunk = String::new();
         Self {
-            id: t.id.into(),
+            id: t.id,
             path: t.path,
             side: t.diff_side,
             start_side: t.start_diff_side,
-            line: line(t.line),
-            start_line: line(t.start_line),
-            original_line: line(t.original_line),
-            original_start_line: line(t.original_start_line),
+            line: t.line,
+            start_line: t.start_line,
+            original_line: t.original_line,
+            original_start_line: t.original_start_line,
             outdated: t.is_outdated,
             resolved: t.is_resolved,
             file_level: t.subject_type == q::ThreadSubjectType::File,
@@ -766,21 +728,20 @@ impl ReviewThread {
             comments: {
                 let comment = |c: q::ReviewComment| ReviewComment {
                     editable: Editable {
-                        id: c.id.clone().into(),
+                        id: c.id.clone(),
                         can_update: c.viewer_can_update,
                         can_delete: c.viewer_can_delete,
                         can_react: c.viewer_can_react,
                         reactions: reactions(c.reaction_groups),
                     },
-                    id: c.id.into(),
+                    id: c.id,
                     author: author(c.author),
                     body: c.body,
-                    created_at: c.created_at.0,
-                    url: c.url.0,
-                    original_commit: c.original_commit.map(|o| o.oid.0),
+                    created_at: c.created_at,
+                    url: c.url,
+                    original_commit: c.original_commit.map(|o| o.oid),
                     pending: c.state == q::ReviewCommentState::Pending,
-                    review: (c.pull_request_review)
-                        .and_then(|r| r.full_database_id?.0.parse().ok()),
+                    review: (c.pull_request_review).and_then(|r| r.full_database_id?.parse().ok()),
                 };
                 let mut items: Vec<ReviewComment> = nodes(t.first_comment.nodes)
                     .map(|first| {
@@ -795,7 +756,7 @@ impl ReviewThread {
                         .map(comment)
                         .filter(|c| first.as_ref() != Some(&c.id)),
                 );
-                Capped::new(items, count(t.comments.total_count))
+                Capped::new(items, t.comments.total_count)
             },
             diff_hunk,
         }

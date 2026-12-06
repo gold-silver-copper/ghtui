@@ -1,8 +1,6 @@
 //! A repository's Issues tab: its issue list, an issue, the new issue
 //! form, and its labels and milestones.
 
-use std::collections::HashSet;
-
 use super::{Family, OPEN, Route, Target, Url};
 use crate::api::browse::{IssueDetail, RepoOverview, SearchKind, SearchResults, StateCounts};
 use crate::api::model::RepoId;
@@ -27,8 +25,6 @@ pub enum Page {
     },
     /// A new issue: its templates, then its form.
     NewIssue(RepoId),
-    /// A repository's labels.
-    Labels(RepoId),
     /// Open or closed milestones.
     Milestones {
         repo: RepoId,
@@ -48,7 +44,6 @@ impl Page {
             Issues { repo, .. }
             | Issue { repo, .. }
             | NewIssue(repo)
-            | Labels(repo)
             | Milestones { repo, .. }
             | Milestone { repo, .. } => repo,
         }
@@ -61,7 +56,6 @@ impl Family for Page {
             Issues { repo, query } => list_url(&links::issues(repo), query),
             Issue { repo, number } => links::issue(repo, *number),
             NewIssue(repo) => format!("{}/issues/new", links::repo(repo)),
-            Labels(repo) => format!("{}/labels", links::repo(repo)),
             Milestones { repo, closed } => format!(
                 "{}/milestones{}",
                 links::repo(repo),
@@ -76,7 +70,6 @@ impl Family for Page {
             Issues { repo, .. } => format!("{repo} · Issues"),
             Issue { repo, number } => format!("{repo}#{number}"),
             NewIssue(repo) => format!("{repo} · New issue"),
-            Labels(repo) => format!("{repo} · Labels"),
             Milestones { repo, .. } => format!("{repo} · Milestones"),
             Milestone { repo, number } => format!("{repo} · Milestone {number}"),
         }
@@ -94,7 +87,7 @@ impl Family for Page {
                 repo,
                 closed: false,
             }),
-            Issue { .. } | NewIssue(_) | Labels(_) => Route::Issues(Issues {
+            Issue { .. } | NewIssue(_) => Route::Issues(Issues {
                 repo,
                 query: OPEN.into(),
             }),
@@ -105,12 +98,9 @@ impl Family for Page {
         let header = DataKey::Repo(self.repo_id().clone());
         let own = match self {
             Issues { repo, query } => list_needs(repo, "issue", query),
-            Issue { repo, number } => vec![
-                DataKey::InProjects(repo.clone(), *number),
-                DataKey::Issue(repo.clone(), *number),
-            ],
+            Issue { repo, number } => vec![DataKey::Issue(repo.clone(), *number)],
             NewIssue(repo) => vec![DataKey::NewForm(repo.clone())],
-            Labels(_) | Milestones { .. } | Milestone { .. } => self.paged().into_iter().collect(),
+            Milestones { .. } | Milestone { .. } => self.paged().into_iter().collect(),
         };
         std::iter::once(header).chain(own).collect()
     }
@@ -118,7 +108,6 @@ impl Family for Page {
     fn paged(&self) -> Option<DataKey> {
         Some(match self {
             Issues { repo, query } => list_search(repo, "issue", query),
-            Labels(repo) => DataKey::Labels(repo.clone()),
             Milestones { repo, closed } => DataKey::Milestones(repo.clone(), *closed),
             Milestone { repo, number } => DataKey::Milestone(repo.clone(), *number),
             Issue { .. } | NewIssue(_) => return None,
@@ -129,7 +118,7 @@ impl Family for Page {
         match self {
             Issue { .. } => Width::ReadingAside,
             NewIssue(_) => Width::Reading,
-            Issues { .. } | Labels(_) | Milestones { .. } | Milestone { .. } => Width::Lists,
+            Issues { .. } | Milestones { .. } | Milestone { .. } => Width::Lists,
         }
     }
 
@@ -165,16 +154,11 @@ impl Family for Page {
             Issue { repo, number } => {
                 let issue =
                     b.get::<Option<Box<IssueDetail>>>(&DataKey::Issue(repo.clone(), *number));
-                let none = HashSet::new();
-                let route = Route::Issues(self.clone());
-                let fresh = crate::live::page::fresh(b.state, &route).unwrap_or(&none);
                 match issue.show(page, &title) {
                     Some(Some(issue)) => {
                         let lines = pages::LinesAt::new();
-                        let mut marks = crate::talk::marks(b.state, None, &lines);
-                        marks.comments = fresh;
-                        let projects = b.get(&DataKey::InProjects(repo.clone(), *number));
-                        pages::issue(page, issue, projects, marks, cx);
+                        let marks = crate::talk::marks(b.state, None, &lines);
+                        pages::issue(page, issue, marks, cx);
                     }
                     // Redirecting to the pull request.
                     Some(None) => page.line(vec![Seg::new("Loading…", Role::Meta)]),
@@ -187,7 +171,6 @@ impl Family for Page {
                     crate::create::build(b.state, page, &Route::Issues(self.clone()), d);
                 }
             }
-            Labels(repo) => crate::housekeeping::build(b, page, repo),
             Milestones { repo, closed } => {
                 pages::milestones(page, repo, b.list(self.paged()), *closed, now);
             }
@@ -267,8 +250,6 @@ pub(super) fn list(
     if let Some(o) = overview.filter(|_| !is_pr) {
         pages::pinned_issues(page, repo, &o.pinned_issues, b.cx.icons);
     }
-    // Labels and milestones, beside the list as on GitHub.
-    pages::labels_and_milestones(page, repo);
     pages::issue_list(page, query, counts, is_pr, results, b.cx);
 }
 
@@ -302,7 +283,6 @@ pub(super) fn parse_repo(repo: &RepoId, rest: &[&str], url: &Url<'_>) -> Option<
             repo,
             query: list_query(url),
         },
-        ["labels"] => Labels(repo),
         // A label's issues. Its name goes into a search, which control
         // characters don't survive.
         ["labels", label] if label.contains(char::is_control) => return None,

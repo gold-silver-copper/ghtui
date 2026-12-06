@@ -1,6 +1,5 @@
-//! Where each piece of data comes from: git where it can answer
-//! ([`crate::source`]), else GitHub's API; and the cache, which keeps what
-//! the API answered.
+//! Where each piece of data comes from: GitHub's API, and the cache,
+//! which keeps what the API answered.
 
 use std::sync::Arc;
 
@@ -11,26 +10,19 @@ use crate::api::browse::{SearchKind, SearchResults};
 use crate::api::model::PrRef;
 use crate::api::{ApiError, GitHub};
 use crate::diff_job::GitContext;
-use crate::source::{From, Local};
 use crate::state::Msg;
 use crate::store::Cached;
 
-/// `key`'s data (for a list, its page after `after`), from git where it
-/// can, else GitHub's API; and, when git could have answered, where it
-/// came from. With `early`, what shows before the rest arrives is sent
-/// there.
+/// `key`'s data (for a list, its page after `after`), from GitHub's API.
+/// With `early`, what shows before the rest arrives is sent there.
 pub async fn load(
     gh: &GitHub,
-    local: &Arc<Local>,
+    git: &GitContext,
     key: &DataKey,
     after: Option<String>,
     early: Option<&UnboundedSender<Msg>>,
-) -> (Result<Data, ApiError>, Option<From>) {
-    if crate::source::by_git(key, after.as_deref()) {
-        let (result, from) = local.fetch(gh, key, after).await;
-        return (result, Some(from));
-    }
-    (fetch(gh, local.git(), key, after, early).await, None)
+) -> Result<Data, ApiError> {
+    fetch(gh, git, key, after, early).await
 }
 
 /// What the cache has for `key`, and when it was fetched.
@@ -110,7 +102,6 @@ async fn answer(
         }
         K::PrActivity(pr) => gh.pr_activity(pr).await?.into(),
         K::Reviews(pr) => gh.reviews(pr).await?.into(),
-        K::InProjects(repo, n) => gh.projects_of(repo, *n).await?.into(),
         K::Lines(repo, commit, path) => {
             let lines = crate::talk::read_lines(git, repo, commit, path).await?;
             Data::Lines(Arc::new(lines))
@@ -139,20 +130,10 @@ async fn answer(
         K::Release(repo, tag) => gh.release(repo, tag).await?.into(),
         K::Tags(repo) => gh.tags(repo, after).await?.into(),
         K::Branches(repo) => gh.branches(repo, after).await?.into(),
-        K::Wiki(repo, page) => crate::wiki::page(git, repo, page.as_deref()).await?.into(),
-        K::WikiHistory(repo, page) => {
-            (crate::wiki::history(git, repo, page.as_deref()).await?).into()
-        }
-        K::WikiDiff(repo, page, spec) => {
-            (crate::wiki::diff(git, repo, page.as_deref(), spec).await?).into()
-        }
         K::Advisories(repo) => gh.advisories(repo.as_ref(), after).await?.into(),
         K::Advisory(repo, ghsa) => gh.advisory(repo.as_ref(), ghsa).await?.into(),
         K::Teams(org) => gh.teams(org, after).await?.into(),
         K::Team(org, slug) => gh.team(org, slug).await?.into(),
-        K::Members(org) => gh.members(org, after).await?.into(),
-        K::OrgAccess(org) => gh.org_access(org).await?.into(),
-        K::Invitations => gh.invitations().await?.into(),
         K::Gist(id) => gh.gist(id).await?.into(),
         K::Gists(login) => gh.gists(login, after).await?.into(),
         K::Blame(repo, rev, path) => gh.blame(repo, rev, path).await?.into(),
@@ -176,28 +157,10 @@ async fn answer(
         K::Notifications(query) => gh.notifications(query, after).await?.into(),
         K::Sidebar(repo, number) => gh.sidebar(repo, *number).await?.into(),
         K::NewForm(repo) => gh.new_form(repo).await?.into(),
-        K::Projects(of) => gh.projects(of, after).await?.into(),
-        K::Project(p, view) => gh.project(p, *view, after).await?.into(),
         K::Alerts(repo, kind, query) => gh.alerts(repo, *kind, query, after).await?.into(),
         K::Alert(a) => gh.alert(a).await?.into(),
         K::Subscription(of) => gh.subscription(of).await?.into(),
-        K::Settings(repo, page) => gh.settings(repo, *page).await?.into(),
-        K::Activity(repo) => gh.activity(repo).await?.into(),
-        K::Traffic(repo) => gh.traffic(repo).await?.into(),
-        K::Dependencies(repo) => gh.dependencies(repo).await?.into(),
-        K::Community(repo) => gh.community(repo).await?.into(),
         K::MergeQueue(repo, branch) => gh.merge_queue(repo, branch).await?.into(),
-        K::Featured => gh.featured_topics().await?.into(),
-        K::Topic(name) => gh.topic(name).await?.into(),
-        K::StarLists(login) => gh.star_lists(login).await?.into(),
-        K::StarList(login, slug) => gh.star_list(login, slug, after).await?.into(),
-        K::MyLists(repo) => gh.my_lists(repo).await?.into(),
-        K::Packages(of) => gh.packages(of).await?.into(),
-        K::Package(p) => gh.package(p, after).await?.into(),
-        K::SavedReplies => gh.saved_replies().await?.into(),
-        K::Labels(repo) => gh.labels(repo, after).await?.into(),
-        K::Owners => gh.owners().await?.into(),
-        K::Templates => gh.templates().await?.into(),
         K::OpenIssues(repo) => gh.open_issues(repo).await?.into(),
         K::MoveTargets(owner) => gh.transfer_targets(owner).await?.into(),
         K::Categories(repo) => gh.categories(repo).await?.into(),
@@ -210,8 +173,6 @@ async fn answer(
             Data::from(found?)
         }
         K::TagLook(repo, tag) => gh.tag_look(repo, tag).await?.into(),
-        K::BranchRules(repo, name) => gh.branch_rules(repo, name).await?.into(),
-        K::FileLook(repo, rev, path) => gh.file_look(repo, rev, path).await?.into(),
         K::Mentionable(repo) => gh.mentionable(repo).await?.into(),
         K::Unread => Data::Unread(gh.unread().await?),
         K::Suggest(q) => match gh.search(SearchKind::Repos, q, None).await? {

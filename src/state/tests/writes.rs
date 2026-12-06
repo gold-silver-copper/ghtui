@@ -5,7 +5,7 @@
 use crate::api::gist::{FileChange, MadeGist};
 use crate::api::release::{Made, NewRelease, TagLook};
 use crate::api::watch::{Subscription, SubscriptionState, Watched};
-use crate::route::{gists, releases, wiki};
+use crate::route::{gists, releases};
 use ratatui_textarea::CursorMove;
 
 use super::*;
@@ -89,10 +89,8 @@ fn a_release_is_made_from_a_new_tag_and_its_page_follows() {
     });
     assert_eq!(s.route(), Some(&page));
     says(&s, "Published v9.0");
-    assert!(s.busy().is_some_and(|b| b.contains("Waiting for GitHub")));
     let release = Data::from(fixtures::release(true));
     fetched(&mut s, DataKey::Release(repo, "v9.0".into()), release);
-    assert!(s.following.is_none(), "GitHub shows it");
 }
 
 /// A tag that has a release already can't have another: the form says
@@ -111,7 +109,7 @@ fn a_tag_with_a_release_is_refused() {
     let sent = press(&mut s, "<C-s>");
     assert_eq!(sent, []);
     assert_eq!(
-        fixtures::composer(&mut s).sent.error.as_deref(),
+        fixtures::composer(&mut s).sent.error(),
         Some("v0.2.0 has a release already")
     );
 }
@@ -149,7 +147,6 @@ fn a_thread_is_unsubscribed_and_followed() {
         ..fixtures::subscription()
     };
     fetched(&mut s, DataKey::Subscription(of), Data::from(shown));
-    assert!(s.following.is_none());
 }
 
 /// `,e` on your gist opens it as a form; saving sends only the file that
@@ -196,7 +193,6 @@ fn your_gist_is_edited_and_its_page_follows() {
     });
     assert_eq!(s.route(), Some(&page), "back on the gist");
     assert_eq!(s.screens.len(), 2, "the form isn't left behind");
-    assert!(s.following.is_some());
 }
 
 /// Someone else's gist isn't yours to change: `,e` and `,D` say so.
@@ -260,56 +256,6 @@ fn a_gist_is_made_then_deleted() {
     );
 }
 
-/// `,e` on a wiki page opens it in the composer; saving commits it on
-/// the commit it was read at. A page changed meanwhile says so and keeps
-/// the text; once saved, the page it came from follows GitHub.
-#[test]
-fn a_wiki_page_is_edited_never_over_a_newer_one() {
-    let mut s = with_wiki();
-    let cmds = press(&mut s, "e");
-    let route = Route::Wiki(wiki::WikiEdit {
-        repo: ghtui(),
-        page: Some("Home".into()),
-    });
-    assert_eq!(s.route(), Some(&route));
-    let key = DataKey::Wiki(ghtui(), Some("Home".into()));
-    assert!(fixtures::asks(&cmds, &key), "{cmds:?}");
-    fetched(&mut s, key, Data::from(fixtures::wiki()));
-    assert!(
-        fixtures::composer(&mut s)
-            .text()
-            .starts_with("Welcome to the wiki.")
-    );
-    write(&mut s, "Welcome, all.");
-    let sent = press(&mut s, "<C-s>");
-    let wiki = fixtures::wiki();
-    let save = crate::wiki::Save {
-        repo: ghtui(),
-        title: "Home".into(),
-        file: wiki.file.clone(),
-        base: wiki.commit,
-        text: "Welcome, all.".into(),
-        login: Some("octocat".into()),
-    };
-    let save = crate::wiki::form::Save { route, save };
-    assert_eq!(sent, [fixtures::start(save.clone())]);
-    let changed = "Home changed on GitHub since you opened it";
-    fixtures::done(&mut s, save.clone(), Err(fixtures::failure(changed)));
-    let c = fixtures::composer(&mut s);
-    assert!(!c.sent.sending);
-    assert_eq!(c.sent.error.as_deref(), Some(changed));
-    assert_eq!(c.text(), "Welcome, all.");
-
-    fixtures::done(&mut s, save, Ok("Home".into()));
-    let home = Route::Wiki(wiki::Wiki {
-        repo: ghtui(),
-        page: None,
-    });
-    assert_eq!(s.route(), Some(&home), "back on the page");
-    says(&s, "Saved Home");
-    assert!(s.following.is_some(), "until GitHub shows the text");
-}
-
 /// `,w` on a row of the repositories you watch is about that repository;
 /// once it's changed, the list is fetched again with it.
 #[test]
@@ -334,5 +280,4 @@ fn a_watched_repository_is_changed_from_its_row() {
     };
     assert_eq!(sent, [fixtures::start(work.clone())]);
     fixtures::done(&mut s, work, Ok(()));
-    assert!(crate::follow::poll(&mut s).contains(&DataKey::Watching));
 }

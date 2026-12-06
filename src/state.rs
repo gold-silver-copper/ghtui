@@ -2,7 +2,7 @@
 //! results arrive as [`Msg`]s; [`update`] mutates [`State`] and returns
 //! [`Cmd`]s for the runtime to execute in the background.
 
-use crate::route::{Route, Target, app, code, projects, runs, settings};
+use crate::route::{Route, Target, app, code, runs};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -48,22 +48,14 @@ pub enum Msg {
     Resize(u16, u16),
     Viewer(Result<String, ApiError>),
     /// Page data; with `cached_at` (when it was fetched), the cached copy
-    /// shown while fetching. Where git could have answered, `source` says
-    /// where it came from.
+    /// shown while fetching.
     Fetched {
         key: DataKey,
         result: Result<Data, ApiError>,
         cached_at: Option<u64>,
-        source: Option<crate::source::From>,
     },
-    /// The next page of a list, asked for after the cursor, and where it
-    /// came from.
-    FetchedMore(
-        DataKey,
-        String,
-        Result<Data, ApiError>,
-        Option<crate::source::From>,
-    ),
+    /// The next page of a list, asked for after the cursor.
+    FetchedMore(DataKey, String, Result<Data, ApiError>),
     Mouse(MouseEvent),
     Timer(Timer),
     /// The search box's input settled; fetch live suggestions if it's
@@ -81,31 +73,8 @@ pub enum Msg {
     Paste(String),
     /// The terminal came into focus (`true`) or left it.
     Focus(bool),
-    /// What the repository's clone (or code search) answered about code.
-    Code(
-        crate::code_nav::Ask,
-        Result<crate::code_nav::Answer, String>,
-    ),
-    /// What GitHub answered when asked whether a watched pull request
-    /// changed.
-    Polled(
-        PrRef,
-        Vec<(crate::live::Probe, Result<crate::api::Polled, ApiError>)>,
-    ),
-    /// What GitHub answered when asked whether another watched page
-    /// changed.
-    Watched(
-        crate::live::page::Watched,
-        Vec<(
-            crate::live::page::Probe,
-            Result<crate::api::Polled, ApiError>,
-        )>,
-    ),
     /// What came of work in the background.
     Done(crate::work::Done),
-    /// Whether GitHub can be reached, the queued writes, the kept
-    /// repositories ([`crate::offline`]).
-    Offline(crate::offline::Msg),
 }
 
 impl Msg {
@@ -124,7 +93,6 @@ impl Msg {
             key,
             result,
             cached_at,
-            source: None,
         }
     }
 }
@@ -248,9 +216,6 @@ pub enum Cmd {
     /// A write to GitHub, or git in your clone; answered by
     /// [`Msg::Done`].
     Work(crate::work::Work),
-    /// Asking whether GitHub is back, the queue, the kept repositories;
-    /// answered by [`Msg::Offline`].
-    Offline(crate::offline::Cmd),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -275,16 +240,6 @@ pub enum Api {
     FetchLastReview {
         pr: PrRef,
         login: String,
-    },
-    /// Whether a watched pull request changed, asked with ETags.
-    Poll {
-        pr: PrRef,
-        asks: Vec<crate::live::Ask>,
-    },
-    /// Whether another watched page changed, asked with ETags.
-    Watch {
-        what: crate::live::page::Watched,
-        asks: Vec<crate::live::Ask<crate::live::page::Probe>>,
     },
 }
 
@@ -321,9 +276,6 @@ pub enum Git {
     /// review"; answered as the job's [`JobMsg::Since`].
     SinceReview(join::Joined<(PrRef, JobId, String)>),
     ListCommits(PrRef),
-    /// A question about the code at a revision (definitions, symbols,
-    /// references), answered by [`Msg::Code`].
-    Code(crate::code_nav::Ask),
 }
 
 /// Problems that last until they're fixed, shown in a banner above the
@@ -351,10 +303,6 @@ pub enum Timer {
     Home,
     /// Poll the unread count, if this is still the latest poll.
     Unread(u64),
-    /// Ask whether the pull request watched (by its watch's id) changed.
-    Watch(u64),
-    /// Ask whether GitHub can be reached again.
-    Probe,
 }
 
 /// Braille spinner frames.
@@ -522,30 +470,16 @@ pub struct State {
     pub spinning: bool,
     /// [`Timer::Live`] is scheduled.
     pub live: bool,
-    /// A change GitHub accepted that its page doesn't show yet.
-    pub following: Option<crate::follow::Following>,
     /// An action waiting for what it's about to load.
     pub pending: Option<act::Pending>,
-    /// The pull request under review on screen, watched for changes.
-    pub watch: Option<crate::live::Watch>,
-    /// Another page on screen watched for changes: a running job, runs,
-    /// an issue, a discussion.
-    pub page_watch: Option<crate::live::page::PageWatch>,
     /// The terminal has the focus.
     pub focused: bool,
     /// The forms being written, by their page: leaving one keeps it.
     pub forms: crate::forms::Forms,
-    /// What housekeeping's question is about, and a branch to delete.
-    pub housekeeping: crate::housekeeping::Housekeeping,
     /// Conversations: long reviews unfolded, and the like.
     pub talk: crate::talk::Talk,
-    /// Whether GitHub can be reached, the writes waiting for it, and the
-    /// repositories kept offline.
-    pub offline: crate::offline::Offline,
     /// Suggestions batched to commit, and the commit a diff waits for.
     pub suggestions: crate::suggest::Suggestions,
-    /// A pull request's conflicts being resolved.
-    pub merging: Option<crate::conflicts::Merging>,
     pub quit: bool,
 }
 
@@ -585,17 +519,11 @@ impl State {
             spinner: 0,
             spinning: false,
             live: false,
-            following: None,
             pending: None,
-            watch: None,
-            page_watch: None,
             focused: true,
             forms: crate::forms::Forms::default(),
-            housekeeping: crate::housekeeping::Housekeeping::default(),
             talk: crate::talk::Talk::default(),
-            offline: crate::offline::Offline::default(),
             suggestions: crate::suggest::Suggestions::default(),
-            merging: None,
             quit: false,
         };
         state.sync_page();
@@ -642,13 +570,7 @@ impl State {
             Screen::Diff(_) => Context::Diff,
             Screen::Page(p) => match &p.route {
                 Route::Runs(runs::Job { .. }) => Context::Log,
-                Route::Code(code::Blob { .. }) | Route::Code(code::Blame { .. }) => Context::File,
-                Route::Projects(projects::Project { .. })
-                | Route::Projects(projects::ProjectItem { .. }) => Context::Project,
-                Route::Settings(settings::Page { .. }) => Context::Settings,
-                // An organization's people and teams are changed as
-                // settings are.
-                route if crate::org::here(route).is_some() => Context::Settings,
+                Route::Code(code::Blob { .. } | code::Blame { .. }) => Context::File,
                 route if route.family().query().is_some() => Context::List,
                 _ => Context::Page,
             },

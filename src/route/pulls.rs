@@ -113,11 +113,7 @@ impl Family for Page {
             Pr { pr, tab } => {
                 let (detail, activity) = (K::Pr(pr.clone()), K::PrActivity(pr.clone()));
                 match tab {
-                    PrTab::Conversation => {
-                        let projects = K::InProjects(pr.repo.clone(), pr.number);
-                        vec![detail, projects, activity]
-                    }
-                    PrTab::Commits => vec![detail, activity],
+                    PrTab::Conversation | PrTab::Commits => vec![detail, activity],
                     PrTab::Checks => vec![detail, activity, K::PrChecks(pr.clone())],
                     // The Review tab and a review list every review.
                     PrTab::Review | PrTab::Reviewed(_) => {
@@ -240,8 +236,7 @@ impl Family for Page {
         let marks = crate::talk::marks(state, Some(pr), &lines);
         match tab {
             PrTab::Conversation => {
-                let projects = b.get(&DataKey::InProjects(pr.repo.clone(), pr.number));
-                pages::pr_conversation(page, pr, d, activity, projects, marks, cx);
+                pages::pr_conversation(page, pr, d, activity, marks, cx);
             }
             PrTab::Commits => pages::pr_commits(page, pr, d, activity, now),
             PrTab::Checks => {

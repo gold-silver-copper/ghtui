@@ -54,7 +54,7 @@ impl GitHub {
                 entries: Capped::default(),
             });
         };
-        let entries = q.entries.into_capped(|e| {
+        let entries = q.entries.filter_capped(|e| {
             let pr = e.pull_request;
             Some(QueueEntry {
                 position: u64::try_from(e.position).unwrap_or(0),
@@ -82,7 +82,7 @@ impl GitHub {
 mod wire {
     use serde::Deserialize;
 
-    use crate::api::browse::UserLogin as Login;
+    use crate::api::browse::Actor as Login;
     use crate::api::browse::wire::Counted;
     use crate::api::model::QueueState;
 

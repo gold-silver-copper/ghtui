@@ -1,4 +1,4 @@
-//! ghtui's own pages: Home, and what's kept offline.
+//! ghtui's own pages: Home.
 
 use super::{Family, Route, Target, Url};
 use crate::browse::{Build, Width};
@@ -10,32 +10,21 @@ use crate::ui::pages;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Page {
     Home,
-    /// The writes queued for GitHub and the repositories kept offline:
-    /// ghtui's own page, with none on GitHub.
-    Offline,
 }
 
 pub use Page::*;
 
 impl Family for Page {
     fn url(&self) -> String {
-        // The Offline page has none on GitHub: its link is Home's.
         format!("{}/", pages::url::base())
     }
 
     fn title(&self) -> String {
-        match self {
-            Home => "Home",
-            Offline => "Offline",
-        }
-        .to_owned()
+        "Home".to_owned()
     }
 
     fn up(&self, _: &State) -> Option<Route> {
-        match self {
-            Home => None,
-            Offline => Some(Route::App(Home)),
-        }
+        None
     }
 
     /// Home's are its sections', the state's ([`State::needs`]).
@@ -44,10 +33,7 @@ impl Family for Page {
     }
 
     fn width(&self) -> Width {
-        match self {
-            Home => Width::Lists,
-            Offline => Width::Reading,
-        }
+        Width::Lists
     }
 
     fn chrome(&self, _: &State, c: &mut Chrome) {
@@ -55,23 +41,18 @@ impl Family for Page {
     }
 
     fn build(&self, b: Build<'_>, page: &mut crate::ui::page::Page) {
-        match self {
-            Home => {
-                let sections: Vec<pages::HomeSection<'_>> = (b.state.home.iter())
-                    .map(|s| pages::HomeSection {
-                        title: &s.title,
-                        search: s.search.as_ref().map(|q| pages::SectionSearch {
-                            kind: q.kind,
-                            query: &q.query,
-                            rows: q.rows,
-                            results: b.get(&q.key()),
-                        }),
-                    })
-                    .collect();
-                pages::home(page, &sections, b.cx.icons, b.cx.now);
-            }
-            Offline => crate::offline::build(b.state, page, b.cx.now),
-        }
+        let sections: Vec<pages::HomeSection<'_>> = (b.state.home.iter())
+            .map(|s| pages::HomeSection {
+                title: &s.title,
+                search: s.search.as_ref().map(|q| pages::SectionSearch {
+                    kind: q.kind,
+                    query: &q.query,
+                    rows: q.rows,
+                    results: b.get(&q.key()),
+                }),
+            })
+            .collect();
+        pages::home(page, &sections, b.cx.icons, b.cx.now);
     }
 }
 

@@ -89,7 +89,7 @@ https://github.com/rust-lang/rust/releases/tag/1.99.0                       Rele
 https://github.com/rust-lang/rust/releases/download/1.99.0/rust.tar.gz      external download
 # Label, RepositoryTopic, License
 https://github.com/rust-lang/rust/labels/A-attributes                       Issues
-https://github.com/topics/rust                                              Topic
+https://github.com/topics/rust  external  rare
 https://github.com/licenses/mit                                             external not-github
 # CodeOfConduct, ContributingGuidelines (files in the repository)
 https://github.com/rust-lang/rust/blob/main/CODE_OF_CONDUCT.md              Blob
@@ -127,19 +127,19 @@ https://github.com/marketplace/dependabot-preview                           exte
 https://github.com/marketplace/category/security                            external not-github
 https://github.com/sponsors/torvalds                                        external rare
 # Project, ProjectV2, ProjectCard, ProjectColumn
-https://github.com/orgs/octocat/projects/1/views/1                          Project
-https://github.com/users/octocat/projects/3                                 Project
-https://github.com/orgs/octocat/projects/1/views/1?pane=issue&itemId=42     ProjectItem
+https://github.com/orgs/octocat/projects/1/views/1  external  rare
+https://github.com/users/octocat/projects/3  external  rare
+https://github.com/orgs/octocat/projects/1/views/1?pane=issue&itemId=42  external  rare
 https://github.com/orgs/octocat/projects/1/settings                         external session
-https://github.com/octocat/Hello-World/projects                             Projects
+https://github.com/octocat/Hello-World/projects  external  rare
 https://github.com/octocat/Hello-World/projects/1                           external no-api
 # Package, PackageFile
 https://github.com/octocat/octo-name-repo/packages/40201                    external scope
-https://github.com/orgs/github/packages/container/package/hello_docker      Package
-https://github.com/users/octocat/packages/container/package/hello_docker    Package
-https://github.com/users/octocat/packages/container/hello_docker/12345      Package
-https://github.com/octocat/hello-world/pkgs/container/hello_docker          Package
-https://github.com/octocat/hello-world/packages                             Packages
+https://github.com/orgs/github/packages/container/package/hello_docker  external  rare
+https://github.com/users/octocat/packages/container/package/hello_docker  external  rare
+https://github.com/users/octocat/packages/container/hello_docker/12345  external  rare
+https://github.com/octocat/hello-world/pkgs/container/hello_docker  external  rare
+https://github.com/octocat/hello-world/packages  external  rare
 # MigrationSource
 https://import.github.com/octocat/socm/import                               external session
 # Contributions (CreatedCommitContribution etc.) link to these:
@@ -170,8 +170,8 @@ https://github.com/octocat/Hello-World/security/code-scanning/tools         exte
 https://github.com/owner/private-repo/security/secret-scanning/42           Alert
 https://github.com/owner/private-repo/security/secret-scanning              Alerts
 https://github.com/owner/repo/secret_scanning_exemptions/1                  external session
-https://github.com/octocat/Hello-World/invitations                          Invitation
-https://github.com/orgs/octo-org/invitation                                 Invitation
+https://github.com/octocat/Hello-World/invitations  external  rare
+https://github.com/orgs/octo-org/invitation  external  rare
 https://github.com/organizations/octo-org/settings/installations/1          external session
 https://github.com/settings/connections/applications/abc                    external session
 https://github.com/octocat/hello-world/copilot/tasks/abc-123                external session
@@ -213,16 +213,16 @@ https://github.com/torvalds?tab=repositories&sort=stargazers                User
 https://github.com/torvalds?tab=stars                                       User
 https://github.com/torvalds?tab=followers                                   User
 https://github.com/torvalds?tab=following                                   User
-https://github.com/torvalds?tab=packages                                    Packages
-https://github.com/torvalds?tab=projects                                    Projects
-https://github.com/users/torvalds/projects                                  Projects
+https://github.com/torvalds?tab=packages  external  rare
+https://github.com/torvalds?tab=projects  external  rare
+https://github.com/users/torvalds/projects  external  rare
 https://github.com/stars/torvalds                                           User
-https://github.com/stars/torvalds/lists/rust-tools                          StarList
+https://github.com/stars/torvalds/lists/rust-tools  external  rare
 https://github.com/orgs/rust-lang/repositories                              User
 https://github.com/orgs/rust-lang/people                                    User
-https://github.com/orgs/rust-lang/people/pending_invitations                User
-https://github.com/orgs/rust-lang/projects                                  Projects
-https://github.com/orgs/rust-lang/packages                                  Packages
+https://github.com/orgs/rust-lang/people/pending_invitations  external  rare
+https://github.com/orgs/rust-lang/projects  external  rare
+https://github.com/orgs/rust-lang/packages  external  rare
 https://github.com/orgs/rust-lang/discussions                               Discussions
 # A repository's tabs and lists
 https://github.com/rust-lang/rust/issues                                    Issues
@@ -232,46 +232,46 @@ https://github.com/rust-lang/rust/pulls                                     Pull
 https://github.com/rust-lang/rust/pulls?q=is%3Amerged                       Pulls
 https://github.com/rust-lang/rust/actions                                   Actions
 https://github.com/rust-lang/rust/actions?query=branch%3Amain+is%3Afailure  Actions
-https://github.com/rust-lang/rust/actions/caches                            Settings
+https://github.com/rust-lang/rust/actions/caches  external  rare
 https://github.com/rust-lang/rust/discussions                               Discussions
 https://github.com/rust-lang/rust/discussions/categories/ideas              Discussions
-https://github.com/rust-lang/rust/wiki                                      Wiki
-https://github.com/rust-lang/rust/wiki/Home                                 Wiki
-https://github.com/rust-lang/rust/wiki/_pages                               Wiki
-https://github.com/rust-lang/rust/wiki/_new                                 WikiEdit
-https://github.com/rust-lang/rust/wiki/Home/_edit                           WikiEdit
-https://github.com/rust-lang/rust/wiki/_history                             WikiHistory
-https://github.com/rust-lang/rust/wiki/Home/_history                        WikiHistory
-https://github.com/rust-lang/rust/wiki/_compare/029a999f7a641ee25596aa00ca09f6b760f1d10e WikiCompare
-https://github.com/rust-lang/rust/wiki/Home/_compare/029a999...b940084      WikiCompare
+https://github.com/rust-lang/rust/wiki  external  rare
+https://github.com/rust-lang/rust/wiki/Home  external  rare
+https://github.com/rust-lang/rust/wiki/_pages  external  rare
+https://github.com/rust-lang/rust/wiki/_new  external  rare
+https://github.com/rust-lang/rust/wiki/Home/_edit  external  rare
+https://github.com/rust-lang/rust/wiki/_history  external  rare
+https://github.com/rust-lang/rust/wiki/Home/_history  external  rare
+https://github.com/rust-lang/rust/wiki/_compare/029a999f7a641ee25596aa00ca09f6b760f1d10e  external  rare
+https://github.com/rust-lang/rust/wiki/Home/_compare/029a999...b940084  external  rare
 https://github.com/rust-lang/rust/security                                  Advisories
 https://github.com/rust-lang/rust/security/advisories                       Advisories
-https://github.com/rust-lang/rust/security/advisories/new                   Housekeeping
+https://github.com/rust-lang/rust/security/advisories/new  external  rare
 https://github.com/rust-lang/rust/pulse                                     external rare
-https://github.com/rust-lang/rust/graphs/contributors                       Insights
-https://github.com/rust-lang/rust/graphs/commit-activity                    Insights
+https://github.com/rust-lang/rust/graphs/contributors  external  rare
+https://github.com/rust-lang/rust/graphs/commit-activity  external  rare
 https://github.com/rust-lang/rust/graphs/code-frequency                     external rare
 https://github.com/rust-lang/rust/network                                   external rare
-https://github.com/rust-lang/rust/network/dependencies                      Insights
-https://github.com/rust-lang/rust/graphs/traffic                            Insights
+https://github.com/rust-lang/rust/network/dependencies  external  rare
+https://github.com/rust-lang/rust/graphs/traffic  external  rare
 https://github.com/rust-lang/rust/network/dependents                        external no-api
 https://github.com/rust-lang/rust/network/members                           Forks
-https://github.com/rust-lang/rust/community                                 Insights
+https://github.com/rust-lang/rust/community  external  rare
 https://github.com/rust-lang/rust/activity                                  external rare
-https://github.com/rust-lang/rust/custom-properties                         Settings
+https://github.com/rust-lang/rust/custom-properties  external  rare
 https://github.com/rust-lang/rust/attestations                              external no-api
-https://github.com/rust-lang/rust/settings                                  Settings
-https://github.com/rust-lang/rust/settings/branches                         Settings
-https://github.com/rust-lang/rust/settings/branch_protection_rules/1234     Settings
-https://github.com/rust-lang/rust/settings/rules                            Settings
-https://github.com/rust-lang/rust/settings/access                           Settings
-https://github.com/rust-lang/rust/settings/hooks                            Settings
-https://github.com/rust-lang/rust/settings/hooks/1234                       Settings
-https://github.com/rust-lang/rust/settings/keys                             Settings
+https://github.com/rust-lang/rust/settings  external  rare
+https://github.com/rust-lang/rust/settings/branches  external  rare
+https://github.com/rust-lang/rust/settings/branch_protection_rules/1234  external  rare
+https://github.com/rust-lang/rust/settings/rules  external  rare
+https://github.com/rust-lang/rust/settings/access  external  rare
+https://github.com/rust-lang/rust/settings/hooks  external  rare
+https://github.com/rust-lang/rust/settings/hooks/1234  external  rare
+https://github.com/rust-lang/rust/settings/keys  external  rare
 https://github.com/rust-lang/rust/settings/actions                          external rare
-https://github.com/rust-lang/rust/settings/secrets/actions                  Settings
-https://github.com/rust-lang/rust/settings/variables/actions                Settings
-https://github.com/rust-lang/rust/settings/pages                            Settings
+https://github.com/rust-lang/rust/settings/secrets/actions  external  rare
+https://github.com/rust-lang/rust/settings/variables/actions  external  rare
+https://github.com/rust-lang/rust/settings/pages  external  rare
 https://github.com/rust-lang/rust/branches                                  Branches
 https://github.com/rust-lang/rust/tags                                      Tags
 https://github.com/rust-lang/rust/releases                                  Releases
@@ -281,9 +281,9 @@ https://github.com/rust-lang/rust/stargazers                                Star
 https://github.com/rust-lang/rust/watchers                                  Watchers
 https://github.com/rust-lang/rust/forks                                     Forks
 https://github.com/rust-lang/rust/milestones                                Milestones
-https://github.com/rust-lang/rust/milestones/new                            Housekeeping
-https://github.com/rust-lang/rust/milestones/3/edit                         Housekeeping
-https://github.com/rust-lang/rust/labels                                    Labels
+https://github.com/rust-lang/rust/milestones/new  Milestones
+https://github.com/rust-lang/rust/milestones/3/edit  Milestones
+https://github.com/rust-lang/rust/labels  external  rare
 # Code
 https://github.com/rust-lang/rust/tree/main                                 Tree
 https://github.com/rust-lang/rust/tree/main/compiler                        Tree
@@ -320,11 +320,11 @@ https://github.com/rust-lang/rust/compare/8d1a76430406c877b35d0b627e7f796dcf0dfe
 https://github.com/rust-lang/rust/compare/8d1a76430406c877b35d0b627e7f796dcf0dfeca..b940084d7eb6a299eb4bfeb8e34901bc051e7ac4#diff-b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5L7-R9 files
 https://github.com/rust-lang/rust/compare                                   NewPr
 https://github.com/rust-lang/rust/find/main                                 Tree
-https://github.com/rust-lang/rust/edit/main/README.md                       Housekeeping
-https://github.com/rust-lang/rust/new/main                                  Housekeeping
-https://github.com/rust-lang/rust/new/main/src                              Housekeeping
-https://github.com/rust-lang/rust/delete/main/README.md                     Housekeeping
-https://github.com/rust-lang/rust/fork                                      Housekeeping
+https://github.com/rust-lang/rust/edit/main/README.md  external  rare
+https://github.com/rust-lang/rust/new/main  external  rare
+https://github.com/rust-lang/rust/new/main/src  external  rare
+https://github.com/rust-lang/rust/delete/main/README.md  external  rare
+https://github.com/rust-lang/rust/fork  external  rare
 # A pull request's views
 https://github.com/rust-lang/rust/pull/163831/files                         files
 https://github.com/rust-lang/rust/pull/163831/files#diff-b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5R12 files
@@ -343,7 +343,7 @@ https://github.com/login                                                    exte
 https://github.com/signup                                                   external session
 https://github.com/settings/profile                                         external session
 https://github.com/settings/tokens                                          external session
-https://github.com/new                                                      Housekeeping
+https://github.com/new  external  rare
 https://github.com/new/import                                               external session
 https://github.com/codespaces                                               external session
 https://github.com/marketplace                                              external not-github
@@ -352,11 +352,11 @@ https://github.com/pricing                                                  exte
 https://github.com/enterprise                                               external not-github
 https://github.com/about                                                    external not-github
 https://github.com/security                                                 external not-github
-https://github.com/trending                                                 Explore
-https://github.com/trending/rust?since=weekly                               Explore
-https://github.com/explore                                                  Explore
+https://github.com/trending  external  rare
+https://github.com/trending/rust?since=weekly  external  rare
+https://github.com/explore  external  rare
 https://github.com/collections                                              external no-api
-https://github.com/topics                                                   Explore
+https://github.com/topics  external  rare
 https://docs.github.com/en/actions                                          external not-github
 https://github.blog/                                                        external not-github
 https://objects.githubusercontent.com/github-production-release-asset/123   external download

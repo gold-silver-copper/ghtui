@@ -10,7 +10,6 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
-mod ghes;
 mod live;
 
 #[derive(Parser)]
@@ -18,13 +17,10 @@ mod live;
 enum Task {
     /// Check ghtui in the real app, against real GitHub.
     Live(live::Args),
-    /// Serve the stand-in GitHub Enterprise Server on https://localhost:PORT.
-    Ghes(ghes::Args),
 }
 
 fn main() -> ExitCode {
     match Task::parse() {
         Task::Live(args) => live::main(&args),
-        Task::Ghes(args) => ghes::main(&args),
     }
 }

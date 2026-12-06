@@ -224,7 +224,7 @@ fn the_menu_lists_and_runs_what_you_can_do() {
 #[test]
 fn status_bar_hints_follow_the_context() {
     let mut state = with_repo();
-    let hints = |state: &State| Vec::from_iter(state.key_hints().into_iter().map(|(_, w)| w));
+    let hints = |state: &State| Vec::from_iter(state.key_hints().into_iter().map(|(_, _, w)| w));
     assert_eq!(hints(&state)[..2], ["menu", "open"]);
     assert!(hints(&state).contains(&"go to file".into()));
     press(&mut state, "2");
@@ -256,7 +256,7 @@ pub(super) type Make = fn() -> State;
 /// A list, a pull request, the diff with each pane focused (the
 /// selection away from the edges so moving can move), and every page
 /// links lead to.
-pub(super) fn screens() -> [(&'static str, Make); 31] {
+pub(super) fn screens() -> [(&'static str, Make); 28] {
     fn moved(mut s: State) -> State {
         press(&mut s, "<Down><Down>");
         s
@@ -320,13 +320,8 @@ pub(super) fn screens() -> [(&'static str, Make); 31] {
         ("advisories", || mid(with_advisories())),
         ("notifications", || mid(with_notifications())),
         ("advisory", || mid(with_advisory())),
-        ("wiki", || mid(with_wiki())),
         ("new issue", || moved(super::create::with_new_issue())),
         ("new pull request", || moved(super::create::with_new_pr())),
-        ("project board", || mid(super::projects::with_project(None))),
-        ("project table", || {
-            mid(super::projects::with_project(Some(2)))
-        }),
         ("code search", || mid(with_search(SearchKind::Code, "q"))),
     ]
 }
@@ -349,8 +344,8 @@ fn no_action_is_silent() {
     assert!(silent.is_empty(), "silent:\n{}", silent.join("\n"));
 }
 
-/// `⇥` walks a pull request's tabs into Files changed and `⇧⇥` walks
-/// back; so do their numbers. They don't wrap around.
+/// `⇥` walks a pull request's tabs into Files changed, past it into Review,
+/// and `⇧⇥` walks back; so do their numbers. They don't wrap around.
 #[test]
 fn tabs_go_into_the_files_and_back() {
     let pairs = [("<Tab><Tab><Tab>", "<S-Tab><S-Tab><S-Tab>"), ("4", "1")];
@@ -359,6 +354,17 @@ fn tabs_go_into_the_files_and_back() {
         let start = s.chrome().active;
         press(&mut s, there);
         assert!(matches!(s.screen(), Screen::Diff(_)), "{there}");
+        // Tab from Files changed advances into Review (tab 5).
+        press(&mut s, "<Tab>");
+        assert!(
+            matches!(s.screen(), Screen::Page(_)) && s.chrome().active == Some(4),
+            "Tab past Files changed opens Review"
+        );
+        press(&mut s, "<S-Tab>");
+        assert!(
+            matches!(s.screen(), Screen::Diff(_)),
+            "S-Tab returns to Files changed"
+        );
         press(&mut s, back);
         assert!(matches!(s.screen(), Screen::Page(_)), "{back}");
         assert_eq!(s.chrome().active, start, "{back}");

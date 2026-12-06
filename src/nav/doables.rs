@@ -68,10 +68,6 @@ pub(super) const DIFF_DOABLES: &[(&str, &[(Action, &str)])] = {
                 (A::SearchWord, ""),
                 (A::WordNext, ""),
                 (A::WordPrev, ""),
-                (A::Symbols, ""),
-                (A::Definition, ""),
-                (A::RepoSymbols, ""),
-                (A::References, ""),
                 (A::FindFile, ""),
                 (A::SwitchPane, ""),
                 (A::Fold, ""),
@@ -178,7 +174,6 @@ impl State {
         for (action, label) in [
             (Action::GoHome, "Home"),
             (Action::Notifications, "Notifications"),
-            (Action::Explore, "Explore: new repositories and topics"),
             (Action::Refresh, "Refresh"),
             (Action::CommandPalette, "Command palette"),
         ] {
@@ -294,8 +289,7 @@ impl State {
         if let Route::Search(search::Notifications { query }) = route {
             out.push(toggle(query, "unread/read"));
         }
-        // A word cursor moves along a line of code; in a file, code
-        // navigation goes from a name to its definition and references.
+        // A word cursor moves along a line of code.
         if file || job {
             let no_word = p.word_cursor().is_none();
             let word = |action: Action| {
@@ -303,12 +297,6 @@ impl State {
                 row.unavailable_if(no_word, "no line of code is selected")
             };
             out.extend([Action::WordNext, Action::WordPrev, Action::SearchWord].map(word));
-            if file {
-                out.push(here(Action::Symbols, "Symbols in this file", ""));
-                out.push(word(Action::Definition));
-                out.push(here(Action::RepoSymbols, "Symbols in the repository", ""));
-                out.push(word(Action::References));
-            }
         }
         if let Some(query) = &list {
             // Open, closed and sorting are issues', pull requests' and
@@ -322,9 +310,7 @@ impl State {
             out.push(here(Action::FindFile, "Go to file", "go to file"));
             if matches!(
                 route,
-                Route::Code(code::Repo(_))
-                    | Route::Code(code::Tree { .. })
-                    | Route::Code(code::Blob { .. })
+                Route::Code(code::Repo(_) | code::Tree { .. } | code::Blob { .. })
             ) {
                 out.push(here(Action::Branch, "Switch branches or tags", "branch"));
                 let starred = self.overview(repo).is_some_and(|o| o.starred);
@@ -371,10 +357,25 @@ impl State {
         availability_in(&self.doables(), action)
     }
 
-    /// The status bar's key hints: what they do is mostly written in, so
-    /// the rebuild each frame copies none.
-    pub fn key_hints(&self) -> Vec<(String, Cow<'static, str>)> {
-        let pair = |keys: &str, what: &'static str| (keys.to_owned(), what.into());
+    /// The status bar as it is now: what's drawn, and what a click hits.
+    pub fn status_bar(&self, now: u64) -> crate::ui::bars::StatusBar<'_> {
+        crate::ui::bars::StatusBar {
+            ctx: self.ctx(now),
+            view: self.screen().diff().map(|d| d.prefs.label()),
+            busy: self.busy(),
+            spinner: crate::state::SPINNER
+                .get(self.spinner % crate::state::SPINNER.len())
+                .unwrap_or(&""),
+            notice: self.notices.shown(),
+            rate_limit: (self.rate_limits.tightest()).map(|(_, b)| ("API", b.remaining, b.limit)),
+            hints: self.key_hints(),
+        }
+    }
+
+    /// The status bar's key hints, each with what a click on it runs: what
+    /// they do is mostly written in, so the rebuild each frame copies none.
+    pub fn key_hints(&self) -> Vec<crate::ui::bars::Hint> {
+        let pair = |keys: &str, what: &'static str| (None, keys.to_owned(), what.into());
         match &self.overlay {
             Some(Overlay::Search(sb)) => {
                 let enter = match self.route() {
@@ -399,7 +400,7 @@ impl State {
                     pair("↵", "run"),
                     pair("↑↓", "choose"),
                     pair("key", "run it"),
-                    (self.first_key(Action::Search), "filter".into()),
+                    (None, self.first_key(Action::Search), "filter".into()),
                     pair("esc", "close"),
                 ];
             }
@@ -413,7 +414,6 @@ impl State {
                     Kind::Form(pick) if pick.several() => "pick or unpick",
                     Kind::Edit(_)
                     | Kind::Form(_)
-                    | Kind::Project(_)
                     | Kind::Alert(_)
                     | Kind::Watch(_)
                     | Kind::Status(_)
@@ -423,13 +423,8 @@ impl State {
                     | Kind::Upload(_)
                     | Kind::Description(_)
                     | Kind::FileName(..)
-                    | Kind::Site(_)
-                    | Kind::Housekeeping(_)
                     | Kind::Workflows(_)
-                    | Kind::Manage(_)
-                    | Kind::Settings(_)
-                    | Kind::Org(_) => "choose",
-                    Kind::Code { .. } => "go there",
+                    | Kind::Manage(_) => "choose",
                     Kind::Messages(_) => "copy",
                     Kind::Commands
                     | Kind::Files { .. }
@@ -445,7 +440,11 @@ impl State {
         // The menu first: everything else is in it, so it must never be
         // the hint a narrow terminal drops. Then what fits the thing under
         // the cursor, then the screen's usual verbs.
-        let menu = (self.first_key(Action::Menu), "menu".into());
+        let menu = (
+            Some(Action::Menu),
+            self.first_key(Action::Menu),
+            "menu".into(),
+        );
         let focused = self.focus_hints();
         // The file tree's keys are all its own.
         let tree = self.contexts().first() == Some(&crate::keymap::Context::Tree);
@@ -465,31 +464,38 @@ impl State {
                     Action::NextHunk => pair(Action::NextHunk, Action::PrevHunk),
                     Action::NextFile => pair(Action::NextFile, Action::PrevFile),
                     Action::NextSection => pair(Action::NextSection, Action::PrevSection),
-                    Action::NextColumn => pair(Action::PrevColumn, Action::NextColumn),
                     Action::SearchNext => pair(Action::SearchNext, Action::SearchPrev),
                     action => self.key_here(action),
                 };
-                Some((key?, what))
+                Some((Some(action), key?, what))
             })
-            .take(7);
+            .take(14);
         std::iter::once(menu).chain(hints).collect()
     }
 
-    /// Verbs for what's under the diff's cursor (a thread, a draft) and for
-    /// a review in progress, most useful first.
+    /// Verbs for what's under the diff's cursor (a thread, a draft), active
+    /// view toggles, and a review in progress, most useful first.
     pub(super) fn focus_hints(&self) -> Vec<(Action, Cow<'static, str>)> {
         let Screen::Diff(screen) = self.screen() else { return Vec::new() };
         let Some(diff) = self.diffs.get(&screen.of) else { return Vec::new() };
-        let mut out = Vec::new();
-        // The file tree has its own keys.
-        if screen.focus == Pane::Tree && screen.prefs.tree_visible {
-            return vec![
-                (Action::Open, "show file".into()),
-                (Action::Fold, "fold".into()),
-                (Action::Unfold, "unfold".into()),
-                (Action::SwitchPane, "to the diff".into()),
+        let prefs = screen.prefs;
+        // How the view is shown is a key away, and says which way it'd go.
+        let toggles = (prefs.toggles(diff.doc.opts().split)).map(|(a, what)| (a, what.into()));
+        let hint = |action, what: &'static str| (action, what.into());
+        // The file tree has its own keys, plus the view's and the tabs'.
+        if screen.focus == Pane::Tree && prefs.tree_visible {
+            let own = [
+                hint(Action::Open, "show file"),
+                hint(Action::SwitchPane, "diff"),
             ];
+            let rest = [
+                hint(Action::ToggleViewed, "viewed"),
+                hint(Action::Fold, "fold"),
+                hint(Action::NextTab, "tabs"),
+            ];
+            return own.into_iter().chain(toggles).chain(rest).collect();
         }
+        let mut out = Vec::new();
         let here = diff
             .doc
             .annotation_under(screen.cursor, screen.half)
@@ -531,6 +537,10 @@ impl State {
                 format!("submit ({pending} pending)").into(),
             ));
         }
+        out.extend(toggles);
+        if prefs.tree_visible {
+            out.push(hint(Action::SwitchPane, "tree"));
+        }
         out
     }
 
@@ -563,8 +573,6 @@ pub(super) fn describe(link: &Link) -> Cow<'static, str> {
         Link::Artifact { .. } => "Save the artifact".into(),
         Link::Asset(_) => "Save the asset".into(),
         Link::Review(link) => crate::talk::describe(link).into(),
-        Link::Setting(link) => crate::settings::describe(link).into(),
-        Link::Queued(_) => "Open the page it was written on".into(),
     }
 }
 

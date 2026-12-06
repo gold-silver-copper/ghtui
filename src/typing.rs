@@ -35,8 +35,9 @@ pub fn on_paste(state: &mut State, text: &str) -> Cmds {
     };
     match &mut state.overlay {
         Some(Overlay::Compose(c)) => {
-            if !c.sent.sending {
-                (c.discard_armed, c.sent.error) = (None, None);
+            if !c.sent.sending() {
+                c.discard_armed = None;
+                c.sent.clear();
                 c.input.insert_str(&text);
                 // A file dropped on the terminal pastes its path.
                 if dropped_file(&text) {
@@ -45,8 +46,9 @@ pub fn on_paste(state: &mut State, text: &str) -> Cmds {
             }
         }
         Some(Overlay::Submit(d)) => {
-            if !d.sent.sending {
-                (d.discard_armed, d.sent.error) = (None, None);
+            if !d.sent.sending() {
+                d.discard_armed = None;
+                d.sent.clear();
                 d.input.insert_str(&text);
             }
         }

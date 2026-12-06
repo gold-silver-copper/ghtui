@@ -1,0 +1,27 @@
+query ($owner: String!, $name: String!, $expression: String!, $path: String, $after: String) {
+  repository(owner: $owner, name: $name) {
+    object(expression: $expression) {
+      __typename
+      ... on Commit {
+        history(first: 30, after: $after, path: $path) {
+          totalCount
+          pageInfo {
+            hasNextPage
+            endCursor
+          }
+          nodes {
+            oid
+            message
+            committedDate
+            author {
+              name
+              user {
+                login
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

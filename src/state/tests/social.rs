@@ -34,13 +34,11 @@ fn a_person_is_followed_and_the_profile_follows() {
     says(&s, "Following @octocat");
     assert!(fixtures::asks(&cmds, &octocat()), "{cmds:?}");
     fetched(&mut s, octocat(), Data::from(fixtures::profile()));
-    assert!(s.following.is_some(), "GitHub doesn't show it yet");
     let followed = Profile {
         followed: Some(true),
         ..fixtures::profile()
     };
     fetched(&mut s, octocat(), Data::from(followed));
-    assert!(s.following.is_none());
     assert!(page_text(&s).contains("Following"));
 }
 
@@ -97,7 +95,6 @@ fn your_status_is_set_busy_and_followed() {
     assert_eq!(cmds, [fixtures::start(set.clone())]);
     fixtures::done(&mut s, set, Ok(()));
     says(&s, "Status set");
-    assert!(s.following.is_some());
     let shown = Profile {
         status: Some(UserStatus {
             emoji: Some(":octopus:".into()),
@@ -108,7 +105,6 @@ fn your_status_is_set_busy_and_followed() {
         ..fixtures::profile()
     };
     fetched(&mut s, octocat(), Data::from(shown));
-    assert!(s.following.is_none(), "its emoji is GitHub's to write");
     assert!(page_text(&s).contains("Busy · clears in 30m"));
 }
 

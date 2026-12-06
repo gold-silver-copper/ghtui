@@ -2,11 +2,12 @@
 //! discussion's thread, and a repository's watch settings. GitHub calls
 //! all of them subscribables, with one mutation for them all.
 
-use crate::api::change::mutations;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
 use crate::api::client::{ApiError, GitHub};
 use crate::api::model::{NodeId, RepoId};
-use crate::api::queries::{NumberVariables, NumberVariablesFields, fragments};
-use crate::schema::schema;
+use crate::api::raw;
 
 /// What a subscription is to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -36,7 +37,8 @@ impl std::fmt::Display for Watched {
 }
 
 /// Whether you're notified, as GitHub says it.
-#[derive(cynic::Enum, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum SubscriptionState {
     /// Never notified.
     Ignored,
@@ -61,46 +63,34 @@ pub struct Subscription {
 impl GitHub {
     /// Your subscription to `of`.
     pub async fn subscription(&self, of: &Watched) -> Result<Subscription, ApiError> {
-        use cynic::QueryBuilder;
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            id: NodeId,
+            viewer_subscription: Option<SubscriptionState>,
+            viewer_can_subscribe: bool,
+        }
         let subject = of.to_string();
         let repo = of.repo();
-        let number = match of {
-            Watched::Repo(_) => 0,
-            Watched::Thread(_, n) | Watched::Discussion(_, n) => {
-                i32::try_from(*n).map_err(|_| ApiError::NotFound(subject.clone()))?
-            }
+        let (query, vars, pointer) = match of {
+            Watched::Repo(_) => (raw::WATCH_REPO, json!(repo), "/repository"),
+            Watched::Thread(_, n) => (
+                raw::WATCH_THREAD,
+                json!({ "owner": repo.owner, "name": repo.name, "number": n }),
+                "/repository/issueOrPullRequest",
+            ),
+            Watched::Discussion(_, n) => (
+                raw::WATCH_DISCUSSION,
+                json!({ "owner": repo.owner, "name": repo.name, "number": n }),
+                "/repository/discussion",
+            ),
         };
-        let vars = NumberVariables {
-            owner: repo.owner.to_string(),
-            name: repo.name.to_string(),
-            number,
-        };
-        match of {
-            Watched::Repo(_) => {
-                let op = RepoWatchQuery::build(RepoNameVariables {
-                    owner: vars.owner,
-                    name: vars.name,
-                });
-                self.find(op, subject, |q| q.repository.map(|r| r.watch.into()))
-                    .await
-            }
-            Watched::Thread(..) => {
-                let op = ThreadWatchQuery::build(vars);
-                self.find(op, subject, |q| {
-                    match q.repository?.issue_or_pull_request? {
-                        ThreadWatchOf::Issue(w) => Some(w.into()),
-                        ThreadWatchOf::PullRequest(w) => Some(w.into()),
-                        ThreadWatchOf::Other => None,
-                    }
-                })
-                .await
-            }
-            Watched::Discussion(..) => {
-                let op = DiscussionWatchQuery::build(vars);
-                let pick = |q: DiscussionWatchQuery| Some(q.repository?.discussion?.into());
-                self.find(op, subject, pick).await
-            }
-        }
+        let w: Wire = self.graphql_json(query, vars, subject, pointer).await?;
+        Ok(Subscription {
+            id: w.id,
+            state: w.viewer_subscription,
+            can: w.viewer_can_subscribe,
+        })
     }
 
     /// Sets your subscription to `of` (the subscribable `id`). A
@@ -122,95 +112,13 @@ impl GitHub {
                 SubscriptionState::Subscribed => (true, false),
                 SubscriptionState::Ignored => (false, true),
             };
-            let body = serde_json::json!({ "subscribed": subscribed, "ignored": ignored });
+            let body = json!({ "subscribed": subscribed, "ignored": ignored });
             return self.rest_write(http::Method::PUT, &path, Some(&body)).await;
         }
-        let vars = SubscribeVariables {
-            id: id.gql(),
-            state,
-        };
-        self.run::<UpdateSubscription, _>(vars).await
+        self.mutate_json(
+            raw::UPDATE_SUBSCRIPTION,
+            json!({ "id": id, "state": state }),
+        )
+        .await
     }
-}
-
-/// What a subscribable says of you.
-macro_rules! watch_fragments {
-    ($($name:ident = $graphql:literal),* $(,)?) => {$(
-        #[derive(cynic::QueryFragment, Debug)]
-        #[cynic(graphql_type = $graphql)]
-        pub struct $name {
-            pub id: cynic::Id,
-            pub viewer_subscription: Option<SubscriptionState>,
-            pub viewer_can_subscribe: bool,
-        }
-
-        impl From<$name> for Subscription {
-            fn from(w: $name) -> Self {
-                Subscription {
-                    id: w.id.into(),
-                    state: w.viewer_subscription,
-                    can: w.viewer_can_subscribe,
-                }
-            }
-        }
-    )*};
-}
-
-watch_fragments!(
-    RepoWatch = "Repository",
-    IssueWatch = "Issue",
-    PrWatch = "PullRequest",
-    DiscussionWatch = "Discussion",
-);
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct RepoNameVariables {
-    pub owner: String,
-    pub name: String,
-}
-
-fragments! {
-    root "Query" repository(owner, name);
-    RepoWatchQuery("RepoNameVariables") => RepoWatchRepo,
-    ThreadWatchQuery("NumberVariables") => ThreadWatchRepo,
-    DiscussionWatchQuery("NumberVariables") => DiscussionWatchRepo,
-}
-fragments! {
-    root "Repository" issue_or_pull_request(number);
-    ThreadWatchRepo("NumberVariables") => ThreadWatchOf,
-}
-fragments! {
-    root "Repository" discussion(number);
-    DiscussionWatchRepo("NumberVariables") => DiscussionWatch,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Repository")]
-pub struct RepoWatchRepo {
-    #[cynic(spread)]
-    pub watch: RepoWatch,
-}
-
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "IssueOrPullRequest")]
-pub enum ThreadWatchOf {
-    Issue(IssueWatch),
-    PullRequest(PrWatch),
-    #[cynic(fallback)]
-    Other,
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct SubscribeVariables {
-    pub id: cynic::Id,
-    pub state: SubscriptionState,
-}
-
-fragments! {
-    client_mutation_id: Option<String>;
-    SubscribePayload = "UpdateSubscriptionPayload",
-}
-
-mutations! {
-    UpdateSubscription("SubscribeVariables") update_subscription: SubscribePayload { subscribableId: $id, state: $state }
 }

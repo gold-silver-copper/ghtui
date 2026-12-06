@@ -127,9 +127,7 @@ pub fn alerts(
     }
     if let Some(off) = &l.off {
         let text = format!("{off}.");
-        page.box_top(title, Vec::new());
-        empty_row(page, &text);
-        page.box_bottom();
+        page.boxed(title, Vec::new(), |page| empty_row(page, &text));
         return;
     }
     let empty = match state {
@@ -204,50 +202,50 @@ pub fn alert(page: &mut Page, repo: &RepoId, a: &Alert, cx: PageCtx<'_>) {
 
 fn dependency(page: &mut Page, repo: &RepoId, d: &crate::api::security::Dependency) {
     let title = vec![strong(format!("{} ({})", d.package, d.ecosystem))];
-    page.box_top(title, Vec::new());
-    let facts = affected(d.vulnerable.as_ref(), d.patched.as_deref());
-    body(page, vec![Seg::new(facts, Role::Body)]);
-    let mut where_ = Vec::new();
-    if !d.manifest.is_empty() {
-        let target = url::blob(repo, "HEAD", &d.manifest);
-        where_.push(link_seg(page, d.manifest.clone(), target, Role::Link));
-    }
-    let about: Vec<&str> = [d.scope.as_deref(), d.relationship.as_deref()]
-        .into_iter()
-        .flatten()
-        .collect();
-    if !about.is_empty() {
-        where_.push(meta(format!(" · {}", about.join(", "))));
-    }
-    if !where_.is_empty() {
-        body(page, where_);
-    }
-    match &d.update {
-        Some(Update::Pr {
-            number,
-            title,
-            state,
-        }) => {
-            let pr = PrRef {
-                repo: repo.clone(),
-                number: *number,
-            };
-            let state = state.to_lowercase();
-            let (text, pr) = (format!("#{number} {title}"), url::pull(&pr));
-            let link = link_seg(page, text, pr, Role::Link);
-            let state = meta(format!(" · {state}"));
-            body(page, vec![meta("Dependabot's pull request "), link, state]);
+    page.boxed(title, Vec::new(), |page| {
+        let facts = affected(d.vulnerable.as_ref(), d.patched.as_deref());
+        body(page, vec![Seg::new(facts, Role::Body)]);
+        let mut where_ = Vec::new();
+        if !d.manifest.is_empty() {
+            let target = url::blob(repo, "HEAD", &d.manifest);
+            where_.push(link_seg(page, d.manifest.clone(), target, Role::Link));
         }
-        Some(Update::Failed { title, body: why }) => {
-            let why_not = format!("Dependabot couldn't open a pull request: {title}");
-            body(page, vec![meta(why_not)]);
-            if let Some(first) = why.lines().find(|l| !l.trim().is_empty()) {
-                body(page, vec![meta(first.trim().to_owned())]);
+        let about: Vec<&str> = [d.scope.as_deref(), d.relationship.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        if !about.is_empty() {
+            where_.push(meta(format!(" · {}", about.join(", "))));
+        }
+        if !where_.is_empty() {
+            body(page, where_);
+        }
+        match &d.update {
+            Some(Update::Pr {
+                number,
+                title,
+                state,
+            }) => {
+                let pr = PrRef {
+                    repo: repo.clone(),
+                    number: *number,
+                };
+                let state = state.to_lowercase();
+                let (text, pr) = (format!("#{number} {title}"), url::pull(&pr));
+                let link = link_seg(page, text, pr, Role::Link);
+                let state = meta(format!(" · {state}"));
+                body(page, vec![meta("Dependabot's pull request "), link, state]);
             }
+            Some(Update::Failed { title, body: why }) => {
+                let why_not = format!("Dependabot couldn't open a pull request: {title}");
+                body(page, vec![meta(why_not)]);
+                if let Some(first) = why.lines().find(|l| !l.trim().is_empty()) {
+                    body(page, vec![meta(first.trim().to_owned())]);
+                }
+            }
+            None => {}
         }
-        None => {}
-    }
-    page.box_bottom();
+    });
     page.blank();
     let advisory = format!("{}/advisories/{}", url::base(), d.ghsa);
     let mut ids = vec![link_seg(page, &d.ghsa, advisory, Role::Link)];
@@ -270,28 +268,28 @@ fn code(page: &mut Page, repo: &RepoId, c: &crate::api::security::CodeAlert) {
     if !c.tool.is_empty() {
         title.push(meta(format!("  {}", c.tool)));
     }
-    page.box_top(title, Vec::new());
-    if !c.message.is_empty() {
-        page.box_line(vec![Seg::new(c.message.clone(), Role::Body)], Vec::new(), 0);
-    }
-    match (&c.path, c.lines, &c.commit) {
-        (Some(path), Some(lines), Some(at)) => {
-            let mut segs = vec![file_link(page, repo, path, lines, at)];
-            let on = c
-                .git_ref
-                .as_deref()
-                .map(|r| r.strip_prefix("refs/heads/").unwrap_or(r))
-                .map_or_else(String::new, |r| format!(" on {r}"));
-            segs.push(meta(format!("{on} at {}", short_sha(at))));
-            body(page, segs);
+    page.boxed(title, Vec::new(), |page| {
+        if !c.message.is_empty() {
+            page.box_line(vec![Seg::new(c.message.clone(), Role::Body)], Vec::new(), 0);
         }
-        (Some(path), ..) => body(page, vec![meta(path.clone())]),
-        _ => {}
-    }
-    if !c.tags.is_empty() {
-        body(page, vec![meta(c.tags.join(" · "))]);
-    }
-    page.box_bottom();
+        match (&c.path, c.lines, &c.commit) {
+            (Some(path), Some(lines), Some(at)) => {
+                let mut segs = vec![file_link(page, repo, path, lines, at)];
+                let on = c
+                    .git_ref
+                    .as_deref()
+                    .map(|r| r.strip_prefix("refs/heads/").unwrap_or(r))
+                    .map_or_else(String::new, |r| format!(" on {r}"));
+                segs.push(meta(format!("{on} at {}", short_sha(at))));
+                body(page, segs);
+            }
+            (Some(path), ..) => body(page, vec![meta(path.clone())]),
+            _ => {}
+        }
+        if !c.tags.is_empty() {
+            body(page, vec![meta(c.tags.join(" · "))]);
+        }
+    });
     if !c.rule_description.is_empty() {
         page.blank();
         say(page, c.rule_description.clone(), Role::Body);
@@ -309,39 +307,39 @@ fn secret(page: &mut Page, repo: &RepoId, s: &crate::api::security::SecretAlert)
         Some("inactive") => vec![chip("Inactive", Bg::SecondaryContainer)],
         _ => Vec::new(),
     };
-    page.box_top(title, right);
-    let mut facts = Vec::new();
-    if s.publicly_leaked {
-        facts.push("Publicly leaked".to_owned());
-    }
-    if let Some(by) = &s.bypassed_by {
-        facts.push(format!("Pushed past push protection by @{by}"));
-    }
-    if !facts.is_empty() {
-        body(page, vec![meta(facts.join(" · "))]);
-    }
-    if s.locations.is_empty() {
-        empty_row(page, "No locations listed.");
-    }
-    for l in &s.locations {
-        match l {
-            SecretLocation::File {
-                path,
-                lines,
-                commit,
-            } => {
-                let segs = vec![
-                    file_link(page, repo, path, *lines, commit),
-                    meta(format!(" at {}", short_sha(commit))),
-                ];
-                body(page, segs);
-            }
-            SecretLocation::Other(what) => {
-                body(page, vec![meta(format!("Found in: {what}"))]);
+    page.boxed(title, right, |page| {
+        let mut facts = Vec::new();
+        if s.publicly_leaked {
+            facts.push("Publicly leaked".to_owned());
+        }
+        if let Some(by) = &s.bypassed_by {
+            facts.push(format!("Pushed past push protection by @{by}"));
+        }
+        if !facts.is_empty() {
+            body(page, vec![meta(facts.join(" · "))]);
+        }
+        if s.locations.is_empty() {
+            empty_row(page, "No locations listed.");
+        }
+        for l in &s.locations {
+            match l {
+                SecretLocation::File {
+                    path,
+                    lines,
+                    commit,
+                } => {
+                    let segs = vec![
+                        file_link(page, repo, path, *lines, commit),
+                        meta(format!(" at {}", short_sha(commit))),
+                    ];
+                    body(page, segs);
+                }
+                SecretLocation::Other(what) => {
+                    body(page, vec![meta(format!("Found in: {what}"))]);
+                }
             }
         }
-    }
-    page.box_bottom();
+    });
     page.blank();
     let note = "The secret itself isn't shown: revoke it where it was issued, then close the alert as revoked.";
     say(page, note, Role::Meta);

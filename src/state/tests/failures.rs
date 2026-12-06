@@ -95,22 +95,9 @@ fn every_route_says_why_when_its_needs_fail() {
         "https://github.com/o/r/branches",
         "https://github.com/o/r/milestones",
         "https://github.com/o/r/milestone/1",
-        "https://github.com/o/r/labels",
-        "https://github.com/o/r/fork",
-        "https://github.com/new",
-        "https://github.com/o/r/milestones/new",
-        "https://github.com/o/r/milestones/1/edit",
-        "https://github.com/o/r/edit/main/README.md",
         "https://github.com/o/r/compare/a...b",
-        "https://github.com/o/r/wiki",
         "https://github.com/o/r/security/advisories",
         "https://github.com/o/r/security/advisories/GHSA-2222-3333-4444",
-        "https://github.com/o/r/settings",
-        "https://github.com/o/r/settings/branches",
-        "https://github.com/o/r/settings/access",
-        "https://github.com/o/r/settings/hooks",
-        "https://github.com/o/r/settings/hooks/11",
-        "https://github.com/o/r/settings/keys",
         "https://github.com/orgs/o/teams",
         "https://github.com/orgs/o/teams/t",
         "https://gist.github.com/o/0123456789abcdef0123",
@@ -128,10 +115,6 @@ fn every_route_says_why_when_its_needs_fail() {
         "https://github.com/o",
         "https://github.com/o?tab=followers",
         "https://github.com/o?tab=repositories",
-        "https://github.com/orgs/o/projects",
-        "https://github.com/o/r/projects",
-        "https://github.com/orgs/o/projects/1",
-        "https://github.com/orgs/o/projects/1/views/2?pane=issue&itemId=1003",
     ];
     for url in urls {
         let crate::route::Target::Page(route) = crate::route::Dest::from_url(url).target else {
@@ -173,10 +156,8 @@ fn decoration(route: &Route, need: &DataKey) -> bool {
         || matches!(
             (route, need),
             // What you may change, said when you try to.
-            (
-                _,
-                K::LastCommits(..) | K::Clone(_) | K::OrgAccess(_) | K::Invitations
-            ) | (Route::Code(code::CommitChecks { .. }), K::Commit(..))
+            (_, K::LastCommits(..) | K::Clone(_))
+                | (Route::Code(code::CommitChecks { .. }), K::Commit(..))
                 | (
                     Route::Pulls(pulls::Pr {
                         tab: PrTab::Checks,

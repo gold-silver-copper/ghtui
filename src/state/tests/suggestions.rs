@@ -132,7 +132,7 @@ fn suggestions_are_batched_and_committed_together() {
     // GitHub refuses: the question says why, and the batch stays.
     fixtures::done(&mut s, job, Err(fixtures::failure("src/point.rs changed")));
     assert_eq!(
-        overlay!(s, Ask).sent.error.as_deref(),
+        overlay!(s, Ask).sent.error(),
         Some("Not committed: src/point.rs changed")
     );
 }

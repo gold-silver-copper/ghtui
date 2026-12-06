@@ -36,7 +36,6 @@ pub mod api;
 pub mod diff;
 pub mod git;
 pub mod host;
-pub mod schema;
 pub mod store;
 pub mod theme;
 pub mod ui;
@@ -45,14 +44,9 @@ mod act;
 mod browse;
 mod chrome;
 mod clone;
-mod code_index;
-mod code_nav;
 mod codeowners;
 mod compose;
 mod config;
-mod conflicts;
-#[cfg(test)]
-mod crawl;
 mod create;
 mod data;
 mod diff_job;
@@ -62,22 +56,15 @@ mod edit;
 mod features;
 #[cfg(test)]
 mod fixtures;
-mod follow;
 mod forms;
 mod gist;
 mod home;
-mod housekeeping;
-mod invited;
 mod join;
 mod keymap;
-mod live;
 mod manage;
 mod nav;
 mod notice;
-mod offline;
-mod org;
 mod picker;
-mod projects;
 mod release;
 mod review;
 pub mod route;
@@ -85,10 +72,7 @@ mod runtime;
 mod security;
 #[cfg(test)]
 mod sequence_tests;
-mod settings;
-mod site;
 mod social;
-mod source;
 mod state;
 mod suggest;
 mod tabs;
@@ -96,7 +80,6 @@ mod talk;
 mod typing;
 mod view;
 mod watch;
-pub mod wiki;
 mod work;
 mod workflows;
 mod yaml;
@@ -126,6 +109,16 @@ pub(crate) fn lock<T: ?Sized>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGu
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Each of `items` once, where it first comes.
+pub(crate) fn unique<T: PartialEq>(items: impl IntoIterator<Item = T>) -> Vec<T> {
+    items.into_iter().fold(Vec::new(), |mut seen, item| {
+        if !seen.contains(&item) {
+            seen.push(item);
+        }
+        seen
+    })
 }
 
 /// A number this run hasn't given out before, never 0: for IDs and
@@ -249,7 +242,6 @@ async fn run(started: Instant) -> Result<()> {
     let size = crossterm::terminal::size().unwrap_or((80, 24));
     let mut state = State::new(theme, icons, keymap, size);
     state.density = config.ui.density;
-    state.offline.limits = config.offline;
     // Whose pages these are is known before GitHub answers (if it can).
     state.viewer = gh.store().account().login();
     if let Err(err) = &reviews {

@@ -37,33 +37,41 @@ pub(super) fn commit_rows(
         }
         (rest, _) => rest,
     };
-    let mut current_day = String::new();
-    for c in commits.rows() {
-        let date = day(&c.date);
-        if date == current_day {
-            page.box_rule();
-        } else {
-            if !current_day.is_empty() {
-                page.box_bottom();
-            }
-            page.box_top(vec![meta(format!("◷ Commits on {date}"))], Vec::new());
-            current_day = date;
-        }
-        let commit = match pr {
-            Some(pr) => url::pull_tab(pr, &format!("commits/{}", c.oid)),
-            None => url::commit(repo, &c.oid),
-        };
-        item(page, commit, |page, link| {
-            let sha = vec![Seg::new(short_sha(&c.oid), Role::Code)];
-            link_line(page, c.headline.clone(), Role::Strong, link, sha);
-            let who = c.author.name();
-            let committed = format!("{who} committed {}", time::ago_iso(&c.date, now));
-            body(page, vec![meta(committed)]);
-        });
-    }
-    if !current_day.is_empty() {
-        rest_row(page, commits.rows().len(), rest);
-        page.box_bottom();
+    let groups: Vec<_> = commits
+        .rows()
+        .chunk_by(|a, b| day(&a.date) == day(&b.date))
+        .collect();
+    let last = groups.len().saturating_sub(1);
+    let mut rest = Some(rest);
+    for (g, group) in groups.into_iter().enumerate() {
+        let date = group.first().map(|c| day(&c.date)).unwrap_or_default();
+        page.boxed(
+            vec![meta(format!("◷ Commits on {date}"))],
+            Vec::new(),
+            |page| {
+                for (i, c) in group.iter().enumerate() {
+                    if i > 0 {
+                        page.box_rule();
+                    }
+                    let commit = match pr {
+                        Some(pr) => url::pull_tab(pr, &format!("commits/{}", c.oid)),
+                        None => url::commit(repo, &c.oid),
+                    };
+                    item(page, commit, |page, link| {
+                        let sha = vec![Seg::new(short_sha(&c.oid), Role::Code)];
+                        link_line(page, c.headline.clone(), Role::Strong, link, sha);
+                        let who = c.author.name();
+                        let committed = format!("{who} committed {}", time::ago_iso(&c.date, now));
+                        body(page, vec![meta(committed)]);
+                    });
+                }
+                if g == last
+                    && let Some(rest) = rest.take()
+                {
+                    rest_row(page, commits.rows().len(), rest);
+                }
+            },
+        );
     }
 }
 
@@ -158,15 +166,15 @@ pub fn commit(page: &mut Page, repo: &RepoId, d: &CommitDetail, files: &str, now
     }
     page.wrapped(ids, 0, Frame::None);
     page.blank();
-    page.box_top(vec![meta("± Files changed")], Vec::new());
-    item(page, files, |page, link| {
-        let what = match d.changed_files {
-            Some(n) => plural(n, "file"),
-            None => "Files".to_owned(),
-        };
-        let mut segs = vec![Seg::linked(what, Role::Link, link), space()];
-        segs.extend(changes(d.additions, d.deletions));
-        page.box_line(segs, vec![meta("↵ show the diff")], 0);
+    page.boxed(vec![meta("± Files changed")], Vec::new(), |page| {
+        item(page, files, |page, link| {
+            let what = match d.changed_files {
+                Some(n) => plural(n, "file"),
+                None => "Files".to_owned(),
+            };
+            let mut segs = vec![Seg::linked(what, Role::Link, link), space()];
+            segs.extend(changes(d.additions, d.deletions));
+            page.box_line(segs, vec![meta("↵ show the diff")], 0);
+        });
     });
-    page.box_bottom();
 }

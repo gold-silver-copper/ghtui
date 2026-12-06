@@ -34,14 +34,6 @@ struct Effects {
     /// Review saves go through one writer, in order.
     save_review: mpsc::UnboundedSender<(PrRef, ReviewState)>,
     writer: tokio::task::JoinHandle<()>,
-    /// What git answers in place of GitHub's API.
-    local: Arc<crate::source::Local>,
-    /// Repositories' code indexes.
-    index: Arc<crate::code_index::Indexer>,
-    /// Writes waiting for GitHub, and the repositories kept offline
-    /// ([`crate::offline`]).
-    queue: mpsc::UnboundedSender<crate::offline::queue::Op>,
-    keep: mpsc::UnboundedSender<crate::offline::keep::Op>,
 }
 
 pub async fn run(
@@ -55,18 +47,8 @@ pub async fn run(
 ) -> Result<()> {
     let (tx, rx) = mpsc::unbounded_channel::<Msg>();
     let (save_review, writer) = review_writer(reviews.clone(), &tx);
-    let index = Arc::new(crate::code_index::Indexer::new(git.clone()));
-    let local = crate::source::Local::new(git.clone());
-    follow_reach(&gh, &tx);
-    let queue = crate::offline::queue::start(gh.clone(), tx.clone());
-    let limits = state.offline.limits;
-    let keep = crate::offline::keep::start(gh.clone(), local.clone(), limits, tx.clone());
     let mut effects = Effects {
-        index,
         gh,
-        local,
-        queue,
-        keep,
         git,
         tx,
         jobs: HashMap::new(),
@@ -219,7 +201,7 @@ impl Effects {
     fn run(&mut self, cmd: Cmd) -> Option<(EditPurpose, String)> {
         let replies = panic_replies(&cmd);
         match cmd {
-            Cmd::Api(api) => spawn(api, replies, &self.gh, &self.local, &self.tx),
+            Cmd::Api(api) => spawn(api, replies, &self.gh, &self.git, &self.tx),
             Cmd::Git(git) => self.git(git, replies),
             Cmd::OpenUrl(url) => {
                 spawn_guarded(&self.tx, replies, |tx| async move {
@@ -244,7 +226,6 @@ impl Effects {
                     told(&cx.gh, &tx);
                 });
             }
-            Cmd::Offline(cmd) => self.offline(cmd, replies),
             Cmd::LoadReview(pr) => self.load_review(pr, replies),
             Cmd::SaveReview(pr, review) => {
                 let _ = self.save_review.send((pr, review));
@@ -351,14 +332,6 @@ impl Effects {
                     let _ = tx.send(Msg::Diff(pr.into(), DiffMsg::CommitsListed(result)));
                 });
             }
-            Git::Code(ask) => {
-                let (gh, index) = (self.gh.clone(), self.index.clone());
-                spawn_guarded(&self.tx, replies, |tx| async move {
-                    if let Some(answer) = crate::code_nav::answer(&gh, &index, &ask).await {
-                        let _ = tx.send(Msg::Code(ask, answer));
-                    }
-                });
-            }
             Git::MapOutdated(joined) => {
                 let (pr, job, head, threads) = joined.into_inner();
                 let Some(git) = self.job_git(&DiffOf::Pr(pr.clone())) else { return };
@@ -368,28 +341,6 @@ impl Effects {
                     let msg = DiffMsg::Job(job, JobMsg::Mapped(mapped));
                     let _ = tx.send(Msg::Diff(pr.into(), msg));
                 });
-            }
-        }
-    }
-
-    fn offline(&self, cmd: crate::offline::Cmd, replies: Vec<Msg>) {
-        use crate::offline::{Cmd, Msg as Off};
-        match cmd {
-            Cmd::Probe => {
-                let gh = self.gh.clone();
-                spawn_guarded(&self.tx, replies, |tx| async move {
-                    let back = gh.probe().await;
-                    let _ = tx.send(Msg::Offline(Off::Probed(back)));
-                });
-            }
-            Cmd::Queue(op) => {
-                if self.queue.send(op).is_err() {
-                    let text = "Writes can't be queued (internal error; see the log)";
-                    let _ = self.tx.send(Msg::Notice(Notice::Error(text.into())));
-                }
-            }
-            Cmd::Keep(op) => {
-                let _ = self.keep.send(op);
             }
         }
     }
@@ -421,16 +372,15 @@ fn spawn(
     api: Api,
     replies: Vec<Msg>,
     gh: &GitHub,
-    local: &Arc<crate::source::Local>,
+    git: &GitContext,
     tx: &mpsc::UnboundedSender<Msg>,
 ) {
-    let (gh, local) = (gh.clone(), local.clone());
+    let (gh, git) = (gh.clone(), git.clone());
     spawn_guarded(tx, replies, |tx| async move {
         let msg = match api {
             Api::FetchViewer => Msg::Viewer(gh.viewer_login().await),
             Api::Fetch { key, cached } => {
-                // Nothing on screen yet: the cache's copy, first or (for
-                // what shows it only then) while GitHub can't be reached.
+                // Nothing on screen yet: the cache's copy first.
                 let send_cached = |gh: GitHub, key: DataKey| async {
                     let lookup = key.clone();
                     if let Some(c) = blocking(move || data::load::cached(&gh, &lookup)).await {
@@ -444,21 +394,17 @@ fn spawn(
                 // nothing yet: one showing it already would be built
                 // twice, the first time with less.
                 let early = cached.then_some(&tx);
-                let (result, source) = data::load::load(&gh, &local, &key, None, early).await;
-                if cached && !key.cache_first() && matches!(result, Err(ApiError::Offline(_))) {
-                    send_cached(gh.clone(), key.clone()).await;
-                }
+                let result = data::load::load(&gh, &git, &key, None, early).await;
                 Msg::Fetched {
                     key,
                     result,
                     cached_at: None,
-                    source,
                 }
             }
             Api::FetchMore { key, after } => {
                 let more = Some(after.clone());
-                let (result, source) = data::load::load(&gh, &local, &key, more, None).await;
-                Msg::FetchedMore(key, after, result, source)
+                let result = data::load::load(&gh, &git, &key, more, None).await;
+                Msg::FetchedMore(key, after, result)
             }
             Api::SaveVisits(visits) => {
                 gh.remember(crate::store::VISITS, &visits);
@@ -485,28 +431,6 @@ fn spawn(
                 let result = gh.last_review_commit(&pr, &login).await;
                 Msg::Diff(pr.into(), DiffMsg::LastReview(result))
             }
-            Api::Poll { pr, asks } => {
-                let polls = asks.into_iter().map(|ask| {
-                    let (gh, path) = (&gh, ask.probe.path(&pr));
-                    async move {
-                        let answer = gh.poll(&path, ask.etag.as_deref()).await;
-                        (ask.probe, answer)
-                    }
-                });
-                let answers = futures::future::join_all(polls).await;
-                Msg::Polled(pr, answers)
-            }
-            Api::Watch { what, asks } => {
-                let polls = asks.into_iter().map(|ask| {
-                    let gh = &gh;
-                    async move {
-                        let answer = crate::live::page::ask(gh, &ask).await;
-                        (ask.probe, answer)
-                    }
-                });
-                let answers = futures::future::join_all(polls).await;
-                Msg::Watched(what, answers)
-            }
         };
         let _ = tx.send(msg);
         told(&gh, &tx);
@@ -522,9 +446,6 @@ fn told(gh: &GitHub, tx: &mpsc::UnboundedSender<Msg>) {
         let text = format!("GitHub left some data out: {}", left_out.join("; "));
         let _ = tx.send(Msg::Notice(Notice::Error(text)));
     }
-    for missing in gh.take_missing() {
-        let _ = tx.send(Msg::Notice(Notice::Info(missing)));
-    }
     let doubts = gh.take_doubts();
     if !doubts.is_empty() {
         let text = format!("GitHub's answer doesn't add up: {}", doubts.join("; "));
@@ -535,22 +456,6 @@ fn told(gh: &GitHub, tx: &mpsc::UnboundedSender<Msg>) {
         let text = format!("GitHub rejected the token: {hint}, then restart");
         let _ = tx.send(Msg::Problem(Problem::Auth, rejected.then_some(text)));
     }
-}
-
-/// Tells the page each time GitHub becomes unreachable, or reachable
-/// again, whichever request found out.
-fn follow_reach(gh: &GitHub, tx: &mpsc::UnboundedSender<Msg>) {
-    let mut reach = gh.reach().watch();
-    let tx = tx.clone();
-    tokio::spawn(async move {
-        while reach.changed().await.is_ok() {
-            let since = *reach.borrow_and_update();
-            let msg = crate::offline::Msg::Reach(since);
-            if tx.send(Msg::Offline(msg)).is_err() {
-                return;
-            }
-        }
-    });
 }
 
 /// Spawns the task `start` makes from a sender of its own. If it panics,
@@ -614,7 +519,7 @@ fn panic_replies(cmd: &Cmd) -> Vec<Msg> {
         Cmd::Api(Api::FetchViewer) => Msg::Viewer(api()),
         Cmd::Api(Api::Fetch { key, .. }) => Msg::fetched(key.clone(), api()),
         Cmd::Api(Api::FetchMore { key, after }) => {
-            Msg::FetchedMore(key.clone(), after.clone(), api(), None)
+            Msg::FetchedMore(key.clone(), after.clone(), api())
         }
         Cmd::Api(Api::FetchViewed(pr)) => diff(pr, DiffMsg::ViewedLoaded(Box::new(api()))),
         Cmd::Api(Api::FetchThreads(pr)) => diff(pr, DiffMsg::ThreadsLoaded(api())),
@@ -628,12 +533,6 @@ fn panic_replies(cmd: &Cmd) -> Vec<Msg> {
         Cmd::Work(work) => Msg::Done(work.failed()),
         Cmd::Api(Api::FetchPendingReview(pr)) => diff(pr, DiffMsg::PendingReview(api())),
         Cmd::Api(Api::FetchLastReview { pr, .. }) => diff(pr, DiffMsg::LastReview(api())),
-        Cmd::Git(Git::Code(ask)) => Msg::Code(ask.clone(), Err("ghtui hit a bug".into())),
-        Cmd::Api(Api::Poll { pr, .. }) => Msg::Polled(pr.clone(), Vec::new()),
-        Cmd::Api(Api::Watch { what, .. }) => Msg::Watched(what.clone(), Vec::new()),
-        Cmd::Offline(crate::offline::Cmd::Probe) => {
-            Msg::Offline(crate::offline::Msg::Probed(false))
-        }
         Cmd::Git(Git::LoadDiff { of, job, .. }) => Msg::Diff(
             of.clone(),
             DiffMsg::Job(*job, JobMsg::Failed(Failure::msg("ghtui hit a bug"))),
@@ -655,7 +554,6 @@ fn panic_replies(cmd: &Cmd) -> Vec<Msg> {
         | Cmd::Api(Api::SaveVisits(_))
         | Cmd::Git(Git::Prioritize(..))
         | Cmd::SaveReview(..)
-        | Cmd::Offline(crate::offline::Cmd::Queue(_) | crate::offline::Cmd::Keep(_))
         | Cmd::Edit { .. } => return Vec::new(),
     };
     vec![msg]

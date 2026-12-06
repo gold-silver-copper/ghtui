@@ -62,14 +62,14 @@ pub fn checks(page: &mut Page, checks: Fetched<'_, Checks>, now: u64) {
     }
     groups.sort_by_key(|(g, checks)| (checks.first().map(|c| c.outcome), *g));
     for (group, checks) in groups {
-        page.box_top(vec![meta(group.to_owned())], Vec::new());
-        for (n, check) in checks.into_iter().enumerate() {
-            if n > 0 {
-                page.box_rule();
+        page.boxed(vec![meta(group.to_owned())], Vec::new(), |page| {
+            for (n, check) in checks.into_iter().enumerate() {
+                if n > 0 {
+                    page.box_rule();
+                }
+                check_row(page, check, now);
             }
-            check_row(page, check, now);
-        }
-        page.box_bottom();
+        });
         page.blank();
     }
 }
@@ -471,9 +471,9 @@ pub fn job(
     page.blank();
     if !job.annotations.is_empty() {
         let title = counted("Annotations", &job.annotations);
-        page.box_top(title, Vec::new());
-        annotation_rows(page, &job.annotations, None, 0);
-        page.box_bottom();
+        page.boxed(title, Vec::new(), |page| {
+            annotation_rows(page, &job.annotations, None, 0);
+        });
         page.blank();
     }
     filter_field(page, at.query, at.keys, "search");
@@ -489,159 +489,161 @@ pub fn job(
     };
     let title = vec![strong(format!("Steps  {}", job.steps.len()))];
     let right = vec![meta(format!("{} searches the log", at.keys.filter))];
-    page.box_top(title, right);
-    // GitHub drops an old job's steps; its log may be gone too.
-    if job.steps.is_empty() {
-        let text = match &log {
-            Err(why) => why.clone(),
-            Ok(l) if l.running => RUNNING_LOG.to_owned(),
-            Ok(_) => "GitHub lists no steps for this job: open it on GitHub.".to_owned(),
-        };
-        empty_row(page, &text);
-    }
-    let q = at.query.to_lowercase();
-    // Whether a line, without its escapes or as logged, has the search.
-    let hit = |line: &str| !q.is_empty() && crate::ui::text::has(&line.to_lowercase(), &q);
-    let matches = |line: &str| !q.is_empty() && hit(&strip_escapes(line));
-    // Which steps' logs have the search, each searched once; with a match
-    // anywhere, the search decides where the page opens.
-    let found: Vec<bool> = (lines.iter().flatten())
-        .map(|(_, _, l)| l.iter().any(|t| matches(t)))
-        .collect();
-    let searched = found.contains(&true);
-    // It opens on the step a link points at, else the first that failed;
-    // followed, on the step running, or once it's done, the last that
-    // logged; else the first, so Enter opens it.
-    let has_lines =
-        |n: u32| (lines.iter().flatten()).any(|(s, cut, l)| *s == n && (*cut > 0 || !l.is_empty()));
-    let followed = (at.follows && at.step.is_none() && at.query.is_empty())
-        .then(|| {
-            let running = job
-                .steps
-                .iter()
-                .find(|s| s.outcome == CheckOutcome::Pending && s.started_at.is_some());
-            running.or_else(|| job.steps.iter().rev().find(|s| has_lines(s.number)))
-        })
-        .flatten();
-    let opens = (job.steps.iter())
-        .find(|s| at.step.is_some_and(|(n, _)| n == s.number))
-        .or_else(|| (job.steps.iter()).find(|s| s.outcome == CheckOutcome::Failure))
-        .or(followed)
-        .or(job.steps.first())
-        .map(|s| s.number);
-    let follow = followed.map(|s| s.number).filter(|n| opens == Some(*n));
-    let job_url = format!("{run}/job/{}", job.id);
-    for (n, step) in job.steps.iter().enumerate() {
-        if n > 0 {
-            page.box_rule();
-        }
-        if opens == Some(step.number) {
-            page.selects = Some(page.items.len());
-            // Followed while it runs: the page stays on the step running.
-            if follow == Some(step.number) && lines.is_none() {
-                page.jump = Some(page.lines.len());
-            }
-        }
-        // Each line is a row, as a file's are: `y` copies its link.
-        let step_url = format!("{job_url}#step:{}:", step.number);
-        let mark = match step.outcome {
-            // Queued: not running yet.
-            CheckOutcome::Pending if step.started_at.is_none() => ("○", Role::Meta),
-            outcome => outcome_mark(outcome),
-        };
-        let took = took_by!(step, now);
-        item(page, format!("{step_url}1"), |page, link| {
-            let name = Seg::linked(step.name.clone(), Role::Strong, link);
-            status_row(page, mark, name, took);
-        });
-        let pointed = at.step.map(|(s, _)| s) == Some(step.number);
-        let failed = step.outcome == CheckOutcome::Failure;
-        // Numbered from the step's first line, cut ones included; the
-        // lines are the steps', in order.
-        let (cut, raw) = (lines.as_ref().and_then(|lines| lines.get(n)))
-            .map_or((0, &[][..]), |(_, cut, l)| (*cut, l.as_slice()));
-        let found = found.get(n).is_some_and(|f| *f);
-        let followed = follow == Some(step.number);
-        if !(pointed || failed || found || followed) {
-            continue;
-        }
-        if lines.is_none() {
+    page.boxed(title, right, |page| {
+        // GitHub drops an old job's steps; its log may be gone too.
+        if job.steps.is_empty() {
             let text = match &log {
                 Err(why) => why.clone(),
-                Ok(_) => RUNNING_LOG.to_owned(),
+                Ok(l) if l.running => RUNNING_LOG.to_owned(),
+                Ok(_) => "GitHub lists no steps for this job: open it on GitHub.".to_owned(),
             };
-            body(page, vec![meta(text)]);
-            continue;
+            empty_row(page, &text);
         }
-        // Each shown line without its escapes, numbered from the step's
-        // first line, cut ones included.
-        let shown: Vec<(usize, Cow<'_, str>)> = (raw.iter().enumerate())
-            .map(|(i, l)| (cut + i, strip_escapes(l)))
+        let q = at.query.to_lowercase();
+        // Whether a line, without its escapes or as logged, has the search.
+        let hit = |line: &str| !q.is_empty() && crate::ui::text::has(&line.to_lowercase(), &q);
+        let matches = |line: &str| !q.is_empty() && hit(&strip_escapes(line));
+        // Which steps' logs have the search, each searched once; with a match
+        // anywhere, the search decides where the page opens.
+        let found: Vec<bool> = (lines.iter().flatten())
+            .map(|(_, _, l)| l.iter().any(|t| matches(t)))
             .collect();
-        // Where the page opens: the first search match; else the line a
-        // link points at; else a failed step's first error (or its end).
-        let at_line = |l: u32| shown.iter().position(|(i, _)| i + 1 == l as usize);
-        let first_error = || {
-            let error = (shown.iter()).position(|(_, l)| l.starts_with("##[error]"));
-            error.or(shown.len().checked_sub(1))
+        let searched = found.contains(&true);
+        // It opens on the step a link points at, else the first that failed;
+        // followed, on the step running, or once it's done, the last that
+        // logged; else the first, so Enter opens it.
+        let has_lines = |n: u32| {
+            (lines.iter().flatten()).any(|(s, cut, l)| *s == n && (*cut > 0 || !l.is_empty()))
         };
-        let focus = match at.step {
-            // The first match, found as the lines are drawn.
-            _ if searched => None,
-            Some((_, l)) if pointed => at_line(l),
-            _ if failed => first_error(),
-            // Followed to its end, as `tail -f` leaves it.
-            _ if followed => shown.len().checked_sub(1),
-            _ => None,
-        };
-        let pointed_cut = at
-            .step
-            .map(|(_, l)| l as usize)
-            .filter(|&l| pointed && !searched && l >= 1 && l <= cut);
-        if let Some(l) = pointed_cut {
-            page.jump.get_or_insert(page.lines.len());
-            let text =
-                format!("Line {l} is in the part of the log too long to load: open it on GitHub.");
-            body(page, vec![meta(text)]);
-        }
-        if cut > 0 {
-            let lines = format!("{cut} earlier {}", noun(cut as u64, "line"));
-            let text = if q.is_empty() {
-                format!("… {lines} (all of them on GitHub)")
-            } else {
-                format!("… {lines} weren't loaded, so aren't searched (they're on GitHub)")
-            };
-            body(page, vec![meta(text)]);
-        }
-        let width = shown.last().map_or(1, |(i, _)| (i + 1).to_string().len());
-        for (n, (i, text)) in shown.iter().enumerate() {
-            let matched = hit(text);
-            // The page opens there, with that line selected.
-            if (focus == Some(n) || (searched && matched)) && page.jump.is_none() {
-                page.jump = Some(page.lines.len());
+        let followed = (at.follows && at.step.is_none() && at.query.is_empty())
+            .then(|| {
+                let running = job
+                    .steps
+                    .iter()
+                    .find(|s| s.outcome == CheckOutcome::Pending && s.started_at.is_some());
+                running.or_else(|| job.steps.iter().rev().find(|s| has_lines(s.number)))
+            })
+            .flatten();
+        let opens = (job.steps.iter())
+            .find(|s| at.step.is_some_and(|(n, _)| n == s.number))
+            .or_else(|| (job.steps.iter()).find(|s| s.outcome == CheckOutcome::Failure))
+            .or(followed)
+            .or(job.steps.first())
+            .map(|s| s.number);
+        let follow = followed.map(|s| s.number).filter(|n| opens == Some(*n));
+        let job_url = format!("{run}/job/{}", job.id);
+        for (n, step) in job.steps.iter().enumerate() {
+            if n > 0 {
+                page.box_rule();
+            }
+            if opens == Some(step.number) {
                 page.selects = Some(page.items.len());
+                // Followed while it runs: the page stays on the step running.
+                if follow == Some(step.number) && lines.is_none() {
+                    page.jump = Some(page.lines.len());
+                }
             }
-            if matched {
-                page.marks.push(page.lines.len());
-            }
-            let mut segs = vec![line_number(i + 1, width)];
-            segs.extend(crate::ui::page::highlight(log_seg(text), &q));
-            let start = page.lines.len();
-            page.push(PageLine {
-                segs,
-                frame: Frame::Body,
-                tone: Tone::Code,
-                fixed: 1,
-                ..PageLine::default()
+            // Each line is a row, as a file's are: `y` copies its link.
+            let step_url = format!("{job_url}#step:{}:", step.number);
+            let mark = match step.outcome {
+                // Queued: not running yet.
+                CheckOutcome::Pending if step.started_at.is_none() => ("○", Role::Meta),
+                outcome => outcome_mark(outcome),
+            };
+            let took = took_by!(step, now);
+            item(page, format!("{step_url}1"), |page, link| {
+                let name = Seg::linked(step.name.clone(), Role::Strong, link);
+                status_row(page, mark, name, took);
             });
-            let link = page.link(format!("{step_url}{}", i + 1));
-            page.item(start, link);
+            let pointed = at.step.map(|(s, _)| s) == Some(step.number);
+            let failed = step.outcome == CheckOutcome::Failure;
+            // Numbered from the step's first line, cut ones included; the
+            // lines are the steps', in order.
+            let (cut, raw) = (lines.as_ref().and_then(|lines| lines.get(n)))
+                .map_or((0, &[][..]), |(_, cut, l)| (*cut, l.as_slice()));
+            let found = found.get(n).is_some_and(|f| *f);
+            let followed = follow == Some(step.number);
+            if !(pointed || failed || found || followed) {
+                continue;
+            }
+            if lines.is_none() {
+                let text = match &log {
+                    Err(why) => why.clone(),
+                    Ok(_) => RUNNING_LOG.to_owned(),
+                };
+                body(page, vec![meta(text)]);
+                continue;
+            }
+            // Each shown line without its escapes, numbered from the step's
+            // first line, cut ones included.
+            let shown: Vec<(usize, Cow<'_, str>)> = (raw.iter().enumerate())
+                .map(|(i, l)| (cut + i, strip_escapes(l)))
+                .collect();
+            // Where the page opens: the first search match; else the line a
+            // link points at; else a failed step's first error (or its end).
+            let at_line = |l: u32| shown.iter().position(|(i, _)| i + 1 == l as usize);
+            let first_error = || {
+                let error = (shown.iter()).position(|(_, l)| l.starts_with("##[error]"));
+                error.or(shown.len().checked_sub(1))
+            };
+            let focus = match at.step {
+                // The first match, found as the lines are drawn.
+                _ if searched => None,
+                Some((_, l)) if pointed => at_line(l),
+                _ if failed => first_error(),
+                // Followed to its end, as `tail -f` leaves it.
+                _ if followed => shown.len().checked_sub(1),
+                _ => None,
+            };
+            let pointed_cut = at
+                .step
+                .map(|(_, l)| l as usize)
+                .filter(|&l| pointed && !searched && l >= 1 && l <= cut);
+            if let Some(l) = pointed_cut {
+                page.jump.get_or_insert(page.lines.len());
+                let text = format!(
+                    "Line {l} is in the part of the log too long to load: open it on GitHub."
+                );
+                body(page, vec![meta(text)]);
+            }
+            if cut > 0 {
+                let lines = format!("{cut} earlier {}", noun(cut as u64, "line"));
+                let text = if q.is_empty() {
+                    format!("… {lines} (all of them on GitHub)")
+                } else {
+                    format!("… {lines} weren't loaded, so aren't searched (they're on GitHub)")
+                };
+                body(page, vec![meta(text)]);
+            }
+            let width = shown.last().map_or(1, |(i, _)| (i + 1).to_string().len());
+            for (n, (i, text)) in shown.iter().enumerate() {
+                let matched = hit(text);
+                // The page opens there, with that line selected.
+                if (focus == Some(n) || (searched && matched)) && page.jump.is_none() {
+                    page.jump = Some(page.lines.len());
+                    page.selects = Some(page.items.len());
+                }
+                if matched {
+                    page.marks.push(page.lines.len());
+                }
+                let mut segs = vec![line_number(i + 1, width)];
+                segs.extend(crate::ui::page::highlight(log_seg(text), &q));
+                let start = page.lines.len();
+                page.push(PageLine {
+                    segs,
+                    frame: Frame::Body,
+                    tone: Tone::Code,
+                    fixed: 1,
+                    ..PageLine::default()
+                });
+                let link = page.link(format!("{step_url}{}", i + 1));
+                page.item(start, link);
+            }
+            if pointed && !searched {
+                page.jump.get_or_insert(page.lines.len().saturating_sub(1));
+            }
         }
-        if pointed && !searched {
-            page.jump.get_or_insert(page.lines.len().saturating_sub(1));
-        }
-    }
-    page.box_bottom();
+    });
 }
 
 /// What a running job's page says in place of its log.
@@ -737,15 +739,15 @@ pub fn dispatch_form(page: &mut Page, v: &DispatchView<'_>) {
     page.wrapped(vec![Seg::new("▶ ", Role::Accent), title], 0, Frame::None);
     say(page, v.path.to_owned(), Role::Code);
     page.blank();
-    page.box_top(vec![strong("Use workflow from")], Vec::new());
-    item(page, Link::Form(Row::Ref), |page, link| {
-        let segs = vec![
-            meta("Branch  "),
-            Seg::linked(format!("{} ▾", v.git_ref), Role::Code, link),
-        ];
-        page.box_line(segs, Vec::new(), 0);
+    page.boxed(vec![strong("Use workflow from")], Vec::new(), |page| {
+        item(page, Link::Form(Row::Ref), |page, link| {
+            let segs = vec![
+                meta("Branch  "),
+                Seg::linked(format!("{} ▾", v.git_ref), Role::Code, link),
+            ];
+            page.box_line(segs, Vec::new(), 0);
+        });
     });
-    page.box_bottom();
     page.blank();
     let inputs = match &v.inputs {
         Ok(inputs) => *inputs,
@@ -757,33 +759,33 @@ pub fn dispatch_form(page: &mut Page, v: &DispatchView<'_>) {
     if !inputs.is_empty() {
         let title = vec![strong(format!("Inputs  {}", inputs.len()))];
         let right = vec![meta("↵ sets one")];
-        page.box_top(title, right);
-        for (n, input) in inputs.iter().enumerate() {
-            if n > 0 {
-                page.box_rule();
+        page.boxed(title, right, |page| {
+            for (n, input) in inputs.iter().enumerate() {
+                if n > 0 {
+                    page.box_rule();
+                }
+                let value = (v.values.get(&input.name).cloned()).unwrap_or_else(|| input.start());
+                let shown = match input.kind {
+                    InputKind::Choice(_) => format!("{value} ▾"),
+                    InputKind::Boolean if value == "true" => "☑ true".to_owned(),
+                    InputKind::Boolean => "☐ false".to_owned(),
+                    InputKind::Text if value.is_empty() => "(empty)".to_owned(),
+                    InputKind::Text => format!("“{value}”"),
+                };
+                let to = Link::Form(Row::Input(input.name.clone()));
+                item(page, to, |page, link| {
+                    let mut segs = vec![Seg::linked(input.name.clone(), Role::Strong, link)];
+                    if input.required {
+                        segs.push(Seg::new(" *", Role::Error));
+                    }
+                    page.box_line(segs, vec![Seg::new(shown, Role::Code)], 0);
+                    if !input.description.is_empty() {
+                        let text = meta(input.description.clone());
+                        page.box_line(vec![text], Vec::new(), 2);
+                    }
+                });
             }
-            let value = (v.values.get(&input.name).cloned()).unwrap_or_else(|| input.start());
-            let shown = match input.kind {
-                InputKind::Choice(_) => format!("{value} ▾"),
-                InputKind::Boolean if value == "true" => "☑ true".to_owned(),
-                InputKind::Boolean => "☐ false".to_owned(),
-                InputKind::Text if value.is_empty() => "(empty)".to_owned(),
-                InputKind::Text => format!("“{value}”"),
-            };
-            let to = Link::Form(Row::Input(input.name.clone()));
-            item(page, to, |page, link| {
-                let mut segs = vec![Seg::linked(input.name.clone(), Role::Strong, link)];
-                if input.required {
-                    segs.push(Seg::new(" *", Role::Error));
-                }
-                page.box_line(segs, vec![Seg::new(shown, Role::Code)], 0);
-                if !input.description.is_empty() {
-                    let text = meta(input.description.clone());
-                    page.box_line(vec![text], Vec::new(), 2);
-                }
-            });
-        }
-        page.box_bottom();
+        });
         page.blank();
     }
     if let Some(error) = v.error {

@@ -23,9 +23,7 @@ impl Dismissing {
         }
     }
 
-    pub fn placeholder(&self) -> &'static str {
-        "A comment (optional), then choose why"
-    }
+    pub const PLACEHOLDER: &'static str = "A comment (optional), then choose why";
 }
 
 /// What `,x` does on alert `a`, or why it can't.
@@ -82,14 +80,6 @@ pub fn rows(d: &Dismissing, q: &str) -> crate::picker::Rows {
             (item, Some(crate::picker::Choice::Step(send)))
         })
         .collect()
-}
-
-/// Whether the alert, as loaded, shows `c`.
-pub fn shows(state: &State, c: &AlertChange) -> bool {
-    let key = DataKey::Alert(c.alert.clone());
-    state
-        .picked::<Alert>(&key)
-        .is_some_and(|a| a.state.is_open() == c.dismiss.is_none())
 }
 
 /// What it's doing while GitHub answers, and what it is, for "GitHub

@@ -6,8 +6,7 @@ use serde::Deserialize;
 
 use crate::api::client::{ApiError, GitHub};
 use crate::api::model::RepoId;
-use crate::api::queries::fragments;
-use crate::schema::schema;
+use crate::api::raw;
 
 /// A release to make.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,21 +155,30 @@ impl GitHub {
 
     /// Whether `repo` has tag `tag`, and a release of it.
     pub async fn tag_look(&self, repo: &RepoId, tag: &str) -> Result<TagLook, ApiError> {
-        use cynic::QueryBuilder;
-        let op = TagQuery::build(TagVariables {
-            owner: repo.owner.to_string(),
-            name: repo.name.to_string(),
-            qualified: format!("refs/tags/{tag}"),
-            tag: tag.to_owned(),
+        #[derive(Deserialize)]
+        struct Wire {
+            tag: Option<serde_json::Value>,
+            release: Option<WireRelease>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct WireRelease {
+            is_draft: bool,
+            url: String,
+        }
+        let vars = serde_json::json!({
+            "owner": repo.owner,
+            "name": repo.name,
+            "qualified": format!("refs/tags/{tag}"),
+            "tag": tag,
         });
-        self.find(op, repo, |q| {
-            let r = q.repository?;
-            Some(TagLook {
-                exists: r.tag.is_some(),
-                release: r.release.map(|r| (r.is_draft, r.url.0)),
-            })
+        let r: Wire = self
+            .graphql_json(raw::TAG_LOOK, vars, repo, "/repository")
+            .await?;
+        Ok(TagLook {
+            exists: r.tag.is_some(),
+            release: r.release.map(|r| (r.is_draft, r.url)),
         })
-        .await
     }
 }
 
@@ -225,34 +233,4 @@ pub struct TagLook {
     pub exists: bool,
     /// Its release, if it has one: whether it's a draft, and its page.
     pub release: Option<(bool, String)>,
-}
-
-#[derive(cynic::QueryVariables, Debug)]
-pub struct TagVariables {
-    pub owner: String,
-    pub name: String,
-    pub qualified: String,
-    pub tag: String,
-}
-
-fragments! {
-    root "Query" repository(owner, name);
-    TagQuery("TagVariables") => TagRepo,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Repository", variables = "TagVariables")]
-pub struct TagRepo {
-    #[arguments(qualifiedName: $qualified)]
-    #[cynic(rename = "ref")]
-    pub tag: Option<crate::api::browse::RefName>,
-    #[arguments(tagName: $tag)]
-    pub release: Option<TagRelease>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Release")]
-pub struct TagRelease {
-    pub is_draft: bool,
-    pub url: crate::api::queries::Uri,
 }

@@ -70,8 +70,8 @@ pub fn team(page: &mut Page, org: &str, d: &TeamDetail) {
     counted_box(page, "Repositories", Vec::new(), repos, empty, |page, r| {
         item(page, url::repo(&r.repo), |page, link| {
             let mut right = vec![meta(format!("★ {}  ", compact(r.stars)))];
-            if let Some(p) = r.permission {
-                right.push(chip(p.name(), Bg::SecondaryContainer));
+            if let Some(p) = &r.permission {
+                right.push(chip(p.clone(), Bg::SecondaryContainer));
             }
             link_line(page, r.repo.to_string(), Role::Link, link, right);
             if !r.description.is_empty() {
@@ -121,31 +121,31 @@ pub fn gist(page: &mut Page, g: &Gist, now: u64) {
             facts.push(language.clone());
         }
         info.push(meta(format!("  {}", facts.join(" · "))));
-        page.box_top(info, Vec::new());
-        match &f.text {
-            Some(text) if is_markdown(&f.name) => {
-                markdown::render(page, text, None, Frame::Body);
-            }
-            Some(text) => {
-                let lines =
-                    markdown::highlighted_file(text, crate::diff::Language::from_path(&f.name));
-                let width = lines.len().to_string().len();
-                for (i, mut segs) in lines.into_iter().enumerate() {
-                    segs.insert(0, line_number(i + 1, width));
-                    page.push(PageLine {
-                        segs,
-                        frame: Frame::Body,
-                        tone: Tone::Code,
-                        ..PageLine::default()
-                    });
+        page.boxed(info, Vec::new(), |page| {
+            match &f.text {
+                Some(text) if is_markdown(&f.name) => {
+                    markdown::render(page, text, None, Frame::Body);
                 }
+                Some(text) => {
+                    let lines =
+                        markdown::highlighted_file(text, crate::diff::Language::from_path(&f.name));
+                    let width = lines.len().to_string().len();
+                    for (i, mut segs) in lines.into_iter().enumerate() {
+                        segs.insert(0, line_number(i + 1, width));
+                        page.push(PageLine {
+                            segs,
+                            frame: Frame::Body,
+                            tone: Tone::Code,
+                            ..PageLine::default()
+                        });
+                    }
+                }
+                None => empty_row(page, "Too large to show here: open it on GitHub."),
             }
-            None => empty_row(page, "Too large to show here: open it on GitHub."),
-        }
-        if f.truncated {
-            body(page, vec![meta("Only the beginning is shown.")]);
-        }
-        page.box_bottom();
+            if f.truncated {
+                body(page, vec![meta("Only the beginning is shown.")]);
+            }
+        });
     }
 }
 
@@ -187,19 +187,7 @@ pub enum ProfileTab {
 #[derive(Debug, Clone, Copy)]
 pub enum ProfileList<'a> {
     Repos(Fetched<'a, Results<RepoSummary>>),
-    /// What a user starred, and their lists.
-    Starred(
-        Fetched<'a, Capped<crate::api::lists::StarList>>,
-        Fetched<'a, Results<RepoSummary>>,
-    ),
     People(Fetched<'a, Results<UserSummary>>),
-    /// An organization's members, what you may do there, and the keys
-    /// that change them.
-    Members(
-        Fetched<'a, Results<crate::api::org::Member>>,
-        Option<&'a crate::api::org::OrgAccess>,
-        &'a str,
-    ),
     /// The overview's are in the profile.
     None,
 }
@@ -283,21 +271,14 @@ pub fn profile(page: &mut Page, p: &Profile, tab: ProfileTab, list: ProfileList<
             (format!("{0}/{0}", p.login), "README.md")
         };
         let title = meta(format!("{repo} / {path}"));
-        page.box_top(vec![title], Vec::new());
-        if let Some(repo) = RepoId::parse(&repo) {
-            let base = LinkBase::new(&repo, "HEAD", path);
-            markdown::render(page, readme, Some(&base), Frame::Body);
-        }
-        page.box_bottom();
+        page.boxed(vec![title], Vec::new(), |page| {
+            if let Some(repo) = RepoId::parse(&repo) {
+                let base = LinkBase::new(&repo, "HEAD", path);
+                markdown::render(page, readme, Some(&base), Frame::Body);
+            }
+        });
     }
     page.blank();
-    let list = match list {
-        ProfileList::Starred(lists, repos) => {
-            super::star_lists(page, &p.login, lists);
-            ProfileList::Repos(repos)
-        }
-        list => list,
-    };
     match (tab, list) {
         (ProfileTab::Overview, _) => {}
         (tab, ProfileList::Repos(repos)) => {
@@ -331,11 +312,7 @@ pub fn profile(page: &mut Page, p: &Profile, tab: ProfileTab, list: ProfileList<
             people_list(page, title, people, "Nobody here yet.");
             return;
         }
-        (_, ProfileList::Members(members, access, hint)) => {
-            super::members(page, members, access, hint, now);
-            return;
-        }
-        (_, ProfileList::None | ProfileList::Starred(..)) => return,
+        (_, ProfileList::None) => return,
     }
     // The overview: pinned (or popular) repositories, then the rest.
     let (title, repos, show_owner) = if p.pinned.is_empty() {
@@ -362,17 +339,17 @@ pub fn profile(page: &mut Page, p: &Profile, tab: ProfileTab, list: ProfileList<
             strong("People"),
             meta(format!("  {}", compact(p.people.total()))),
         ];
-        page.box_top(title, Vec::new());
-        if p.people.is_empty() {
-            empty_row(page, "No public members.");
-        } else {
-            let people = login_list(page, " · ", &p.people);
-            page.wrapped(people, 0, Frame::Body);
-        }
-        // The rest are on the People tab.
-        let all = format!("{}/orgs/{}/people", url::base(), p.login);
-        rest_row(page, p.people.len(), At(&p.people, Some(all)).rest());
-        page.box_bottom();
+        page.boxed(title, Vec::new(), |page| {
+            if p.people.is_empty() {
+                empty_row(page, "No public members.");
+            } else {
+                let people = login_list(page, " · ", &p.people);
+                page.wrapped(people, 0, Frame::Body);
+            }
+            // The rest are on the People tab.
+            let all = format!("{}/orgs/{}/people", url::base(), p.login);
+            rest_row(page, p.people.len(), At(&p.people, Some(all)).rest());
+        });
         let languages = top_languages(&p.repos);
         if !languages.is_empty() {
             page.blank();

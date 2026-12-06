@@ -923,7 +923,6 @@ says where it works.
 | `→`      | Scroll right |
 | `ctrl-→` | Next word (to search or go to its definition) |
 | `ctrl-←` | Previous word |
-| `g`      | Go to the definition of the word under the cursor |
 | `s`      | Select lines |
 
 **In job logs** (`log:`)
@@ -935,24 +934,6 @@ says where it works.
 | `ctrl-→` | Next word (to search or go to its definition) |
 | `ctrl-←` | Previous word |
 
-**In projects** (`project:`)
-
-| Keys | Action |
-| ---- | ------ |
-| `←`  | Previous column of the board |
-| `→`  | Next column of the board |
-| `m`  | Move the item to another column |
-| `a`  | Add an issue, a pull request or a draft |
-
-**In settings, and an organization's people and teams** (`settings:`)
-
-| Keys | Action |
-| ---- | ------ |
-| `a`  | Add a branch rule, a collaborator, a webhook, a deploy key, a secret or a variable; publish a Pages site; invite a member, make a team, add to a team |
-| `e`  | Edit the rule, webhook, variable, Pages site or custom properties; set a secret; change a collaborator's, member's or team's role |
-| `D`  | Delete the rule, webhook, deploy key, secret, variable or cache; remove a collaborator, member or invitation, or from a team; unpublish the site |
-| `x`  | Turn the ruleset or webhook on or off; archive or unarchive the repository |
-
 **In Files changed** (`diff:`)
 
 | Keys     | Action |
@@ -962,7 +943,6 @@ says where it works.
 | `→`      | Scroll right |
 | `ctrl-→` | Next word (to search or go to its definition) |
 | `ctrl-←` | Previous word |
-| `g`      | Go to the definition of the word under the cursor |
 | `]`      | Next change |
 | `[`      | Previous change |
 | `⇧↓`     | Next file |
@@ -970,7 +950,7 @@ says where it works.
 | `⇧←`     | Old side of a split row (for comments) |
 | `⇧→`     | New side of a split row (for comments) |
 | `U`      | Next unviewed file |
-| `⇥`      | Switch between the file tree and the diff |
+| `t`      | Switch between the file tree and the diff |
 | `z`      | Fold or unfold the file, thread or review |
 | `Z`      | Fold every file |
 | `\`      | Show or hide the file tree |
@@ -985,8 +965,6 @@ says where it works.
 | `s`      | Select lines |
 | `x`      | Resolve or unresolve the thread |
 | `ctrl-s` | Submit your review |
-| `<`      | Resolve the conflict with your branch's side (the old, left one) |
-| `>`      | Resolve the conflict with the base's side (the new, right one) |
 
 **In Files changed's file tree** (`tree:`)
 
@@ -996,17 +974,6 @@ says where it works.
 | `[`  | Previous section |
 | `←`  | Fold the folder (on a file, go to its folder) |
 | `→`  | Unfold the folder |
-
-The comment editor opens where the comment will go: under the lines, the
-thread or the file header in Files changed, and in place of the comment
-box on a conversation (or of the comment it edits). In it, `ctrl-s` adds the comment, `ctrl-e`
-continues in `$EDITOR`, `ctrl-g` lists your saved replies to insert
-one, and `esc` cancels (keeping the lines selected).
-Long lines wrap, and a paste arrives as text, newlines and all (in a
-one-line box, as one line). Typing `@` offers the people taking part and
-the repository's assignable users, `#` its recent issues and pull
-requests, narrowed as you type: `⇥` or `↵` takes the one chosen, `↑` and
-`↓` choose, and `esc` closes the list.
 
 ## Configuration
 
@@ -1240,8 +1207,7 @@ a module for each feature beside them. The rest are its modules:
 | Module   | What it does                                                    |
 | -------- | --------------------------------------------------------------- |
 | `ui`     | Pages and widgets, pure functions of data                       |
-| `api`    | GitHub over GraphQL (cynic) and REST: auth, retries, limits     |
-| `schema` | GitHub's GraphQL schema, which the queries are typed against   |
+| `api`    | GitHub over GraphQL and REST: auth, retries, limits             |
 | `store`  | The cache, and review drafts kept outside it                    |
 | `git`    | The `git` CLI: clones, fetches, credentials, reads at a commit  |
 | `diff`   | Hunks (imara-diff), syntax trees (tree-sitter), the diff model  |

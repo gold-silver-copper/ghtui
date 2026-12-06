@@ -26,8 +26,6 @@ pub fn apply_msg(state: &mut State, msg: Msg) -> Cmds {
     // A write changes what GitHub shows, wherever it shows it.
     let wrote = match &msg {
         Msg::Done(done) => done.wrote(),
-        // A queued write reached GitHub.
-        Msg::Offline(crate::offline::Msg::Queue(crate::offline::queue::Told::Taken(_))) => true,
         _ => false,
     };
     if wrote {
@@ -47,21 +45,14 @@ pub fn apply_msg(state: &mut State, msg: Msg) -> Cmds {
     if let Some((DataKey::Unread, _, true)) = fetched {
         cmds.extend(state.unread_polled());
     }
-    // Any page's data, fresh from GitHub, for the page watchers, and the
-    // conversation's comments for what's new in them.
-    if let Some((key, true, true)) = &fetched {
-        if let DataKey::PrActivity(pr) = key {
-            crate::live::activity_loaded(state, pr);
-            cmds.extend(crate::talk::want_lines(state, pr));
-        }
-        crate::live::page::loaded(state, key);
+    if let Some((DataKey::PrActivity(pr), true, true)) = &fetched {
+        cmds.extend(crate::talk::want_lines(state, pr));
     }
     // A pull request's checks, for its diff's annotations.
     if let Some((DataKey::PrChecks(pr), true, _)) = &fetched {
         crate::workflows::checks_loaded(state, pr);
     }
     if data || state.route() != opened.as_ref() {
-        cmds.extend(crate::follow::follow(state));
         cmds.extend(crate::features::follow(state));
     }
     cmds
@@ -75,12 +66,10 @@ pub fn timers(state: &mut State) -> Cmds {
         state.spinning = true;
         cmds.push(Cmd::Timer(Timer::Spin, 90));
     }
-    let awaiting = crate::follow::waiting(state).is_some();
-    if !state.live && (!state.running_here().is_empty() || awaiting) {
+    if !state.live && !state.running_here().is_empty() {
         state.live = true;
         cmds.push(Cmd::Timer(Timer::Live, LIVE_MS));
     }
-    cmds.extend(crate::live::schedule(state));
     // Home keeps itself fresh while it's on screen, and only then.
     if !state.home_timer && state.route() == Some(&Route::App(app::Home)) {
         state.home_timer = true;
@@ -105,14 +94,12 @@ pub(super) fn handle(state: &mut State, msg: Msg) -> Cmds {
             key,
             result,
             cached_at,
-            source,
         } => {
             if let Err(err) = &result {
                 tracing::warn!(?key, %err, "fetch failed");
             }
             let is_pr = matches!(result, Ok(Data::Issue(None)));
             let remote = state.data.entry(key.clone()).or_default();
-            remote.source = source.or(remote.source.take());
             match cached_at {
                 None => remote.finish(result),
                 // A first look while it loads: shown over nothing, or over
@@ -151,13 +138,12 @@ pub(super) fn handle(state: &mut State, msg: Msg) -> Cmds {
                 return state.replace(Route::pr(PrRef { repo, number }), true, anchor);
             }
         }
-        Msg::FetchedMore(key, after, result, source) => {
+        Msg::FetchedMore(key, after, result) => {
             let Some(remote) = (state.data.get_mut(&key)).filter(|r| r.more == Some(after)) else {
                 return Cmds::new();
             };
             remote.more = None;
             remote.changed();
-            remote.source = source.or(remote.source.take());
             match result {
                 Ok(more) => {
                     if let Some(data) = &mut remote.data {
@@ -176,8 +162,7 @@ pub(super) fn handle(state: &mut State, msg: Msg) -> Cmds {
         }
         Msg::Timer(Timer::Live) => {
             state.live = false;
-            let mut needs = state.running_here();
-            needs.extend(crate::follow::poll(state));
+            let needs = state.running_here();
             return needs
                 .into_iter()
                 .flat_map(|need| state.ensure(need, true))
@@ -209,15 +194,9 @@ pub(super) fn handle(state: &mut State, msg: Msg) -> Cmds {
         Msg::Problem(problem, None) => {
             state.problems.remove(&problem);
         }
-        Msg::Timer(Timer::Watch(id)) => return crate::live::on_timer(state, id),
-        Msg::Polled(pr, answers) => return crate::live::on_polled(state, &pr, answers),
-        Msg::Watched(what, answers) => return crate::live::page::on_watched(state, &what, answers),
         Msg::Paste(text) => return crate::typing::on_paste(state, &text),
-        Msg::Focus(focused) => crate::live::on_focus(state, focused),
-        Msg::Code(ask, result) => return crate::code_nav::answered(state, &ask, result),
+        Msg::Focus(focused) => state.focused = focused,
         Msg::Edited(purpose, result) => return on_edited(state, purpose, result),
-        Msg::Offline(msg) => return crate::offline::on_msg(state, msg),
-        Msg::Timer(Timer::Probe) => return crate::offline::on_timer(state),
     }
     Cmds::new()
 }
@@ -335,10 +314,6 @@ pub fn apply(state: &mut State, action: Action) -> Cmds {
         Action::Search => return state.open_search(false),
         Action::SearchWord => return nav::search_word(state),
         Action::OpenLink => return nav::open_link(state),
-        Action::Symbols => return crate::code_nav::symbols(state),
-        Action::Definition => return crate::code_nav::definition(state),
-        Action::RepoSymbols => return crate::code_nav::repo_symbols(state),
-        Action::References => return crate::code_nav::references(state),
         Action::Notifications => {
             let inbox = Route::Search(search::Notifications {
                 query: String::new(),
@@ -350,13 +325,6 @@ pub fn apply(state: &mut State, action: Action) -> Cmds {
             }
         }
         Action::ReviewGlance => return nav::review_glance(state),
-        Action::Explore => {
-            let explore = Route::Site(crate::site::Page::Explore {
-                language: None,
-                since: crate::api::explore::Since::default(),
-            });
-            return state.push(explore);
-        }
         Action::SearchGithub => return state.open_search(true),
         Action::FindFile if diff.is_some() => return state.open_picker(picker::Kind::DiffFiles),
         Action::FindFile => return state.open_finder(false),

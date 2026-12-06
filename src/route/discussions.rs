@@ -136,10 +136,8 @@ impl Family for Page {
             Discussion { of, number } => {
                 let key = DataKey::Discussion(of.clone(), *number);
                 let none = HashSet::new();
-                let route = Route::Discussions(self.clone());
-                let fresh = crate::live::page::fresh(b.state, &route).unwrap_or(&none);
                 if let Some(d) = b.get(&key).show(page, &self.title()) {
-                    pages::discussion(page, d, fresh, &b.state.talk.unfolded, b.cx);
+                    pages::discussion(page, d, &none, &b.state.talk.unfolded, b.cx);
                 }
             }
         }

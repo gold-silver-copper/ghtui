@@ -13,7 +13,7 @@
 
 use crate::route::{Route, discussions};
 
-use crate::api::browse::{DiscussionDetail, DiscussionsOf, IssueDetail, IssueState, PrState};
+use crate::api::browse::{DiscussionDetail, DiscussionsOf, IssueDetail, PrState};
 use crate::api::change::Change;
 use crate::api::manage::{
     Categories, Category, DiscussionReason, HideReason, IssueAt, LockReason, Manage, Target,
@@ -74,14 +74,16 @@ const LOADING: &str = "It's still loading";
 /// discussions, or one of them.
 fn discussions_repo(state: &State) -> Option<RepoId> {
     match state.route()? {
-        Route::Discussions(discussions::Discussions {
-            of: DiscussionsOf::Repo(repo),
-            ..
-        })
-        | Route::Discussions(discussions::Discussion {
-            of: DiscussionsOf::Repo(repo),
-            ..
-        }) => Some(repo.clone()),
+        Route::Discussions(
+            discussions::Discussions {
+                of: DiscussionsOf::Repo(repo),
+                ..
+            }
+            | discussions::Discussion {
+                of: DiscussionsOf::Repo(repo),
+                ..
+            },
+        ) => Some(repo.clone()),
         _ => None,
     }
 }
@@ -176,7 +178,6 @@ fn plan(state: &State, action: Action) -> Result<Step, String> {
         return pick(Pick::Category { repo });
     }
     let about = here(state).ok_or_else(|| elsewhere(action))?;
-    crate::act::settled(state)?;
     if action == Action::HideComment {
         let said = selected_comment(state, &about)?;
         return match (said.hidden, said.can_hide, said.can_unhide) {
@@ -1271,21 +1272,10 @@ fn close_confirm(state: &mut State) {
 /// still open.
 fn refused(state: &mut State, text: String) -> Cmds {
     match &mut state.overlay {
-        Some(Overlay::Ask(c)) if c.sent.sending => c.sent.fail(text),
+        Some(Overlay::Ask(c)) if c.sent.sending() => c.sent.fail(text),
         _ => state.error(text),
     }
     Cmds::new()
-}
-
-// ---- following GitHub ------------------------------------------------------------
-
-/// Whether a pull request's conversation is fetched again for `change`
-/// too (its comments are there).
-pub fn polls_activity(change: &Change) -> bool {
-    matches!(
-        change,
-        Change::Manage(Manage::Hide { .. } | Manage::Unhide { .. })
-    )
 }
 
 /// The issue a link names.
@@ -1294,88 +1284,6 @@ fn linked(l: &crate::api::timeline::Linked) -> IssueAt {
         repo: l.repo.clone(),
         number: l.number,
     }
-}
-
-/// Whether what `about` shows, as loaded, shows `m`.
-pub fn shows(state: &State, m: &Manage, about: &Subject) -> bool {
-    match about {
-        Subject::Pr(r) => {
-            let Some(d) = state.pr(r) else { return false };
-            match m {
-                Manage::DeleteBranch { .. } => d.head_gone,
-                Manage::RestoreBranch { .. } => !d.head_gone,
-                Manage::ConvertToDraft { .. } => d.state == PrState::Draft,
-                Manage::ChangeBase { base, .. } => d.base_ref == *base,
-                Manage::Lock { .. } => d.locked.is_some(),
-                Manage::Unlock { .. } => d.locked.is_none(),
-                Manage::Hide { .. } | Manage::Unhide { .. } => {
-                    state.activity(r).is_none_or(|a| hides(a.comments(), m))
-                }
-                _ => true,
-            }
-        }
-        Subject::Issue(repo, n) => {
-            let Some(d) = issue(state, repo, *n) else { return false };
-            let has = |list: &Capped<crate::api::timeline::Linked>, other: &IssueAt| {
-                list.iter().any(|l| linked(l) == *other)
-            };
-            let place = |other: &IssueAt| d.sub_issues.iter().position(|l| linked(l) == *other);
-            match m {
-                Manage::Lock { .. } => d.locked.is_some(),
-                Manage::Unlock { .. } => d.locked.is_none(),
-                Manage::Pin { on, .. } => d.pinned == *on,
-                Manage::Hide { .. } | Manage::Unhide { .. } => hides(d.comments(), m),
-                Manage::CloseAsDuplicate { .. } => d.state != IssueState::Open,
-                // Past those loaded, it can't be seen: don't wait.
-                Manage::SubIssue { child, add, .. } => {
-                    (*add && d.sub_issues.left_out() > 0) || has(&d.sub_issues, child) == *add
-                }
-                Manage::BlockedBy { by, add, .. } => {
-                    (*add && d.blocked_by.left_out() > 0) || has(&d.blocked_by, by) == *add
-                }
-                Manage::MoveSubIssue {
-                    child,
-                    sibling,
-                    before,
-                    ..
-                } => match (place(child), place(sibling)) {
-                    (Some(c), Some(s)) => (c < s) == *before,
-                    _ => true,
-                },
-                Manage::LinkBranch { name, .. } => {
-                    d.branches.left_out() > 0 || d.branches.iter().any(|b| b == name)
-                }
-                _ => true,
-            }
-        }
-        Subject::Discussion(of, n) => {
-            let Some(d) = discussion(state, of, *n) else { return false };
-            match m {
-                Manage::Lock { .. } => d.locked.is_some(),
-                Manage::Unlock { .. } => d.locked.is_none(),
-                Manage::CloseDiscussion { .. } => d.closed.is_some(),
-                Manage::ReopenDiscussion { .. } => d.closed.is_none(),
-                Manage::Hide { .. } | Manage::Unhide { .. } => hides(comments(d), m),
-                _ => true,
-            }
-        }
-        _ => true,
-    }
-}
-
-/// Whether `comments` show the comment `m` hides or unhides as it says
-/// (or don't have it).
-fn hides<'a>(
-    mut comments: impl Iterator<Item = &'a crate::api::browse::Comment>,
-    m: &Manage,
-) -> bool {
-    let (Manage::Hide { comment: id, .. } | Manage::Unhide { comment: id }) = m else {
-        return true;
-    };
-    let hide = matches!(m, Manage::Hide { .. });
-    comments
-        .find(|c| c.editable.as_ref().is_some_and(|e| e.id == *id))
-        .is_none_or(|c| c.hiding.reason.is_some() == hide)
 }
 
 /// `,x` on a discussion: close it with one of GitHub's reasons, or reopen
@@ -1419,80 +1327,137 @@ pub(crate) fn discussion_close(
 
 // ---- what changes say ------------------------------------------------------------
 
-/// What it's doing while GitHub answers, and what it is, for "GitHub refused …".
-pub fn said(m: &Manage) -> (&'static str, &'static str) {
+pub(crate) fn spec(m: &Manage) -> crate::act::Spec {
+    use crate::act::Spec;
+    const CONTENTS: &str = "Contents: write";
+    const PR: &str = "Pull requests: write";
+    const DISCUSS: &str = "Discussions: write";
+    const ISSUE_PR: &str = "Issues or Pull requests: write";
     match m {
-        Manage::DeleteBranch { .. } => ("Deleting the branch", "deleting the branch"),
-        Manage::RestoreBranch { .. } => ("Restoring the branch", "restoring the branch"),
-        Manage::ConvertToDraft { .. } => ("Converting it to a draft", "converting it to a draft"),
-        Manage::ChangeBase { .. } => ("Changing the base", "changing the base"),
-        Manage::Lock { .. } => ("Locking the conversation", "locking it"),
-        Manage::Unlock { .. } => ("Unlocking the conversation", "unlocking it"),
-        Manage::Pin { on: true, .. } => ("Pinning it", "pinning it"),
-        Manage::Pin { .. } => ("Unpinning it", "unpinning it"),
-        Manage::Hide { .. } => ("Hiding the comment", "hiding the comment"),
-        Manage::Unhide { .. } => ("Unhiding the comment", "unhiding the comment"),
-        Manage::CloseAsDuplicate { .. } | Manage::CloseDiscussion { .. } => {
-            ("Closing", "closing it")
-        }
-        Manage::ReopenDiscussion { .. } => ("Reopening", "reopening it"),
-        Manage::Revert { .. } => ("Reverting it", "the revert"),
-        Manage::Transfer { .. } => ("Transferring it", "the transfer"),
-        Manage::SubIssue { add: true, .. } => ("Adding the sub-issue", "adding the sub-issue"),
-        Manage::SubIssue { .. } => ("Removing the sub-issue", "removing the sub-issue"),
-        Manage::MoveSubIssue { .. } => ("Moving the sub-issue", "moving the sub-issue"),
-        Manage::BlockedBy { add: true, .. } => ("Marking it blocked", "changing what blocks it"),
-        Manage::BlockedBy { .. } => ("Marking it no longer blocked", "changing what blocks it"),
-        Manage::LinkBranch { .. } => ("Creating the branch", "creating the branch"),
-    }
-}
-
-/// What it did, once GitHub said so.
-pub fn done(m: &Manage) -> String {
-    match m {
-        Manage::DeleteBranch { branch, .. } => format!("Deleted {branch}"),
-        Manage::RestoreBranch { branch, .. } => format!("Restored {branch}"),
-        Manage::ConvertToDraft { .. } => "Converted to a draft".into(),
-        Manage::ChangeBase { base, .. } => format!("Its base is {base}"),
+        Manage::DeleteBranch { branch, .. } => Spec::new(
+            "Deleting the branch",
+            "deleting the branch",
+            format!("Deleted {branch}"),
+            CONTENTS,
+        ),
+        Manage::RestoreBranch { branch, .. } => Spec::new(
+            "Restoring the branch",
+            "restoring the branch",
+            format!("Restored {branch}"),
+            CONTENTS,
+        ),
+        Manage::ConvertToDraft { .. } => Spec::new(
+            "Converting it to a draft",
+            "converting it to a draft",
+            "Converted to a draft",
+            PR,
+        ),
+        Manage::ChangeBase { base, .. } => Spec::new(
+            "Changing the base",
+            "changing the base",
+            format!("Its base is {base}"),
+            PR,
+        ),
         Manage::Lock {
             reason: Some(reason),
             ..
-        } => format!(
-            "Locked as {}: only collaborators can comment",
-            reason.said()
+        } => Spec::new(
+            "Locking the conversation",
+            "locking it",
+            format!(
+                "Locked as {}: only collaborators can comment",
+                reason.said()
+            ),
+            ISSUE_PR,
         ),
-        Manage::Lock { .. } => "Locked: only collaborators can comment".into(),
-        Manage::Unlock { .. } => "Unlocked".into(),
-        Manage::Pin { on: true, .. } => "Pinned".into(),
-        Manage::Pin { .. } => "Unpinned".into(),
-        Manage::Hide { reason, .. } => format!("Hidden as {}", reason.said()),
-        Manage::Unhide { .. } => "Unhidden".into(),
-        Manage::CloseAsDuplicate { of: Some(of), .. } => format!("Closed as a duplicate of {of}"),
-        Manage::CloseAsDuplicate { .. } => "Closed as a duplicate".into(),
-        Manage::CloseDiscussion { reason, .. } => format!("Closed as {}", reason.said()),
-        Manage::ReopenDiscussion { .. } => "Reopened".into(),
-        Manage::Revert { .. } => "Reverted".into(),
-        Manage::Transfer { repo, .. } => format!("Transferred to {repo}"),
+        Manage::Lock { .. } => Spec::new(
+            "Locking the conversation",
+            "locking it",
+            "Locked: only collaborators can comment",
+            ISSUE_PR,
+        ),
+        Manage::Unlock { .. } => Spec::new(
+            "Unlocking the conversation",
+            "unlocking it",
+            "Unlocked",
+            ISSUE_PR,
+        ),
+        Manage::Pin { on: true, .. } => Spec::new("Pinning it", "pinning it", "Pinned", ISSUE_PR),
+        Manage::Pin { .. } => Spec::new("Unpinning it", "unpinning it", "Unpinned", ISSUE_PR),
+        Manage::Hide { reason, .. } => Spec::new(
+            "Hiding the comment",
+            "hiding the comment",
+            format!("Hidden as {}", reason.said()),
+            ISSUE_PR,
+        ),
+        Manage::Unhide { .. } => Spec::new(
+            "Unhiding the comment",
+            "unhiding the comment",
+            "Unhidden",
+            ISSUE_PR,
+        ),
+        Manage::CloseAsDuplicate { of: Some(of), .. } => Spec::new(
+            "Closing",
+            "closing it",
+            format!("Closed as a duplicate of {of}"),
+            ISSUE_PR,
+        ),
+        Manage::CloseAsDuplicate { .. } => {
+            Spec::new("Closing", "closing it", "Closed as a duplicate", ISSUE_PR)
+        }
+        Manage::CloseDiscussion { reason, .. } => Spec::new(
+            "Closing",
+            "closing it",
+            format!("Closed as {}", reason.said()),
+            DISCUSS,
+        ),
+        Manage::ReopenDiscussion { .. } => {
+            Spec::new("Reopening", "reopening it", "Reopened", DISCUSS)
+        }
+        Manage::Revert { .. } => Spec::new("Reverting it", "the revert", "Reverted", CONTENTS),
+        Manage::Transfer { repo, .. } => Spec::new(
+            "Transferring it",
+            "the transfer",
+            format!("Transferred to {repo}"),
+            ISSUE_PR,
+        ),
         Manage::SubIssue {
             child, add: true, ..
-        } => format!("Added {child} as a sub-issue"),
-        Manage::SubIssue { child, .. } => format!("Removed {child} from the sub-issues"),
-        Manage::MoveSubIssue { child, .. } => format!("Moved {child}"),
-        Manage::BlockedBy { by, add: true, .. } => format!("Blocked by {by}"),
-        Manage::BlockedBy { by, .. } => format!("No longer blocked by {by}"),
-        Manage::LinkBranch { name, .. } => format!("Created {name}"),
-    }
-}
-
-/// The permission a fine-grained token needs for it.
-pub fn needs(m: &Manage) -> &'static str {
-    match m {
-        Manage::DeleteBranch { .. }
-        | Manage::RestoreBranch { .. }
-        | Manage::LinkBranch { .. }
-        | Manage::Revert { .. } => "Contents: write",
-        Manage::ConvertToDraft { .. } | Manage::ChangeBase { .. } => "Pull requests: write",
-        Manage::CloseDiscussion { .. } | Manage::ReopenDiscussion { .. } => "Discussions: write",
-        _ => "Issues or Pull requests: write",
+        } => Spec::new(
+            "Adding the sub-issue",
+            "adding the sub-issue",
+            format!("Added {child} as a sub-issue"),
+            ISSUE_PR,
+        ),
+        Manage::SubIssue { child, .. } => Spec::new(
+            "Removing the sub-issue",
+            "removing the sub-issue",
+            format!("Removed {child} from the sub-issues"),
+            ISSUE_PR,
+        ),
+        Manage::MoveSubIssue { child, .. } => Spec::new(
+            "Moving the sub-issue",
+            "moving the sub-issue",
+            format!("Moved {child}"),
+            ISSUE_PR,
+        ),
+        Manage::BlockedBy { by, add: true, .. } => Spec::new(
+            "Marking it blocked",
+            "changing what blocks it",
+            format!("Blocked by {by}"),
+            ISSUE_PR,
+        ),
+        Manage::BlockedBy { by, .. } => Spec::new(
+            "Marking it no longer blocked",
+            "changing what blocks it",
+            format!("No longer blocked by {by}"),
+            ISSUE_PR,
+        ),
+        Manage::LinkBranch { name, .. } => Spec::new(
+            "Creating the branch",
+            "creating the branch",
+            format!("Created {name}"),
+            CONTENTS,
+        ),
     }
 }

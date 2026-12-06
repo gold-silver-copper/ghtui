@@ -23,13 +23,12 @@ pub struct Talk {
 
 /// What a conversation marks: what came in on the pull request watched
 /// since you started looking, the reviews you unfolded, and who you are.
-pub fn marks<'a>(state: &'a State, pr: Option<&PrRef>, lines: &'a LinesAt<'a>) -> Marks<'a> {
+pub fn marks<'a>(state: &'a State, _pr: Option<&PrRef>, lines: &'a LinesAt<'a>) -> Marks<'a> {
     let none = Marks::none();
-    let watch = pr.and_then(|pr| crate::live::fresh(state, pr));
     Marks {
-        comments: watch.map_or(none.comments, |w| &w.new_comments),
-        reviews: watch.map_or(none.reviews, |w| &w.new_reviews),
-        threads: watch.map_or(none.threads, |w| &w.new_threads),
+        comments: none.comments,
+        reviews: none.reviews,
+        threads: none.threads,
         unfolded: &state.talk.unfolded,
         viewer: state.viewer.as_deref(),
         lines,
@@ -59,16 +58,11 @@ const MOST_LINES: usize = 40;
 /// clone, or git can't, the threads show GitHub's diff hunks).
 pub fn want_lines(state: &mut State, pr: &PrRef) -> Cmds {
     let Some(activity) = state.activity(pr) else { return Cmds::new() };
-    let mut keys: Vec<DataKey> = Vec::new();
-    for t in activity.threads.iter().filter(|t| !t.file_level) {
-        let Some(commit) = t.comments.first().and_then(|c| c.original_commit.clone()) else {
-            continue;
-        };
-        let key = DataKey::Lines(pr.repo.clone(), commit, t.path.clone());
-        if !keys.contains(&key) {
-            keys.push(key);
-        }
-    }
+    let threads = activity.threads.iter().filter(|t| !t.file_level);
+    let mut keys = crate::unique(threads.filter_map(|t| {
+        let commit = t.comments.first()?.original_commit.clone()?;
+        Some(DataKey::Lines(pr.repo.clone(), commit, t.path.clone()))
+    }));
     keys.truncate(MOST_LINES);
     keys.into_iter()
         .flat_map(|key| state.ensure(key, false))

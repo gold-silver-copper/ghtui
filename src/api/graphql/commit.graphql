@@ -1,0 +1,37 @@
+query ($owner: String!, $name: String!, $expression: String!) {
+  repository(owner: $owner, name: $name) {
+    object(expression: $expression) {
+      __typename
+      ... on Commit {
+        oid
+        message
+        authoredDate
+        committedDate
+        author {
+          name
+          user {
+            login
+          }
+        }
+        committer {
+          name
+          user {
+            login
+          }
+        }
+        parents(first: 5) {
+          totalCount
+          nodes {
+            oid
+          }
+        }
+        additions
+        deletions
+        changedFilesIfAvailable
+        signature {
+          isValid
+        }
+      }
+    }
+  }
+}

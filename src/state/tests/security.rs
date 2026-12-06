@@ -113,10 +113,8 @@ fn an_alert_is_dismissed_with_a_reason_and_followed() {
     let key = DataKey::Alert(a);
     let open = fixtures::alert(AlertKind::CodeScanning, 2);
     fetched(&mut s, key.clone(), Data::from(open));
-    assert!(s.following.is_some());
     let dismissed = fixtures::dismissed(AlertKind::CodeScanning, 2);
     fetched(&mut s, key, Data::from(dismissed));
-    assert!(s.following.is_none());
     assert!(page_text(&s).contains("Dismissed"));
 }
 

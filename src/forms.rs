@@ -2,9 +2,8 @@
 //!
 //! A form is written on its page: a new issue or pull request
 //! ([`crate::create`]), a release ([`crate::release`]), a gist
-//! ([`crate::gist`]), a wiki page ([`crate::wiki::form`]),
-//! housekeeping's ([`crate::housekeeping`]), and running a workflow by
-//! hand ([`crate::workflows`]). They're kept in one map by their page, so
+//! ([`crate::gist`]), and running a workflow by hand
+//! ([`crate::workflows`]). They're kept in one map by their page, so
 //! leaving one keeps it, each with what it [`Sent`]. A change to one is
 //! a new version of it, which is what its page is built again for.
 //!
@@ -68,7 +67,7 @@ pub fn submit(state: &mut State) -> Cmds {
     let Some(kind) = here(state) else {
         return state.just_say("That makes or saves a form, on its page");
     };
-    if state.route().is_some_and(|r| state.forms.sent(r).sending) {
+    if state.route().is_some_and(|r| state.forms.sent(r).sending()) {
         return say(state, "It's being sent".into());
     }
     (kind.submit)(state)
@@ -88,7 +87,6 @@ pub fn compose_here(state: &mut State) -> Cmds {
 /// Enter on one of a form's rows.
 pub fn row(state: &mut State, row: &Row) -> Cmds {
     match (row, here(state)) {
-        (Row::New, _) => crate::state::apply(state, Action::NewHere),
         (Row::Text(part), Some(kind)) => (kind.compose)(state, *part),
         (Row::Save, Some(_)) => submit(state),
         (_, Some(kind)) => (kind.row)(state, row),
@@ -111,7 +109,7 @@ pub(crate) fn write_form(
     let view = crate::ui::pages::WriteFormView {
         write: &write,
         save_key: &save_key,
-        error: state.forms.sent(route).error.as_deref(),
+        error: state.forms.sent(route).error(),
         ..view
     };
     crate::ui::pages::write_form(page, &view);
@@ -142,7 +140,7 @@ pub(crate) fn filling(route: &Route, row: Row, value: impl Into<String>) -> crat
 /// Sets the form at `route`'s `row` to what was chosen in its picker.
 pub fn fill(state: &mut State, route: &Route, row: &Row, value: String) -> Cmds {
     let Some(kind) = route.family().form() else { return Cmds::new() };
-    state.forms.sent_mut(route).error = None;
+    state.forms.sent_mut(route).clear();
     (kind.fill)(state, route, row, value)
 }
 
@@ -175,7 +173,7 @@ pub(crate) fn offer(
     why: Option<String>,
     out: &mut Vec<Doable>,
 ) {
-    let sending = state.route().is_some_and(|r| state.forms.sent(r).sending);
+    let sending = state.route().is_some_and(|r| state.forms.sent(r).sending());
     let busy = sending.then(|| "it's being sent".to_owned());
     if let Some(label) = write {
         let row = crate::nav::row("This page", Action::Comment, label, "write", busy.clone());
@@ -188,31 +186,42 @@ pub(crate) fn offer(
 /// Whether GitHub (or git) is still answering what was sent, and why it
 /// refused when it did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Sent {
-    pub sending: bool,
-    pub error: Option<String>,
+pub enum Sent {
+    #[default]
+    Idle,
+    Sending,
+    Failed(String),
 }
 
 impl Sent {
-    const NONE: Sent = Sent {
-        sending: false,
-        error: None,
-    };
+    /// Waiting for GitHub or git to answer.
+    pub fn sending(&self) -> bool {
+        matches!(self, Sent::Sending)
+    }
+
+    /// Why it was refused, when it was.
+    pub fn error(&self) -> Option<&str> {
+        match self {
+            Sent::Failed(why) => Some(why),
+            Sent::Idle | Sent::Sending => None,
+        }
+    }
 
     /// Sent: waiting for the answer.
     pub fn start(&mut self) {
-        *self = Sent {
-            sending: true,
-            error: None,
-        };
+        *self = Sent::Sending;
     }
 
     /// Refused, and why.
     pub fn fail(&mut self, why: String) {
-        *self = Sent {
-            sending: false,
-            error: Some(why),
-        };
+        *self = Sent::Failed(why);
+    }
+
+    /// Clears a previous failure.
+    pub fn clear(&mut self) {
+        if matches!(self, Sent::Failed(_)) {
+            *self = Sent::Idle;
+        }
     }
 }
 
@@ -312,7 +321,7 @@ impl Forms {
 
     /// What was sent from the form at `route`.
     pub fn sent(&self, route: &Route) -> &Sent {
-        self.map.get(route).map_or(&Sent::NONE, |e| &e.sent)
+        self.map.get(route).map_or(&Sent::Idle, |e| &e.sent)
     }
 
     /// What was sent from the form at `route`, to change.
@@ -355,7 +364,7 @@ impl Text {
         {
             *text = written;
         }
-        forms.sent_mut(&self.route).error = None;
+        forms.sent_mut(&self.route).clear();
     }
 
     /// ctrl-s: keeps what's written, and saves the form on screen.
@@ -380,7 +389,7 @@ pub(crate) fn compose<F: Fields + Default>(
     part: usize,
     cursor: &[CursorMove],
 ) -> Cmds {
-    if state.forms.sent(route).sending {
+    if state.forms.sent(route).sending() {
         return state.just_say("It's being sent");
     }
     // Its box on the page makes way.
@@ -530,7 +539,7 @@ impl Ask {
         let (_, answer) = self
             .choices
             .get(self.selected)
-            .filter(|_| self.sent.sending)?;
+            .filter(|_| self.sent.sending())?;
         Some(answer.busy())
     }
 }
@@ -558,12 +567,8 @@ pub enum Answer {
         public: bool,
     },
     DeleteGist,
-    Site(crate::site::Answer),
-    Housekeeping(crate::housekeeping::Answer),
     /// Suggestions committed ([`crate::suggest`]).
     CommitSuggestions(Box<crate::suggest::Commit>),
-    /// A merge resolving conflicts, committed ([`crate::conflicts`]).
-    CommitMerge(Box<crate::conflicts::Finish>),
     /// A change to GitHub, about what [`About::Act`] says.
     Change(crate::api::change::Change),
 }
@@ -583,10 +588,7 @@ impl Answer {
             Answer::DeleteAsset(_) => "Deleting the asset…",
             Answer::Gist { .. } => "Creating the gist…",
             Answer::DeleteGist => "Deleting the gist…",
-            Answer::Site(a) => a.busy(),
-            Answer::Housekeeping(a) => a.busy(),
             Answer::CommitSuggestions(_) => "Committing and pushing…",
-            Answer::CommitMerge(_) => "Committing the merge and pushing…",
         };
         busy.to_owned()
     }
@@ -612,7 +614,7 @@ pub fn on_ask_key(state: &mut State, key: KeyEvent) -> Cmds {
     let n = ask.choices.len().max(1);
     match key.code {
         KeyCode::Esc => state.overlay = None,
-        _ if ask.sent.sending => {}
+        _ if ask.sent.sending() => {}
         KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => ask.selected = (ask.selected + 1) % n,
         KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => {
             ask.selected = (ask.selected + n - 1) % n;
@@ -652,10 +654,7 @@ fn answered(state: &mut State, route: &Route, answer: Answer) -> Cmds {
         Answer::DeleteAsset(name) => crate::release::assets::delete(state, &name),
         Answer::Gist { public } => crate::gist::create(state, route, public),
         Answer::DeleteGist => crate::gist::delete(state, route),
-        Answer::Site(a) => crate::site::answer(state, route, a),
-        Answer::Housekeeping(a) => crate::housekeeping::answer(state, route, a),
         Answer::CommitSuggestions(job) => crate::suggest::send(state, *job),
-        Answer::CommitMerge(job) => crate::conflicts::send(state, *job),
         Answer::Change(_) => Cmds::new(),
     }
 }

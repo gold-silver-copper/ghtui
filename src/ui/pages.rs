@@ -13,7 +13,7 @@ use crate::api::browse::{
     MilestoneDetail, MilestoneInfo, MilestoneList, Person, PrActivity, PrState, Profile, Readme,
     Release, RepoOverview, RepoSort, RepoSummary, Results, Reviewer, RunFilter, RunSummary,
     SearchKind, SearchResults, Severity, Short, Status, TagInfo, TeamDetail, TeamSummary,
-    TreeEntry, UserSummary, WikiDiff, WikiHistory, WikiPage, Workflow, WorkflowRun,
+    TreeEntry, UserSummary, Workflow, WorkflowRun,
 };
 use crate::api::model::{
     Capped, ChecksState, Label, Mergeable, MilestoneRef, PrDetail, PrRef, Readiness, RepoId,
@@ -24,7 +24,6 @@ use crate::store::{DraftComment, DraftSide};
 use crate::theme::{Bg, Syntax};
 
 use crate::ui::markdown::{self, LinkBase};
-use crate::ui::page::wrap;
 use crate::ui::page::{Frame, Link, Page, PageLine, Role, Seg, Tone};
 use crate::ui::text::{noun, short_sha, size, truncate, width};
 use crate::ui::{Fetched, Icons, cols, time};
@@ -34,54 +33,34 @@ mod conversation;
 mod create;
 mod files;
 mod home;
-mod housekeeping;
 mod inbox;
 mod lists;
-mod org;
 mod profile;
 mod project;
-mod projects;
 mod pull;
 mod repository;
 mod review;
 mod runs;
 mod security;
-mod settings;
 mod timeline;
 mod writes;
-
-// Insights, Explore, starred lists and packages (`crate::site`).
-mod charts;
-mod explore;
-mod insights;
-mod packages;
-mod starred;
 
 pub use commits::*;
 pub use conversation::*;
 pub use create::*;
 pub use files::*;
 pub use home::*;
-pub use housekeeping::*;
 pub use inbox::*;
 pub use lists::*;
-pub use org::*;
 pub use profile::*;
 pub use project::*;
-pub use projects::*;
 pub use pull::*;
 pub use repository::*;
 pub use review::*;
 pub use runs::*;
 pub use security::*;
-pub use settings::*;
 pub use timeline::{LinesAt, Marks, commit_comments, pinned_issues};
 pub use writes::*;
-
-pub use explore::*;
-pub use insights::*;
-pub use packages::*;
-pub use starred::*;
 
 // ---- URLs ----------------------------------------------------------------------
 
@@ -283,9 +262,7 @@ fn skeleton(page: &mut Page) {
 
 /// A box of rows still loading.
 pub fn loading_box(page: &mut Page, title: Vec<Seg>) {
-    page.box_top(title, Vec::new());
-    skeleton(page);
-    page.box_bottom();
+    page.boxed(title, Vec::new(), skeleton);
 }
 
 /// A flash banner across the page (errors), like GitHub's.
@@ -314,9 +291,7 @@ fn empty_row(page: &mut Page, text: &str) {
 
 /// A box holding only its empty state.
 fn empty_box(page: &mut Page, title: Seg, text: &str) {
-    page.box_top(vec![title], Vec::new());
-    empty_row(page, text);
-    page.box_bottom();
+    page.boxed(vec![title], Vec::new(), |page| empty_row(page, text));
 }
 
 /// The lines `build` adds, as one item opening `target`.
@@ -346,13 +321,7 @@ pub fn is_markdown(path: &str) -> bool {
 
 /// Each name once, in order.
 fn unique<'a>(names: impl IntoIterator<Item = &'a String>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for name in names {
-        if !out.contains(name) {
-            out.push(name.clone());
-        }
-    }
-    out
+    crate::unique(names).into_iter().cloned().collect()
 }
 
 /// `word` with its first letter a capital.
@@ -409,8 +378,6 @@ enum Rest {
     NextPage {
         total: Option<u64>,
     },
-    /// GitHub has more, uncounted, that ghtui doesn't read.
-    Uncounted,
 }
 
 /// A list drawn in a box: its rows and what it left out. A bare slice
@@ -500,11 +467,6 @@ fn rest_row(page: &mut Page, shown: usize, rest: Rest) {
             page.box_rule();
             return empty_row(page, &left_out_text(n, "more", "more"));
         }
-        Rest::Uncounted => {
-            page.box_rule();
-            let text = format!("… GitHub has more: the first {shown} are shown");
-            return empty_row(page, &text);
-        }
         Rest::At(n, url) => (Link::from(url), format!("… {n} more")),
         Rest::NextPage { total } => {
             let of = total.map_or_else(
@@ -528,7 +490,7 @@ fn count_of<T>(list: &impl Rows<T>) -> String {
         Rest::All => len.to_string(),
         Rest::OnGitHub(n) | Rest::At(n, _) => format!("{len} of {}", len as u64 + n),
         Rest::NextPage { total: Some(total) } => compact(total),
-        Rest::NextPage { total: None } | Rest::Uncounted => format!("{len}+"),
+        Rest::NextPage { total: None } => format!("{len}+"),
     }
 }
 
@@ -547,12 +509,12 @@ fn list_box<T>(
     empty: &str,
     row: impl FnMut(&mut Page, &T),
 ) {
-    page.box_top(title, right);
-    if list.rows().is_empty() {
-        empty_row(page, empty);
-    }
-    box_rows(page, list, row);
-    page.box_bottom();
+    page.boxed(title, right, |page| {
+        if list.rows().is_empty() {
+            empty_row(page, empty);
+        }
+        box_rows(page, list, row);
+    });
 }
 
 /// A list, once it's loaded, in a box titled `name` and its total.
@@ -639,10 +601,7 @@ fn day(iso: &str) -> String {
 pub struct Keys<'a> {
     pub comment: &'a str,
     pub find_file: &'a str,
-    pub archive: &'a str,
     pub filter: &'a str,
-    /// Resolving a pull request's conflicts.
-    pub resolve: &'a str,
 }
 
 /// What every page builder needs besides its data.

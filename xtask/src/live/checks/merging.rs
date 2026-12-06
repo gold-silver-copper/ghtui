@@ -17,15 +17,7 @@ pub const SUGGESTION: Check = Check::new(
     suggestion,
 );
 
-pub const CONFLICTS: Check = Check::new(
-    "conflicts",
-    ":resolve conflicts merges the base in with git, > takes its side, :commit merge pushes the merge",
-    conflicts,
-);
-
 const GITHUB: Duration = Duration::from_secs(30);
-/// GitHub works out whether a pull request conflicts after it's made.
-const MERGEABLE: Duration = Duration::from_secs(120);
 
 /// A branch made from `from` with `path` holding `text`, from objects;
 /// its commit. Deleted, with its pull requests closed, when the check
@@ -150,76 +142,5 @@ fn suggestion(cx: &mut Cx) -> Result<()> {
         Ok(resolved(number)?.then_some(()))
     })?;
     ghtui.wait_for("at its new head")?;
-    Ok(())
-}
-
-fn conflicts(cx: &mut Cx) -> Result<()> {
-    let run = cx.env.run_id.clone();
-    let (base, head) = (
-        format!("{}base-{run}", gh::BRANCH_PREFIX),
-        format!("{}head-{run}", gh::BRANCH_PREFIX),
-    );
-    let path = format!("live-conflict-{run}.txt");
-    let theirs = branch_with(cx, &base, "main", &path, "theirs\n")?;
-    let ours = branch_with(cx, &head, "main", &path, "ours\n")?;
-    let number = open_pr(cx, &head, &base)?;
-    until("GitHub to find the conflict", MERGEABLE, || {
-        let pr = gh::get(&format!("repos/{}/pulls/{number}", gh::REPO))?;
-        Ok((pr["mergeable"] == false).then_some(()))
-    })?;
-
-    let url = format!("https://github.com/{}/pull/{number}", gh::REPO);
-    let ghtui = cx.ghtui(&[&url])?;
-    ghtui.wait_for("wants to merge into")?;
-    ghtui.wait_followed()?;
-    cx.step(":resolve conflicts merges the base in, and shows the conflict")?;
-    let marker = format!(">>>>>>> {base}");
-    let mut shown = false;
-    // The pull request ghtui loaded may predate GitHub finding the
-    // conflict: then it says so, and `r` loads it again.
-    for _ in 0..5 {
-        ghtui.palette("resolve conflicts")?;
-        if ghtui
-            .wait_for_within(&marker, Duration::from_secs(20))
-            .is_ok()
-        {
-            shown = true;
-            break;
-        }
-        ghtui.keys("r")?;
-        ghtui.wait_followed()?;
-    }
-    ensure!(shown, "the conflict never showed");
-    ghtui.keys("/")?;
-    ghtui.type_text("theirs")?;
-    ghtui.keys("Enter")?;
-    cx.step("> takes the base's side")?;
-    ghtui.keys(">")?;
-    ghtui.wait_for("all resolved")?;
-    cx.step(":commit merge pushes the merge, after asking")?;
-    ghtui.palette("commit merge")?;
-    ghtui.wait_for(&format!("Commit the merge and push it to {head}?"))?;
-    ghtui.keys("Enter")?;
-    let merge = until("the merge on GitHub's branch", GITHUB, || {
-        let tip = gh::get(&format!("repos/{}/commits/{head}", gh::REPO))?;
-        Ok((tip["sha"] != ours.as_str()).then_some(tip))
-    })?;
-    let parents: Vec<&str> = (merge["parents"].as_array().into_iter().flatten())
-        .filter_map(|p| p["sha"].as_str())
-        .collect();
-    ensure!(
-        parents == [ours.as_str(), theirs.as_str()],
-        "its parents are {parents:?}"
-    );
-    let message = merge["commit"]["message"].as_str().unwrap_or_default();
-    ensure!(
-        message == format!("Merge branch '{base}' into {head}"),
-        "its message is {message}"
-    );
-    ensure!(
-        text_on(&head, &path)? == "theirs\n",
-        "the file isn't the base's"
-    );
-    ghtui.wait_for("No conflicts with the base branch")?;
     Ok(())
 }

@@ -94,86 +94,83 @@ pub(super) fn merge_box(
         (Readiness::Blocked, ..) => ("Merging is blocked", Role::Error),
         _ => ("This branch can be merged", Role::Success),
     };
-    page.box_top(vec![Seg::new(headline, role)], Vec::new());
-    // Each row: passed, failed, or neither yet.
-    let review = d.review.map(|r| match r {
-        ReviewDecision::Approved => (Some(true), "Changes approved"),
-        ReviewDecision::ChangesRequested => (Some(false), "Changes requested"),
-        ReviewDecision::ReviewRequired => (None, "Review required"),
-    });
-    let checks = d.checks.map(|c| match c {
-        ChecksState::Passing => (Some(true), "All checks have passed"),
-        ChecksState::Failing => (Some(false), "Some checks were not successful"),
-        ChecksState::Pending => (None, "Some checks haven't completed yet"),
-    });
-    let conflicts = match d.mergeable {
-        Mergeable::Yes => (Some(true), "No conflicts with the base branch".to_owned()),
-        Mergeable::Conflicting => (
-            Some(false),
-            format!(
-                "This branch has conflicts: {} resolves them, with git",
-                cx.keys.resolve
-            ),
-        ),
-        Mergeable::Unknown => (None, "Checking for conflicts…".to_owned()),
-    };
-    // Behind is a problem only where the repository requires it up to date.
-    let behind = d.behind_by.filter(|n| *n > 0).map(|n| {
-        let mark = if readiness == Readiness::Behind {
-            ("✗", Role::Error)
-        } else {
-            ("◦", Role::Meta)
-        };
-        (
-            mark,
-            format!("{} behind {}", plural(n, "commit"), d.base_ref),
-        )
-    });
-    // Where it's headed: the queue, auto-merge, or a queue it can join.
-    let queue = d.queued.map(|q| {
-        let ok = (q.state == QueueState::Unmergeable).then_some(false);
-        (ok, queue_place(&q, &d.base_ref))
-    });
-    let auto = (d.auto_merge.as_ref()).map(|a| (None, auto_merging(a, d.merge_queue)));
-    let rows = [review, checks].into_iter().flatten();
-    let rows = (queue.into_iter().chain(auto))
-        .chain(rows.map(|(ok, text)| (ok, text.to_owned())))
-        .chain([conflicts]);
-    let rows = rows.map(|(ok, text)| {
-        let mark = match ok {
-            Some(true) => ("✓", Role::Success),
-            Some(false) => ("✗", Role::Error),
-            None => ("●", Role::Accent),
-        };
-        (mark, text)
-    });
-    let joins = (d.merge_queue && d.queued.is_none()).then(|| {
-        (
-            ("◦", Role::Meta),
-            format!("{} merges through a merge queue", d.base_ref),
-        )
-    });
-    for ((icon, role), text) in rows.chain(behind).chain(joins) {
-        let mark = Seg::new(format!("{icon}  "), role);
-        body(page, vec![mark, Seg::new(text, Role::Body)]);
-    }
-    page.box_rule();
-    item(page, url::pull_tab(pr, "files"), |page, link| {
-        let review = match d.changed_files {
-            1 => "Review the changed file".to_owned(),
-            n => format!("Review the {n} changed files"),
-        };
-        let external = meta(format!("{}  ", icons.external()));
-        body(page, vec![external, Seg::linked(review, Role::Link, link)]);
-    });
-    if d.merge_queue {
-        let queue = url::merge_queue(&pr.repo, &d.base_ref);
-        item(page, queue, |page, link| {
-            let text = format!("See the merge queue for {}", d.base_ref);
-            body(page, vec![meta("   "), Seg::linked(text, Role::Link, link)]);
+    page.boxed(vec![Seg::new(headline, role)], Vec::new(), |page| {
+        // Each row: passed, failed, or neither yet.
+        let review = d.review.map(|r| match r {
+            ReviewDecision::Approved => (Some(true), "Changes approved"),
+            ReviewDecision::ChangesRequested => (Some(false), "Changes requested"),
+            ReviewDecision::ReviewRequired => (None, "Review required"),
         });
-    }
-    page.box_bottom();
+        let checks = d.checks.map(|c| match c {
+            ChecksState::Passing => (Some(true), "All checks have passed"),
+            ChecksState::Failing => (Some(false), "Some checks were not successful"),
+            ChecksState::Pending => (None, "Some checks haven't completed yet"),
+        });
+        let conflicts = match d.mergeable {
+            Mergeable::Yes => (Some(true), "No conflicts with the base branch".to_owned()),
+            Mergeable::Conflicting => (
+                Some(false),
+                "This branch has conflicts that must be resolved".to_owned(),
+            ),
+            Mergeable::Unknown => (None, "Checking for conflicts…".to_owned()),
+        };
+        // Behind is a problem only where the repository requires it up to date.
+        let behind = d.behind_by.filter(|n| *n > 0).map(|n| {
+            let mark = if readiness == Readiness::Behind {
+                ("✗", Role::Error)
+            } else {
+                ("◦", Role::Meta)
+            };
+            (
+                mark,
+                format!("{} behind {}", plural(n, "commit"), d.base_ref),
+            )
+        });
+        // Where it's headed: the queue, auto-merge, or a queue it can join.
+        let queue = d.queued.map(|q| {
+            let ok = (q.state == QueueState::Unmergeable).then_some(false);
+            (ok, queue_place(&q, &d.base_ref))
+        });
+        let auto = (d.auto_merge.as_ref()).map(|a| (None, auto_merging(a, d.merge_queue)));
+        let rows = [review, checks].into_iter().flatten();
+        let rows = (queue.into_iter().chain(auto))
+            .chain(rows.map(|(ok, text)| (ok, text.to_owned())))
+            .chain([conflicts]);
+        let rows = rows.map(|(ok, text)| {
+            let mark = match ok {
+                Some(true) => ("✓", Role::Success),
+                Some(false) => ("✗", Role::Error),
+                None => ("●", Role::Accent),
+            };
+            (mark, text)
+        });
+        let joins = (d.merge_queue && d.queued.is_none()).then(|| {
+            (
+                ("◦", Role::Meta),
+                format!("{} merges through a merge queue", d.base_ref),
+            )
+        });
+        for ((icon, role), text) in rows.chain(behind).chain(joins) {
+            let mark = Seg::new(format!("{icon}  "), role);
+            body(page, vec![mark, Seg::new(text, Role::Body)]);
+        }
+        page.box_rule();
+        item(page, url::pull_tab(pr, "files"), |page, link| {
+            let review = match d.changed_files {
+                1 => "Review the changed file".to_owned(),
+                n => format!("Review the {n} changed files"),
+            };
+            let external = meta(format!("{}  ", icons.external()));
+            body(page, vec![external, Seg::linked(review, Role::Link, link)]);
+        });
+        if d.merge_queue {
+            let queue = url::merge_queue(&pr.repo, &d.base_ref);
+            item(page, queue, |page, link| {
+                let text = format!("See the merge queue for {}", d.base_ref);
+                body(page, vec![meta("   "), Seg::linked(text, Role::Link, link)]);
+            });
+        }
+    });
 }
 
 /// "Auto-merge enabled by alice: squashed and merged when every
@@ -301,7 +298,6 @@ pub fn pr_conversation(
     pr: &PrRef,
     d: &PrDetail,
     activity: Fetched<'_, PrActivity>,
-    projects: Fetched<'_, Capped<crate::api::project::InProject>>,
     marks: Marks<'_>,
     cx: PageCtx<'_>,
 ) {
@@ -313,7 +309,7 @@ pub fn pr_conversation(
         reason = "the conversation says how it's going"
     )]
     let a = activity.ready_unchecked();
-    let aside = page.build_aside(|side| {
+    let sidebar = |side: &mut Page| {
         match a {
             Some(a) => {
                 let (head, author) = (&d.head_oid, &d.author);
@@ -324,7 +320,6 @@ pub fn pr_conversation(
         assignees(side, &d.assignees);
         label_list(side, &d.labels);
         milestone_aside(side, &pr.repo, d.milestone.as_ref());
-        timeline::projects_aside(side, projects);
         if let Some(a) = a {
             let none = "No issues linked";
             timeline::linked_aside(side, icons, &pr.repo, "Closes", &a.closing, none);
@@ -338,12 +333,18 @@ pub fn pr_conversation(
         let mut size = Vec::from(changes(d.additions, d.deletions));
         size.push(meta(format!(" in {}", plural(d.changed_files, "file"))));
         side.wrapped(size, 0, Frame::None);
-    });
+    };
+    let aside = page.build_aside(sidebar);
     pr_summary(page, pr, d, now);
-    // Without a sidebar, what it would say is said up here.
-    if !aside && let Some(a) = a {
-        timeline::pr_inline(page, icons, pr, d, a);
-        timeline::projects_inline(page, projects);
+    if !aside {
+        super::conversation::inline_meta(
+            page,
+            &pr.repo,
+            &d.assignees,
+            d.milestone.as_ref(),
+            None,
+            None,
+        );
     }
     let talk = Conversation::new(&pr.repo, &d.head_oid, &d.author, now, marks.unfolded);
     let reactions = &d.editable.reactions;

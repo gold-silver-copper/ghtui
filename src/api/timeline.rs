@@ -8,18 +8,16 @@
 use serde::{Deserialize, Serialize};
 
 use crate::api::browse::{
-    BotLogin, Comment, CommitInfo, PrCommitNode, RefName, RequestedReviewer, Reviewer, StateReason,
-    TeamSlug, TypeName, UserLogin, WireComment, WireIssueState, comment,
+    Comment, CommitInfo, PrCommitNode, RequestedReviewer, Reviewer, StateReason, TeamSlug,
+    WireComment, WireIssueState, comment,
 };
 use crate::api::edit::{Editable, WireReactionGroup, reactions};
 use crate::api::model::{
-    Capped, IssueState, Label, PrState, PrStatus, RepoId, ReviewState, Status, author, count,
+    Capped, IssueState, Label, NodeId, PrState, PrStatus, RepoId, ReviewState, Status, author,
 };
 use crate::api::queries::{
-    Actor, BigInt, CommitOid, DateTime, Label as QLabel, PageVariablesFields, RepositoryName,
-    fragments, nodes,
+    Actor, BigInt, CommitOid, Counted, DateTime, Named, RepositoryName, Total, fragments, nodes,
 };
-use crate::schema::schema;
 
 // ---- models ------------------------------------------------------------------
 
@@ -171,15 +169,6 @@ pub enum What {
         title: String,
         added: bool,
     },
-    /// Added to or removed from a project.
-    Project {
-        added: bool,
-    },
-    /// Moved between a project's statuses.
-    ProjectStatus {
-        from: String,
-        to: String,
-    },
     ReviewRequested {
         who: Option<Reviewer>,
         added: bool,
@@ -260,7 +249,6 @@ impl What {
             What::Labeled { .. } => "labels",
             What::Assigned { .. } => "assignees",
             What::Milestoned { .. } => "milestone",
-            What::Project { .. } | What::ProjectStatus { .. } => "project",
             What::ReviewRequested { .. } => "reviewers",
             What::ReviewDismissed { .. } => "dismissed",
             What::Renamed { .. } => "title",
@@ -315,79 +303,49 @@ pub struct Requested {
 
 // ---- wire: the items -------------------------------------------------------------
 
-/// The events: each is who and when, and what else it carries, `?` marking
-/// what may be null. cynic's derive names its locals with the span of each
-/// field type's first token, so this macro writes that token itself: a type
-/// is `Option<T>` or `self::T`, never the caller's own tokens.
+/// The events: each is who and when, and what else it carries.
 macro_rules! events {
-    ($($name:ident = $graphql:literal { $($field:ident: $(?$opt:ident)? $($ty:ident)?),* $(,)? }),* $(,)?) => {$(
-        #[derive(cynic::QueryFragment, Debug)]
-        #[cynic(graphql_type = $graphql)]
+    ($($name:ident { $($field:ident: $ty:ty),* $(,)? }),* $(,)?) => {$(
+        #[derive(serde::Deserialize, Debug)]
+        #[serde(rename_all = "camelCase")]
         pub struct $name {
             pub actor: Option<Actor>,
             pub created_at: DateTime,
-            $(pub $field: $(Option<$opt>)? $(self::$ty)?,)*
+            $(pub $field: $ty,)*
         }
     )*};
 }
 
-// events! writes `self::String`, and the prelude's String isn't in `self`
-// (nor is the primitive bool).
-use std::primitive::bool;
-use std::string::String;
-
 events! {
-    ReopenedEv = "ReopenedEvent" {},
-    ReadyEv = "ReadyForReviewEvent" {},
-    DraftEv = "ConvertToDraftEvent" {},
-    RestoredEv = "HeadRefRestoredEvent" {},
-    UnlockedEv = "UnlockedEvent" {},
-    PinnedEv = "PinnedEvent" {},
-    UnpinnedEv = "UnpinnedEvent" {},
-    AutoMergeOnEv = "AutoMergeEnabledEvent" {},
-    AutoMergeOffEv = "AutoMergeDisabledEvent" {},
-    QueuedEv = "AddedToMergeQueueEvent" {},
-    DiscussionEv = "ConvertedToDiscussionEvent" {},
-    ProjectAddedEv = "AddedToProjectV2Event" {},
-    ProjectRemovedEv = "RemovedFromProjectV2Event" {},
-    ClosedEv = "ClosedEvent" { closer: ?WireCloser, state_reason: ?StateReason },
-    MergedEv = "MergedEvent" { commit: ?CommitOid, merge_ref_name: String },
-    ReferencedEv = "ReferencedEvent" { commit: ?CommitOid, commit_repository: RepositoryName },
-    LabeledEv = "LabeledEvent" { label: QLabel },
-    UnlabeledEv = "UnlabeledEvent" { label: QLabel },
-    AssignedEv = "AssignedEvent" { assignee: ?WireAssignee },
-    UnassignedEv = "UnassignedEvent" { assignee: ?WireAssignee },
-    MilestonedEv = "MilestonedEvent" { milestone_title: String },
-    DemilestonedEv = "DemilestonedEvent" { milestone_title: String },
-    StatusChangedEv = "ProjectV2ItemStatusChangedEvent" { previous_status: String, status: String },
-    ReviewRequestedEv = "ReviewRequestedEvent" { requested_reviewer: ?RequestedReviewer },
-    ReviewUnrequestedEv = "ReviewRequestRemovedEvent" { requested_reviewer: ?RequestedReviewer },
-    DismissedEv = "ReviewDismissedEvent" { dismissal_message: ?String, review: ?ReviewAuthor },
-    RenamedEv = "RenamedTitleEvent" { previous_title: String, current_title: String },
-    HeadPushedEv = "HeadRefForcePushedEvent" { before_commit: ?CommitOid, after_commit: ?CommitOid },
-    BasePushedEv = "BaseRefForcePushedEvent" { before_commit: ?CommitOid, after_commit: ?CommitOid },
-    DeletedEv = "HeadRefDeletedEvent" { head_ref_name: String },
-    BaseChangedEv = "BaseRefChangedEvent" { previous_ref_name: String, current_ref_name: String },
-    LockedEv = "LockedEvent" { lock_reason: ?LockReason },
-    TransferredEv = "TransferredEvent" { from_repository: ?RepositoryName },
-    DuplicateEv = "MarkedAsDuplicateEvent" { canonical: ?IssueOrPrLink },
-    NotDuplicateEv = "UnmarkedAsDuplicateEvent" { canonical: ?IssueOrPrLink },
-    DequeuedEv = "RemovedFromMergeQueueEvent" { reason: ?String },
-    SubAddedEv = "SubIssueAddedEvent" { sub_issue: ?LinkedIssue },
-    SubRemovedEv = "SubIssueRemovedEvent" { sub_issue: ?LinkedIssue },
-    ParentAddedEv = "ParentIssueAddedEvent" { parent: ?LinkedIssue },
-    ParentRemovedEv = "ParentIssueRemovedEvent" { parent: ?LinkedIssue },
-    TypeAddedEv = "IssueTypeAddedEvent" { issue_type: ?TypeName },
-    TypeChangedEv = "IssueTypeChangedEvent" { issue_type: ?TypeName, prev_issue_type: ?TypeName },
-    TypeRemovedEv = "IssueTypeRemovedEvent" { issue_type: ?TypeName },
-    CrossReferencedEv = "CrossReferencedEvent" { source: Subject, will_close_target: bool },
+    BareEv {},
+    ClosedEv { closer: Option<WireCloser>, state_reason: Option<StateReason> },
+    MergedEv { commit: Option<CommitOid>, merge_ref_name: String },
+    ReferencedEv { commit: Option<CommitOid>, commit_repository: RepositoryName },
+    LabeledEv { label: Label },
+    AssignedEv { assignee: Option<WireAssignee> },
+    MilestonedEv { milestone_title: String },
+    ReviewRequestedEv { requested_reviewer: Option<RequestedReviewer> },
+    DismissedEv { dismissal_message: Option<String>, review: Option<ReviewAuthor> },
+    RenamedEv { previous_title: String, current_title: String },
+    PushedEv { before_commit: Option<CommitOid>, after_commit: Option<CommitOid> },
+    DeletedEv { head_ref_name: String },
+    BaseChangedEv { previous_ref_name: String, current_ref_name: String },
+    LockedEv { lock_reason: Option<LockReason> },
+    TransferredEv { from_repository: Option<RepositoryName> },
+    DuplicateEv { canonical: Option<Subject> },
+    DequeuedEv { reason: Option<String> },
+    SubIssueEv { sub_issue: Option<LinkedIssue> },
+    ParentIssueEv { parent: Option<LinkedIssue> },
+    TypeEv { issue_type: Option<Named> },
+    TypeChangedEv { issue_type: Option<Named>, prev_issue_type: Option<Named> },
+    CrossReferencedEv { source: Subject, will_close_target: bool },
 }
 
 /// An issue a timeline names.
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "Issue")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct LinkedIssue {
-    pub number: i32,
+    pub number: u64,
     pub title: String,
     pub state: WireIssueState,
     pub state_reason: Option<StateReason>,
@@ -395,54 +353,46 @@ pub struct LinkedIssue {
 }
 
 /// A pull request a timeline names.
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequest")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct LinkedPr {
-    pub number: i32,
+    pub number: u64,
     pub title: String,
-    #[cynic(spread)]
+    #[serde(flatten)]
     pub status: PrStatus,
     pub repository: RepositoryName,
 }
 
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "ReferencedSubject")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "__typename")]
 pub enum Subject {
     Issue(LinkedIssue),
     PullRequest(LinkedPr),
-    #[cynic(fallback)]
+    #[serde(other)]
     Other,
 }
 
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "IssueOrPullRequest")]
-pub enum IssueOrPrLink {
-    Issue(LinkedIssue),
-    PullRequest(LinkedPr),
-    #[cynic(fallback)]
-    Other,
-}
-
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "Closer")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "__typename")]
 pub enum WireCloser {
     Commit(CommitOid),
     PullRequest(LinkedPr),
-    #[cynic(fallback)]
+    #[serde(other)]
     Other,
 }
 
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "Assignee")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "__typename")]
 pub enum WireAssignee {
-    User(UserLogin),
-    Bot(BotLogin),
-    #[cynic(fallback)]
+    User(Actor),
+    Bot(Actor),
+    #[serde(other)]
     Other,
 }
 
 words! {
-    #[derive(cynic::Enum, Hash)]
+    #[derive(serde::Serialize, serde::Deserialize, Hash)]
+    #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
     pub enum LockReason {
         pub(crate) fn wire,
         /// "off-topic", "too heated".
@@ -454,13 +404,13 @@ words! {
     TooHeated "TOO_HEATED" "too heated";
 }
 
-fragments! { author: Option<Actor>; ReviewAuthor = "PullRequestReview" }
+fragments! { author: Option<Actor>; ReviewAuthor }
 
 /// A review, as the timeline and the list of reviews have it.
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequestReview")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireReview {
-    pub id: cynic::Id,
+    pub id: NodeId,
     /// `databaseId` overflows GraphQL's `Int` on newer reviews.
     pub full_database_id: Option<BigInt>,
     pub author: Option<Actor>,
@@ -469,171 +419,116 @@ pub struct WireReview {
     pub submitted_at: Option<DateTime>,
     pub created_at: DateTime,
     pub commit: Option<CommitOid>,
-    #[arguments(first: 0)]
-    pub comments: crate::api::queries::ReviewCommentCount,
+    pub comments: Total,
     pub viewer_can_update: bool,
     pub viewer_can_delete: bool,
     pub viewer_can_react: bool,
     pub reaction_groups: Option<Vec<WireReactionGroup>>,
 }
 
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "PullRequestTimelineItems")]
-pub enum PrItem {
+/// An item of a timeline, an issue's or a pull request's: each asks for
+/// the kinds it can have.
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "__typename")]
+pub enum TimelineItem {
     IssueComment(Box<WireComment>),
     PullRequestReview(Box<WireReview>),
     PullRequestCommit(PrCommitNode),
     ClosedEvent(ClosedEv),
-    ReopenedEvent(ReopenedEv),
+    ReopenedEvent(BareEv),
     MergedEvent(MergedEv),
     CrossReferencedEvent(CrossReferencedEv),
     ReferencedEvent(ReferencedEv),
     LabeledEvent(LabeledEv),
-    UnlabeledEvent(UnlabeledEv),
+    UnlabeledEvent(LabeledEv),
     AssignedEvent(AssignedEv),
-    UnassignedEvent(UnassignedEv),
+    UnassignedEvent(AssignedEv),
     MilestonedEvent(MilestonedEv),
-    DemilestonedEvent(DemilestonedEv),
-    AddedToProjectV2Event(ProjectAddedEv),
-    RemovedFromProjectV2Event(ProjectRemovedEv),
-    ProjectV2ItemStatusChangedEvent(StatusChangedEv),
+    DemilestonedEvent(MilestonedEv),
     ReviewRequestedEvent(ReviewRequestedEv),
-    ReviewRequestRemovedEvent(ReviewUnrequestedEv),
+    ReviewRequestRemovedEvent(ReviewRequestedEv),
     ReviewDismissedEvent(DismissedEv),
     RenamedTitleEvent(RenamedEv),
-    ReadyForReviewEvent(ReadyEv),
-    ConvertToDraftEvent(DraftEv),
-    HeadRefForcePushedEvent(HeadPushedEv),
-    BaseRefForcePushedEvent(BasePushedEv),
+    ReadyForReviewEvent(BareEv),
+    ConvertToDraftEvent(BareEv),
+    HeadRefForcePushedEvent(PushedEv),
+    BaseRefForcePushedEvent(PushedEv),
     HeadRefDeletedEvent(DeletedEv),
-    HeadRefRestoredEvent(RestoredEv),
+    HeadRefRestoredEvent(BareEv),
     BaseRefChangedEvent(BaseChangedEv),
     LockedEvent(LockedEv),
-    UnlockedEvent(UnlockedEv),
+    UnlockedEvent(BareEv),
     MarkedAsDuplicateEvent(DuplicateEv),
-    UnmarkedAsDuplicateEvent(NotDuplicateEv),
-    AutoMergeEnabledEvent(AutoMergeOnEv),
-    AutoMergeDisabledEvent(AutoMergeOffEv),
-    AddedToMergeQueueEvent(QueuedEv),
+    UnmarkedAsDuplicateEvent(DuplicateEv),
+    AutoMergeEnabledEvent(BareEv),
+    AutoMergeDisabledEvent(BareEv),
+    AddedToMergeQueueEvent(BareEv),
     RemovedFromMergeQueueEvent(DequeuedEv),
-    #[cynic(fallback)]
-    Other,
-}
-
-#[derive(cynic::InlineFragments, Debug)]
-#[cynic(graphql_type = "IssueTimelineItems")]
-pub enum IssueItem {
-    IssueComment(Box<WireComment>),
-    ClosedEvent(ClosedEv),
-    ReopenedEvent(ReopenedEv),
-    CrossReferencedEvent(CrossReferencedEv),
-    ReferencedEvent(ReferencedEv),
-    LabeledEvent(LabeledEv),
-    UnlabeledEvent(UnlabeledEv),
-    AssignedEvent(AssignedEv),
-    UnassignedEvent(UnassignedEv),
-    MilestonedEvent(MilestonedEv),
-    DemilestonedEvent(DemilestonedEv),
-    AddedToProjectV2Event(ProjectAddedEv),
-    RemovedFromProjectV2Event(ProjectRemovedEv),
-    ProjectV2ItemStatusChangedEvent(StatusChangedEv),
-    RenamedTitleEvent(RenamedEv),
-    LockedEvent(LockedEv),
-    UnlockedEvent(UnlockedEv),
-    PinnedEvent(PinnedEv),
-    UnpinnedEvent(UnpinnedEv),
+    PinnedEvent(BareEv),
+    UnpinnedEvent(BareEv),
     TransferredEvent(TransferredEv),
-    MarkedAsDuplicateEvent(DuplicateEv),
-    UnmarkedAsDuplicateEvent(NotDuplicateEv),
-    SubIssueAddedEvent(SubAddedEv),
-    SubIssueRemovedEvent(SubRemovedEv),
-    ParentIssueAddedEvent(ParentAddedEv),
-    ParentIssueRemovedEvent(ParentRemovedEv),
-    IssueTypeAddedEvent(TypeAddedEv),
+    SubIssueAddedEvent(SubIssueEv),
+    SubIssueRemovedEvent(SubIssueEv),
+    ParentIssueAddedEvent(ParentIssueEv),
+    ParentIssueRemovedEvent(ParentIssueEv),
+    IssueTypeAddedEvent(TypeEv),
     IssueTypeChangedEvent(TypeChangedEv),
-    IssueTypeRemovedEvent(TypeRemovedEv),
-    ConvertedToDiscussionEvent(DiscussionEv),
-    #[cynic(fallback)]
+    IssueTypeRemovedEvent(TypeEv),
+    ConvertedToDiscussionEvent(BareEv),
+    #[serde(other)]
     Other,
 }
 
-fragments! {
-    counted:
-    PrTimeline = "PullRequestTimelineItemsConnection" => PrItem,
-    IssueTimeline = "IssueTimelineItemsConnection" => IssueItem,
-    Issues = "IssueConnection" => LinkedIssue,
-    ClosedBy = "PullRequestConnection" => LinkedPr,
-    Branches = "LinkedBranchConnection" => WireLinkedBranch,
-    LatestReviews = "PullRequestReviewConnection" => WireLatest,
-    Requests = "ReviewRequestConnection" => WireRequest,
-    PendingReviews = "PullRequestReviewConnection" => WireReview,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "LinkedBranch")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireLinkedBranch {
-    #[cynic(rename = "ref")]
-    pub branch: Option<RefName>,
+    #[serde(rename = "ref")]
+    pub branch: Option<Named>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "SubIssuesSummary")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireProgress {
-    pub completed: i32,
-    pub total: i32,
+    pub completed: u64,
+    pub total: u64,
 }
 
-fragments! {
-    counted:
-    OnBehalfOf = "TeamConnection" => TeamSlug,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequestReview")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireLatest {
     pub full_database_id: Option<BigInt>,
     pub author: Option<Actor>,
     pub state: ReviewState,
     pub submitted_at: Option<DateTime>,
     pub commit: Option<CommitOid>,
-    #[arguments(first: 10)]
-    pub on_behalf_of: OnBehalfOf,
+    pub on_behalf_of: Counted<TeamSlug>,
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequestReview")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Opinion {
     pub state: ReviewState,
 }
 
-fragments! {
-    counted:
-    Opinions = "PullRequestReviewConnection" => Opinion,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct PinnedIssue {
     pub issue: LinkedIssue,
 }
 
-fragments! {
-    counted:
-    PinnedIssues = "PinnedIssueConnection" => PinnedIssue,
-}
-
 /// A repository's pinned issues.
-pub(crate) fn pinned_issues(p: PinnedIssues) -> Capped<Linked> {
-    capped(p.total_count, p.nodes, |p| p.issue.into_linked())
+pub(crate) fn pinned_issues(p: Counted<PinnedIssue>) -> Capped<Linked> {
+    p.filter_capped(|p| p.issue.into_linked())
 }
 
 /// How many reviewers' latest word is an approval.
-pub(crate) fn approvals(o: Option<Opinions>) -> u64 {
+pub(crate) fn approvals(o: Option<Counted<Opinion>>) -> u64 {
     let approved = o.map(|o| nodes(o.nodes).filter(|r| r.state == ReviewState::Approved));
     approved.map_or(0, |a| a.count() as u64)
 }
 
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "ReviewRequest")]
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct WireRequest {
     pub as_code_owner: bool,
     pub requested_reviewer: Option<RequestedReviewer>,
@@ -644,16 +539,9 @@ pub struct WireRequest {
 fn event(actor_: Option<Actor>, at: DateTime, what: What) -> Item {
     Item::Event(Event {
         actor: author(actor_),
-        at: at.0,
+        at,
         what,
     })
-}
-
-fn label(l: QLabel) -> Label {
-    Label {
-        name: l.name,
-        color: l.color,
-    }
 }
 
 fn linked(issue: Option<LinkedIssue>) -> Option<Linked> {
@@ -661,18 +549,18 @@ fn linked(issue: Option<LinkedIssue>) -> Option<Linked> {
 }
 
 fn oid(c: Option<CommitOid>) -> Option<String> {
-    c.map(|c| c.oid.0)
+    c.map(|c| c.oid)
 }
 
 fn database_id(id: Option<BigInt>) -> Option<u64> {
-    id.and_then(|id| id.0.parse().ok())
+    id.and_then(|id| id.parse().ok())
 }
 
 impl LinkedIssue {
     pub(crate) fn into_linked(self) -> Option<Linked> {
         Some(Linked {
             repo: RepoId::parse(&self.repository.name_with_owner)?,
-            number: count(self.number),
+            number: self.number,
             title: self.title,
             state: LinkedState::Issue(crate::api::browse::issue_state(
                 self.state,
@@ -686,7 +574,7 @@ impl LinkedPr {
     pub(crate) fn into_linked(self) -> Option<Linked> {
         Some(Linked {
             repo: RepoId::parse(&self.repository.name_with_owner)?,
-            number: count(self.number),
+            number: self.number,
             title: self.title,
             state: LinkedState::Pr(self.status.into()),
         })
@@ -699,16 +587,6 @@ impl Subject {
             Subject::Issue(i) => i.into_linked(),
             Subject::PullRequest(p) => p.into_linked(),
             Subject::Other => None,
-        }
-    }
-}
-
-impl IssueOrPrLink {
-    fn into_linked(self) -> Option<Linked> {
-        match self {
-            IssueOrPrLink::Issue(i) => i.into_linked(),
-            IssueOrPrLink::PullRequest(p) => p.into_linked(),
-            IssueOrPrLink::Other => None,
         }
     }
 }
@@ -737,11 +615,11 @@ impl WireReview {
             author: author(self.author),
             state: self.state,
             body: self.body,
-            at: self.submitted_at.unwrap_or(self.created_at).0,
+            at: self.submitted_at.unwrap_or(self.created_at),
             commit: oid(self.commit),
-            comments: count(self.comments.total_count),
+            comments: self.comments.total_count,
             editable: Editable {
-                id: self.id.into(),
+                id: self.id,
                 can_update: self.viewer_can_update,
                 can_delete: self.viewer_can_delete,
                 can_react: self.viewer_can_react,
@@ -751,16 +629,31 @@ impl WireReview {
     }
 }
 
-/// A timeline's items: its comments, the `$arm`s it has besides, and its
-/// events, each `Variant(e) => what` (who and when come from `e`; a `?`
-/// in `what` leaves the event out). The events both kinds of timeline
-/// have are written here once.
-macro_rules! timeline_items {
-    ($item:expr, $ty:ident, { $($arm:tt)* } $($v:ident($e:ident) => $what:expr,)*) => {
-        timeline_items!(@all $item, $ty, { $($arm)* }
+/// What a timeline's item reads as: for an event, `Variant(e) => what`,
+/// who and when coming from `e`; a `?` in `what` leaves the event out.
+macro_rules! item {
+    ($item:expr; $($v:ident($e:ident) => $what:expr,)*) => {
+        match $item {
+            TimelineItem::IssueComment(c) => Some(Item::Comment(comment(*c))),
+            TimelineItem::PullRequestReview(r) => Some(Item::Review(r.into_review())),
+            TimelineItem::PullRequestCommit(c) => {
+                let at = c.commit.committed_date.clone();
+                let info = c.commit.into_info();
+                let actor = info.author.login().unwrap_or_default().to_owned();
+                Some(Item::Event(Event { actor, at, what: What::Committed(info) }))
+            }
+            $(TimelineItem::$v($e) => Some(event($e.actor, $e.created_at, $what)),)*
+            TimelineItem::Other => None,
+        }
+    };
+}
+
+impl TimelineItem {
+    pub(crate) fn into_item(self) -> Option<Item> {
+        item!(self;
             ClosedEvent(e) => {
                 let by = match e.closer {
-                    Some(WireCloser::Commit(c)) => Some(Closer::Commit(c.oid.0)),
+                    Some(WireCloser::Commit(c)) => Some(Closer::Commit(c.oid)),
                     Some(WireCloser::PullRequest(p)) => p.into_linked().map(Closer::Pr),
                     _ => None,
                 };
@@ -780,52 +673,23 @@ macro_rules! timeline_items {
                 let repo = RepoId::parse(&e.commit_repository.name_with_owner);
                 What::Referenced { commit: oid(e.commit)?, repo }
             },
-            LabeledEvent(e) => What::Labeled { label: label(e.label), added: true },
-            UnlabeledEvent(e) => What::Labeled { label: label(e.label), added: false },
+            LabeledEvent(e) => What::Labeled { label: e.label, added: true },
+            UnlabeledEvent(e) => What::Labeled { label: e.label, added: false },
             AssignedEvent(e) => What::Assigned { who: assignee(e.assignee), added: true },
             UnassignedEvent(e) => What::Assigned { who: assignee(e.assignee), added: false },
             MilestonedEvent(e) => What::Milestoned { title: e.milestone_title, added: true },
             DemilestonedEvent(e) => What::Milestoned { title: e.milestone_title, added: false },
-            AddedToProjectV2Event(e) => What::Project { added: true },
-            RemovedFromProjectV2Event(e) => What::Project { added: false },
-            ProjectV2ItemStatusChangedEvent(e) => {
-                What::ProjectStatus { from: e.previous_status, to: e.status }
-            },
             RenamedTitleEvent(e) => What::Renamed { from: e.previous_title, to: e.current_title },
             LockedEvent(e) => What::Locked { reason: e.lock_reason.map(|r| r.said().to_owned()) },
             UnlockedEvent(e) => What::Unlocked,
             MarkedAsDuplicateEvent(e) => What::MarkedDuplicate {
-                of: e.canonical.and_then(IssueOrPrLink::into_linked),
+                of: e.canonical.and_then(Subject::into_linked),
                 undone: false,
             },
             UnmarkedAsDuplicateEvent(e) => What::MarkedDuplicate {
-                of: e.canonical.and_then(IssueOrPrLink::into_linked),
+                of: e.canonical.and_then(Subject::into_linked),
                 undone: true,
             },
-            $($v($e) => $what,)*
-        )
-    };
-    (@all $item:expr, $ty:ident, { $($arm:tt)* } $($v:ident($e:ident) => $what:expr,)*) => {
-        match $item {
-            $ty::IssueComment(c) => Some(Item::Comment(comment(*c))),
-            $($arm)*
-            $($ty::$v($e) => Some(event($e.actor, $e.created_at, $what)),)*
-            $ty::Other => None,
-        }
-    };
-}
-
-impl PrItem {
-    pub(crate) fn into_item(self) -> Option<Item> {
-        timeline_items!(self, PrItem, {
-            PrItem::PullRequestReview(r) => Some(Item::Review(r.into_review())),
-            PrItem::PullRequestCommit(c) => {
-                let at = c.commit.committed_date.0.clone();
-                let info = c.commit.into_info();
-                let actor = info.author.login().unwrap_or_default().to_owned();
-                Some(Item::Event(Event { actor, at, what: What::Committed(info) }))
-            }
-        }
             MergedEvent(e) => What::Merged { commit: oid(e.commit), into: e.merge_ref_name },
             ReviewRequestedEvent(e) => {
                 What::ReviewRequested { who: reviewer(e.requested_reviewer), added: true }
@@ -861,13 +725,6 @@ impl PrItem {
                 added: false,
                 reason: e.reason.filter(|r| !r.trim().is_empty()),
             },
-        )
-    }
-}
-
-impl IssueItem {
-    pub(crate) fn into_item(self) -> Option<Item> {
-        timeline_items!(self, IssueItem, {}
             PinnedEvent(e) => What::Pinned { pinned: true },
             UnpinnedEvent(e) => What::Pinned { pinned: false },
             TransferredEvent(e) => {
@@ -892,32 +749,22 @@ impl IssueItem {
     }
 }
 
-/// The nodes `f` makes items, of a connection's `total`.
-fn capped<N, T>(
-    total: i32,
-    list: Option<Vec<Option<N>>>,
-    f: impl FnMut(N) -> Option<T>,
-) -> Capped<T> {
-    Capped::new(nodes(list).filter_map(f).collect(), count(total))
-}
-
 /// A timeline's items, oldest first, of how many there are in all: what
 /// ghtui doesn't show isn't left out.
-fn timeline<N>(
-    total: i32,
-    list: Option<Vec<Option<N>>>,
-    item: fn(N) -> Option<Item>,
-) -> Capped<Item> {
+fn timeline(total: u64, list: Option<Vec<Option<TimelineItem>>>) -> Capped<Item> {
     let fetched = list.as_ref().map_or(0, Vec::len) as u64;
-    let items: Vec<Item> = nodes(list).filter_map(item).collect();
+    let items: Vec<Item> = (nodes(list).filter_map(TimelineItem::into_item)).collect();
     let unshown = fetched.saturating_sub(items.len() as u64);
-    Capped::new(items, count(total).saturating_sub(unshown))
+    Capped::new(items, total.saturating_sub(unshown))
 }
 
 /// A pull request's timeline. Your pending review, which the timeline may
 /// not have, comes last.
-pub(crate) fn pr_timeline(t: PrTimeline, pending: Option<PendingReviews>) -> Capped<Item> {
-    let timeline = timeline(t.total_count, t.nodes, PrItem::into_item);
+pub(crate) fn pr_timeline(
+    t: Counted<TimelineItem>,
+    pending: Option<Counted<WireReview>>,
+) -> Capped<Item> {
+    let timeline = timeline(t.total_count, t.nodes);
     let has_pending =
         (timeline.iter()).any(|i| matches!(i, Item::Review(r) if r.state == ReviewState::Pending));
     let pending = pending.and_then(|p| nodes(p.nodes).next());
@@ -928,36 +775,36 @@ pub(crate) fn pr_timeline(t: PrTimeline, pending: Option<PendingReviews>) -> Cap
     Capped::new(items, total)
 }
 
-pub(crate) fn issue_timeline(t: IssueTimeline) -> Capped<Item> {
-    timeline(t.total_count, t.nodes, IssueItem::into_item)
+pub(crate) fn issue_timeline(t: Counted<TimelineItem>) -> Capped<Item> {
+    timeline(t.total_count, t.nodes)
 }
 
-pub(crate) fn linked_issues(c: Issues) -> Capped<Linked> {
-    capped(c.total_count, c.nodes, LinkedIssue::into_linked)
+pub(crate) fn linked_issues(c: Counted<LinkedIssue>) -> Capped<Linked> {
+    c.filter_capped(LinkedIssue::into_linked)
 }
 
-pub(crate) fn linked_prs(c: ClosedBy) -> Capped<Linked> {
-    capped(c.total_count, c.nodes, LinkedPr::into_linked)
+pub(crate) fn linked_prs(c: Counted<LinkedPr>) -> Capped<Linked> {
+    c.filter_capped(LinkedPr::into_linked)
 }
 
-pub(crate) fn branches(b: Branches) -> Capped<String> {
-    capped(b.total_count, b.nodes, |b| Some(b.branch?.name))
+pub(crate) fn branches(b: Counted<WireLinkedBranch>) -> Capped<String> {
+    b.filter_capped(|b| Some(b.branch?.name))
 }
 
 pub(crate) fn progress(p: &WireProgress) -> Option<Progress> {
-    (p.total > 0).then(|| Progress {
-        done: count(p.completed),
-        total: count(p.total),
+    (p.total > 0).then_some(Progress {
+        done: p.completed,
+        total: p.total,
     })
 }
 
-pub(crate) fn latest(l: Option<LatestReviews>) -> Capped<Latest> {
+pub(crate) fn latest(l: Option<Counted<WireLatest>>) -> Capped<Latest> {
     l.map_or_else(Capped::default, |l| {
         l.into_capped(|r| Latest {
             author: author(r.author),
             state: r.state,
             id: database_id(r.full_database_id),
-            at: r.submitted_at.map(|d| d.0).unwrap_or_default(),
+            at: r.submitted_at.unwrap_or_default(),
             commit: oid(r.commit),
             for_teams: nodes(r.on_behalf_of.nodes)
                 .map(|t| t.combined_slug)
@@ -968,41 +815,15 @@ pub(crate) fn latest(l: Option<LatestReviews>) -> Capped<Latest> {
 
 /// Who a pull request's review requests name; one GitHub's types don't
 /// cover (an enterprise team) counts as left out.
-pub(crate) fn requested(r: Option<Requests>) -> Capped<Requested> {
+pub(crate) fn requested(r: Option<Counted<WireRequest>>) -> Capped<Requested> {
     r.map_or_else(Capped::default, |r| {
-        capped(r.total_count, r.nodes, |r| {
+        r.filter_capped(|r| {
             Some(Requested {
                 who: reviewer(r.requested_reviewer)?,
                 code_owner: r.as_code_owner,
             })
         })
     })
-}
-
-// ---- a pull request's reviews ----------------------------------------------------------
-
-fragments! {
-    root "Query" repository(owner, name);
-    /// A page of a pull request's reviews, oldest first.
-    ReviewsQuery("PageVariables") => RepoReviews,
-}
-fragments! {
-    root "Repository" pull_request(number);
-    RepoReviews("PageVariables") => PrReviews,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequest", variables = "PageVariables")]
-pub struct PrReviews {
-    #[arguments(first: 100, after: $after)]
-    pub reviews: Option<ReviewsPage>,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(graphql_type = "PullRequestReviewConnection")]
-pub struct ReviewsPage {
-    pub page_info: crate::api::queries::PageInfo,
-    pub nodes: Option<Vec<Option<WireReview>>>,
 }
 
 #[cfg(test)]
@@ -1042,7 +863,7 @@ mod tests {
             "latestReviews": null,
             "closingIssuesReferences": null,
             "mergeCommit": null,
-            "pending_review": {"totalCount": 1, "nodes": [review("PENDING")]},
+            "pendingReview": {"totalCount": 1, "nodes": [review("PENDING")]},
         }));
         let a = wire.into_activity();
         let [Item::Review(r), Item::Event(e), Item::Review(mine)] = a.timeline.items.as_slice()
@@ -1068,7 +889,7 @@ mod tests {
 
     #[test]
     fn a_closing_commit_and_a_will_close_reference_read_as_github_says_them() {
-        let items: Vec<PrItem> = decode(serde_json::json!([
+        let items: Vec<TimelineItem> = decode(serde_json::json!([
             {"__typename": "CrossReferencedEvent", "actor": {"login": "bob"},
              "createdAt": "2026-01-01T00:00:00Z", "willCloseTarget": true,
              "source": {"__typename": "PullRequest", "number": 5, "title": "Fix",
@@ -1079,7 +900,10 @@ mod tests {
              "closer": {"__typename": "Commit", "oid": "abc"}},
             {"__typename": "SomethingNew"}
         ]));
-        let items: Vec<Item> = items.into_iter().filter_map(PrItem::into_item).collect();
+        let items: Vec<Item> = items
+            .into_iter()
+            .filter_map(TimelineItem::into_item)
+            .collect();
         let [Item::Event(refd), Item::Event(closed)] = items.as_slice() else {
             panic!("{items:?}")
         };

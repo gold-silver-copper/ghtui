@@ -1,17 +1,15 @@
 //! The GitHub client: one HTTP client (reqwest) for GraphQL and REST, with
 //! our own retry policy, rate-limit tracking, ETag revalidation and caching.
 
-use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::store::{Cached, HttpEntry, Store};
-use cynic::{MutationBuilder, QueryBuilder};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::api::auth::Token;
 use crate::api::browse;
@@ -63,7 +61,7 @@ pub enum ApiError {
     /// missing and how to add it.
     #[error("{0}")]
     Denied(String),
-    /// Reading through git (a wiki) failed.
+    /// Reading through git failed.
     #[error("git: {0}")]
     Git(String),
     #[error("GitHub returned {status}: {message}")]
@@ -72,10 +70,6 @@ pub enum ApiError {
     GraphQl(Vec<String>),
     #[error("network error: {0}")]
     Network(String),
-    /// GitHub couldn't be reached, and nothing was sent
-    /// ([`crate::api::reach`]).
-    #[error("GitHub can't be reached ({0})")]
-    Offline(String),
     #[error("unexpected response from GitHub: {0}")]
     Decode(String),
     #[error("could not start HTTP client: {0}")]
@@ -83,24 +77,12 @@ pub enum ApiError {
     /// A bug in ghtui, not a problem with GitHub.
     #[error("internal error: {0}")]
     Internal(String),
-    /// The Enterprise Server doesn't have it, said as what and which.
-    #[error("{0}")]
-    Unsupported(String),
 }
 
 impl From<serde_json::Error> for ApiError {
     fn from(err: serde_json::Error) -> Self {
         ApiError::Decode(err.to_string())
     }
-}
-
-/// What polling a REST path found.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Polled {
-    /// The same as the answer tagged with the ETag asked with.
-    Same,
-    /// A new answer, and its ETag (empty if GitHub gave none).
-    Changed { etag: String, body: String },
 }
 
 /// Cheap to clone. The HTTP client is built lazily, on a blocking thread, by
@@ -120,26 +102,8 @@ pub struct GitHub {
     doubts: Arc<Mutex<Vec<String>>>,
     /// Where responses are recorded, for the corpus (never by the app).
     recorder: Option<Arc<crate::api::corpus::Recorder>>,
-    /// What an Enterprise Server is known to lack: its version's (asked
-    /// once), what it said it lacks, and what of it was said.
-    enterprise: Arc<Enterprise>,
-    /// Whether GitHub can be reached ([`crate::api::reach`]).
-    reach: crate::api::reach::Reach,
     /// Doubled before each retry: the first waits twice this.
     backoff: Duration,
-}
-
-/// An Enterprise Server's version, and what it's known to lack.
-#[derive(Default)]
-struct Enterprise {
-    server: tokio::sync::OnceCell<crate::api::enterprise::Server>,
-    learned: Mutex<Vec<crate::api::enterprise::Lack>>,
-    /// What the token's scopes keep queries from asking (on any GitHub),
-    /// learned from GitHub's refusals ([`crate::api::enterprise::scoped`]).
-    scoped: Mutex<Vec<crate::api::enterprise::Lack>>,
-    /// What pages go without, said once each: what was, and what's yet
-    /// to be.
-    said: Mutex<(Vec<String>, Vec<String>)>,
 }
 
 struct Http {
@@ -269,33 +233,7 @@ impl GitHub {
             left_out: Arc::default(),
             doubts: Arc::default(),
             recorder: None,
-            enterprise: Arc::default(),
-            reach: crate::api::reach::Reach::default(),
             backoff: Duration::from_millis(250),
-        }
-    }
-
-    /// Whether GitHub can be reached, to follow.
-    pub fn reach(&self) -> &crate::api::reach::Reach {
-        &self.reach
-    }
-
-    /// One GET of the rate limit (which costs nothing), whatever the
-    /// reach: any answer means GitHub is there.
-    pub(crate) async fn probe_once(&self) -> Result<(), ApiError> {
-        let client = self.client().await?;
-        let url = format!("{}/rate_limit", self.http.rest);
-        match client.get(url).send().await {
-            Ok(_) => {
-                self.reach.found();
-                Ok(())
-            }
-            Err(err) => {
-                if err.is_connect() {
-                    self.reach.lost();
-                }
-                Err(crate::api::reach::offline(&err))
-            }
         }
     }
 
@@ -305,134 +243,6 @@ impl GitHub {
         let rest = base_uri.trim_end_matches('/');
         let graphql = format!("{rest}/graphql");
         Self::with_bases(token, store, host, rest.to_owned(), graphql)
-    }
-
-    /// The Enterprise Server this is, with its version, asked once; on
-    /// github.com, `None`.
-    async fn server(&self) -> Option<crate::api::enterprise::Server> {
-        use crate::api::enterprise::{Server, Version};
-        if !self.http.host.is_enterprise() {
-            return None;
-        }
-        let server = self.enterprise.server.get_or_init(|| async {
-            #[derive(serde::Deserialize)]
-            struct Meta {
-                installed_version: Option<String>,
-            }
-            let request = Request::Get {
-                path: META,
-                cached: None,
-            };
-            let meta = (self.send_as_is(&request).await)
-                .ok()
-                .filter(|r| r.status.is_success());
-            let version = meta
-                .and_then(|r| serde_json::from_str::<Meta>(&r.body).ok())
-                .and_then(|m| Version::parse(&m.installed_version?));
-            tracing::info!(?version, "the Enterprise Server's version");
-            Server { version }
-        });
-        Some(*server.await)
-    }
-
-    /// Says, once each, what pages go without on `server`.
-    fn missing(&self, server: crate::api::enterprise::Server, about: &[String]) {
-        self.said_once(about, |fresh| {
-            format!(
-                "{} doesn't have {}: ghtui goes without",
-                server.name(),
-                fresh.join(", ")
-            )
-        });
-    }
-
-    /// Says what of `about` wasn't said yet, as `say` puts it.
-    fn said_once(&self, about: &[String], say: impl FnOnce(&[String]) -> String) {
-        let mut said = lock(&self.enterprise.said);
-        let (all, new) = &mut *said;
-        let fresh: Vec<String> = (about.iter())
-            .filter(|a| !all.contains(a))
-            .cloned()
-            .collect();
-        if fresh.is_empty() {
-            return;
-        }
-        all.extend(fresh.iter().cloned());
-        new.push(say(&fresh));
-    }
-
-    /// What an Enterprise Server lacks that pages go without, not yet
-    /// said.
-    pub fn take_missing(&self) -> Vec<String> {
-        let mut said = lock(&self.enterprise.said);
-        std::mem::take(&mut said.1)
-    }
-
-    /// A GraphQL request `body` as this GitHub (`server`, an Enterprise
-    /// Server) and the token's scopes can take it: without what they
-    /// lack, and what its answer reads in place of each field left out.
-    fn fitted<'a>(
-        &self,
-        server: Option<crate::api::enterprise::Server>,
-        body: &'a Value,
-    ) -> (Cow<'a, Value>, Vec<(Vec<String>, Value)>) {
-        let mut sent = Cow::Borrowed(body);
-        let mut fills = Vec::new();
-        if let Some(server) = server {
-            let mut lacks = crate::api::enterprise::lacks(server);
-            lacks.extend(lock(&self.enterprise.learned).iter().cloned());
-            if let Some(done) = rewritten(&sent, &lacks) {
-                self.missing(server, &done.about);
-                fills.extend(done.fills.iter().cloned());
-                sent = Cow::Owned(done.apply(&sent));
-            }
-        }
-        let scoped = lock(&self.enterprise.scoped).clone();
-        if let Some(done) = rewritten(&sent, &scoped) {
-            self.said_once(&done.about, |fresh| fresh.join("; "));
-            fills.extend(done.fills.iter().cloned());
-            sent = Cow::Owned(done.apply(&sent));
-        }
-        (sent, fills)
-    }
-
-    /// Learns what a refusal of query `sent` for scopes the token lacks
-    /// means it can't ask; whether that's new and `sent` asks it, so
-    /// asking again without it may be answered.
-    fn learn_scopes(&self, messages: &[String], sent: &Value) -> bool {
-        let lacks: Vec<_> = (messages.iter())
-            .flat_map(|m| crate::api::enterprise::scopes_wanted(m))
-            .flat_map(|scope| crate::api::enterprise::scoped(&scope))
-            .collect();
-        if rewritten(sent, &lacks).is_none() {
-            return false;
-        }
-        tracing::info!(?lacks, "the token's scopes don't let queries ask it");
-        let mut scoped = lock(&self.enterprise.scoped);
-        for lack in lacks {
-            if !scoped.iter().any(|s| s.missing == lack.missing) {
-                scoped.push(lack);
-            }
-        }
-        true
-    }
-
-    /// Learns what a server's refusal says it lacks; whether it learned
-    /// anything new.
-    fn learn(&self, messages: &[String]) -> bool {
-        let mut learned = lock(&self.enterprise.learned);
-        let mut new = false;
-        for lack in messages
-            .iter()
-            .filter_map(|m| crate::api::enterprise::learn(m))
-        {
-            if !learned.iter().any(|l| l.missing == lack.missing) {
-                tracing::info!(?lack, "the Enterprise Server lacks it");
-                learned.push(lack);
-                new = true;
-            }
-        }
-        new
     }
 
     /// Records every response into `dir`, for the corpus. The token isn't
@@ -523,11 +333,11 @@ impl GitHub {
     /// (nulls count: they're items the token can't see).
     pub(crate) fn check_connection<T>(
         &self,
-        page: &browse::wire::Connection<T>,
+        page: &browse::wire::Paged<T>,
         size: usize,
         what: impl std::fmt::Display,
     ) {
-        let n = page.nodes.len();
+        let n = page.nodes.as_ref().map_or(0, Vec::len);
         if page.page_info.has_next_page && n < size {
             self.doubt(format!(
                 "{what}: a page of {n} (of {size}) says there are more"
@@ -572,27 +382,6 @@ impl GitHub {
     }
 
     async fn send(&self, request: &Request<'_>) -> Result<Response, ApiError> {
-        // A REST endpoint an Enterprise Server lacks isn't asked.
-        if let Request::Get { path, .. } | Request::Write { path, .. } = request
-            && *path != META
-            && let Some(server) = self.server().await
-            && let Some(about) = crate::api::enterprise::rest_lack(server, path)
-        {
-            self.missing(server, &[about.to_owned()]);
-            return Err(ApiError::Unsupported(format!(
-                "{} doesn't have {about}",
-                server.name()
-            )));
-        }
-        self.send_as_is(request).await
-    }
-
-    /// [`Self::send`], whatever the server lacks.
-    async fn send_as_is(&self, request: &Request<'_>) -> Result<Response, ApiError> {
-        // Unreachable: the cache answers, and only a probe asks.
-        if self.reach.offline_since().is_some() {
-            return Err(ApiError::Offline("not sent while offline".into()));
-        }
         let client = self.client().await?;
         let mut attempt = 0;
         loop {
@@ -644,14 +433,8 @@ impl GitHub {
                     tokio::time::sleep(self.backoff * (1 << attempt)).await;
                     continue;
                 }
-                // It never left: GitHub can't be reached.
-                Err(err) if err.is_connect() => {
-                    self.reach.lost();
-                    return Err(crate::api::reach::offline(&err));
-                }
                 Err(err) => return Err(network(err)),
             };
-            self.reach.found();
             let status = response.status();
             self.rejected
                 .0
@@ -703,36 +486,35 @@ impl GitHub {
         }
     }
 
-    /// Runs a query whose root is never null, taking its data whole.
-    /// Partial results are accepted (and their errors kept to report, see
-    /// [`Self::take_left_out`]); a response without data is an error.
-    async fn graphql<Q: DeserializeOwned + cynic::QueryFragment + Unrooted, V: Serialize>(
+    /// Runs a query for what `pick` makes of the value at `at`, a JSON
+    /// pointer into its data (empty: the data whole, for a query of several
+    /// roots). Partial results are accepted (and their errors kept to
+    /// report, see [`Self::take_left_out`]). Nothing there, or nothing
+    /// picked, is `subject` not found when GitHub's only errors (if any)
+    /// said what wasn't there, and GitHub's other errors otherwise.
+    async fn find<W: DeserializeOwned, T>(
         &self,
-        op: cynic::Operation<Q, V>,
-    ) -> Result<Q, ApiError> {
-        self.find(op, "", Some).await
-    }
-
-    /// Runs a query for the one thing `pick`ed from its data. Nothing picked
-    /// is `subject` not found when GitHub's only errors (if any) said what
-    /// wasn't there, and GitHub's other errors otherwise.
-    pub(crate) async fn find<Q: DeserializeOwned + cynic::QueryFragment, V: Serialize, T>(
-        &self,
-        op: cynic::Operation<Q, V>,
+        query: &str,
+        variables: Value,
         subject: impl std::fmt::Display,
-        pick: impl FnOnce(Q) -> Option<T>,
+        at: &str,
+        pick: impl FnOnce(W) -> Option<T>,
     ) -> Result<T, ApiError> {
-        let reply = self.ask(&serde_json::to_value(&op)?, true, None).await?;
-        reply.picked(subject, pick, |errors| self.leave_out(errors))
+        let reply = self.ask(&gql_body(query, variables), true, None).await?;
+        reply.picked(subject, at, pick, |errors| self.leave_out(errors))
     }
 
-    /// Runs a GraphQL mutation. Any error fails it, with GitHub's messages:
-    /// a rejected mutation comes back as data with a null field plus errors.
-    pub(crate) async fn mutate<Q: DeserializeOwned, V: Serialize>(
+    /// [`Self::find`], for what `pick` makes of the commit a query's
+    /// `repository.object(expression:)` names: anything else isn't found.
+    async fn commit_at<W: DeserializeOwned, T>(
         &self,
-        op: cynic::Operation<Q, V>,
-    ) -> Result<Q, ApiError> {
-        (self.ask(&serde_json::to_value(&op)?, false, None).await?).mutation()
+        query: &str,
+        variables: Value,
+        subject: impl std::fmt::Display,
+        pick: impl FnOnce(W) -> T,
+    ) -> Result<T, ApiError> {
+        let commit = |object: browse::OnCommit<W>| object.commit().map(pick);
+        (self.find(query, variables, subject, "/repository/object", commit)).await
     }
 
     /// Runs a mutation given as text ([`crate::api::raw`]), which only has
@@ -741,10 +523,25 @@ impl GitHub {
         (self.graphql_data::<Value>(query, variables, false).await).map(drop)
     }
 
-    /// Runs a query given as text (built at run time, or read as JSON) for
-    /// the value at `at`, a JSON pointer into its data; a null there is
-    /// missing, which [`Reply::found`] explains. Point at the deepest value
-    /// you need. Public for the contract tests.
+    /// Runs a mutation given as text and decodes the value at JSON pointer `at`.
+    /// Never retried; any GraphQL error or missing value fails it.
+    pub(crate) async fn mutate_at<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: Value,
+        at: &str,
+    ) -> Result<T, ApiError> {
+        let data: Value = self.graphql_data(query, variables, false).await?;
+        let val = data
+            .pointer(at)
+            .filter(|v| !v.is_null())
+            .ok_or_else(|| ApiError::Decode(format!("missing {at} in mutation response")))?;
+        serde_json::from_value(val.clone()).map_err(|e| ApiError::Decode(e.to_string()))
+    }
+
+    /// Runs a query for the value at `at`, a JSON pointer below its data's
+    /// root; a null there is missing, which [`Reply::picked`] explains.
+    /// Point at the deepest value you need. Public for the contract tests.
     pub async fn graphql_json<T: DeserializeOwned>(
         &self,
         query: &str,
@@ -752,8 +549,31 @@ impl GitHub {
         subject: impl std::fmt::Display,
         at: &str,
     ) -> Result<T, ApiError> {
-        let reply = self.ask(&gql_body(query, variables), true, None).await?;
-        reply.at(subject, at, |errors| self.leave_out(errors))
+        if at.len() < 2 || !at.starts_with('/') {
+            return Err(ApiError::Internal(format!("{at:?} is not below the root")));
+        }
+        self.find(query, variables, subject, at, Some).await
+    }
+
+    /// One page of a list GitHub pages: the connection at `at` (a JSON
+    /// pointer), `size` asked for, checked against its count, with the
+    /// nodes `map` makes something of. `name` is what the list is of
+    /// `subject`'s (`forks`), or nothing when `subject` names the list.
+    async fn page_of<W: DeserializeOwned, T>(
+        &self,
+        query: &str,
+        vars: Value,
+        subject: impl std::fmt::Display,
+        (at, size, name): (&str, usize, &str),
+        map: impl FnMut(W) -> Option<T>,
+    ) -> Result<browse::Results<T>, ApiError> {
+        let what = match name {
+            "" => subject.to_string(),
+            name => format!("{subject}'s {name}"),
+        };
+        let wire: browse::wire::Paged<W> = self.graphql_json(query, vars, subject, at).await?;
+        self.check_connection(&wire, size, what);
+        Ok(wire.filter_results(map))
     }
 
     /// A query (or, not `idempotent`, a mutation) given as text, for its
@@ -769,21 +589,6 @@ impl GitHub {
             .ask(&gql_body(query, variables), idempotent, None)
             .await?)
             .mutation()
-    }
-
-    /// [`Self::graphql_json`], under a preview's media type `accept`.
-    pub(crate) async fn graphql_preview<T: DeserializeOwned>(
-        &self,
-        query: &str,
-        variables: Value,
-        subject: impl std::fmt::Display,
-        at: &str,
-        accept: &'static str,
-    ) -> Result<T, ApiError> {
-        let reply = self
-            .ask(&gql_body(query, variables), true, Some(accept))
-            .await?;
-        reply.at(subject, at, |errors| self.leave_out(errors))
     }
 
     /// Posts a GraphQL request: the one place that reads GitHub's errors.
@@ -803,37 +608,14 @@ impl GitHub {
             data: Value,
             errors: Option<Vec<GqlError>>,
         }
-        let server = self.server().await;
-        let mut tries = 0;
-        let (mut wire, fills) = loop {
-            let (sent, fills) = self.fitted(server, body);
-            let request = Request::Post {
-                body: &sent,
-                idempotent,
-                accept,
-            };
-            let response = self.send(&request).await?;
-            check_status(&response, "GitHub's GraphQL API")?;
-            let wire: Wire = serde_json::from_str(&response.body)?;
-            // An Enterprise Server refusing a query for what it lacks
-            // has run none of it: asked again without that, it may answer.
-            // A query refused for a scope the token lacks has run none of
-            // it either: asked again without what the scope guards, the
-            // rest of the page loads.
-            tries += 1;
-            if wire.data.is_null() && tries < 4 {
-                let said = (wire.errors.iter().flatten())
-                    .filter_map(|e| e.message.clone())
-                    .collect::<Vec<_>>();
-                if (server.is_some() && self.learn(&said))
-                    || (idempotent && self.learn_scopes(&said, &sent))
-                {
-                    continue;
-                }
-            }
-            break (wire, fills);
+        let request = Request::Post {
+            body,
+            idempotent,
+            accept,
         };
-        crate::api::enterprise::patch(&mut wire.data, &fills);
+        let response = self.send(&request).await?;
+        check_status(&response, "GitHub's GraphQL API")?;
+        let mut wire: Wire = serde_json::from_str(&response.body)?;
         let errors = wire.errors.take().unwrap_or_default();
         let missing_root = errors
             .iter()
@@ -930,31 +712,6 @@ impl GitHub {
             self.store.http_put(path, &entry);
         }
         Ok(entry)
-    }
-
-    /// Asks whether a REST path's answer changed since the one tagged
-    /// `etag`: GitHub answers 304 for free (it doesn't count against the
-    /// rate limit) when it hasn't. Without an ETag, the answer is new.
-    pub async fn poll(&self, path: &str, etag: Option<&str>) -> Result<Polled, ApiError> {
-        let cached = etag.map(|etag| HttpEntry {
-            etag: etag.to_owned(),
-            ..HttpEntry::default()
-        });
-        let response = self
-            .send(&Request::Get {
-                path,
-                cached: cached.as_ref(),
-            })
-            .await?;
-        if response.status == StatusCode::NOT_MODIFIED && etag.is_some() {
-            return Ok(Polled::Same);
-        }
-        check_status(&response, short_path(path))?;
-        let etag = response.header(header::ETAG).unwrap_or_default().to_owned();
-        Ok(Polled::Changed {
-            etag,
-            body: response.body,
-        })
     }
 
     /// Sends a REST change (a re-run, a cancel, marking a thread read),
@@ -1157,7 +914,7 @@ impl GitHub {
     }
 
     pub async fn viewer_login(&self) -> Result<String, ApiError> {
-        let user: browse::UserLogin = self.rest_json("/user", "your account").await?;
+        let user: browse::Actor = self.rest_json("/user", "your account").await?;
         // Now the cache (and drafts) can be this account's.
         self.store.signed_in(&user.login);
         Ok(user.login)
@@ -1172,9 +929,15 @@ impl GitHub {
     /// The pull request, without how far behind its base it is: that's
     /// a second request ([`Self::with_behind`]).
     pub async fn pull_request_alone(&self, pr: &PrRef) -> Result<PrDetail, ApiError> {
-        let op = queries::PullRequestQuery::build(number_vars(pr)?);
-        self.find(op, pr, |q| PrDetail::from_wire(q.repository?))
-            .await
+        let vars = number_vars(pr)?;
+        (self.find(
+            raw::PULL_REQUEST,
+            vars,
+            pr,
+            "/repository",
+            PrDetail::from_wire,
+        ))
+        .await
     }
 
     /// `detail` with how far behind its base it is, if it's open.
@@ -1190,15 +953,22 @@ impl GitHub {
     /// How many commits on its base `detail`'s branch doesn't have, if
     /// GitHub can compare them (its branch may be gone).
     async fn behind_by(&self, pr: &PrRef, detail: &PrDetail) -> Option<u64> {
-        let op = queries::BehindQuery::build(queries::BehindVariables {
-            owner: pr.repo.owner.to_string(),
-            name: pr.repo.name.to_string(),
-            base: format!("refs/heads/{}", detail.base_ref),
-            head: detail.head_oid.clone(),
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Behind {
+            behind_by: u64,
+        }
+        let vars = json!({
+            "owner": pr.repo.owner,
+            "name": pr.repo.name,
+            "base": format!("refs/heads/{}", detail.base_ref),
+            "head": detail.head_oid,
         });
-        let behind = self.find(op, pr, |q| q.repository?.base?.compare).await;
-        match behind {
-            Ok(b) => u64::try_from(b.behind_by).ok(),
+        match self
+            .graphql_json::<Behind>(raw::BEHIND, vars, pr, "/repository/ref/compare")
+            .await
+        {
+            Ok(b) => Some(b.behind_by),
             Err(err) => {
                 tracing::debug!(%pr, %err, "couldn't compare the branch with its base");
                 None
@@ -1208,14 +978,31 @@ impl GitHub {
 
     /// Viewed state of every file in the PR (paginated, 100 per page).
     pub async fn viewed_files(&self, pr: &PrRef) -> Result<ViewedFiles, ApiError> {
-        let page = move |after| async move {
-            let op = queries::PrFilesQuery::build(page_vars(pr, after)?);
-            let files = self.find(op, pr, |q| q.repository?.pull_request).await?;
-            let states = files.files.map(|page| {
-                let states = nodes(page.nodes).map(|f| (f.path, f.viewer_viewed_state));
-                browse::Results::uncounted(states.collect(), page.page_info.next())
+        #[derive(Deserialize)]
+        struct WirePr {
+            id: NodeId,
+            files: Option<queries::Page<WireFile>>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct WireFile {
+            path: String,
+            viewer_viewed_state: crate::api::model::ViewedState,
+        }
+        let page = move |after: Option<String>| async move {
+            let vars = json!({
+                "owner": pr.repo.owner,
+                "name": pr.repo.name,
+                "number": pr.number,
+                "after": after,
             });
-            Ok::<_, ApiError>((files.id.into(), states.unwrap_or_default()))
+            let files: WirePr = self
+                .graphql_json(raw::PR_FILES, vars, pr, "/repository/pullRequest")
+                .await?;
+            let states = files
+                .files
+                .map(|page| page.into_results(|f| (f.path, f.viewer_viewed_state)));
+            Ok::<_, ApiError>((files.id, states.unwrap_or_default()))
         };
         let (pull_request_id, first) = page(None).await?;
         let states = self.more_pages(
@@ -1237,27 +1024,28 @@ impl GitHub {
         path: &str,
         viewed: bool,
     ) -> Result<(), ApiError> {
-        let vars = queries::ViewedVariables {
-            pull_request_id: pull_request_id.gql(),
-            path: path.to_owned(),
-        };
-        if viewed {
-            (self.mutate(queries::MarkFileAsViewed::build(vars)).await).map(drop)
+        let q = if viewed {
+            raw::MARK_FILE_VIEWED
         } else {
-            (self.mutate(queries::UnmarkFileAsViewed::build(vars)).await).map(drop)
-        }
+            raw::UNMARK_FILE_VIEWED
+        };
+        self.mutate_json(q, json!({ "pullRequestId": pull_request_id, "path": path }))
+            .await
     }
 
     /// All review threads of a PR, with up to 100 comments each.
     pub async fn review_threads(&self, pr: &PrRef) -> Result<Vec<ReviewThread>, ApiError> {
-        let page = move |after| async move {
-            let op = queries::ThreadsQuery::build(page_vars(pr, after)?);
-            let page = self
-                .find(op, pr, |q| q.repository?.pull_request)
-                .await?
-                .review_threads;
-            let threads = nodes(page.nodes).map(ReviewThread::from_wire).collect();
-            Ok(browse::Results::uncounted(threads, page.page_info.next()))
+        let page = move |after: Option<String>| async move {
+            let vars = page_vars(pr, after.as_deref())?;
+            let page: queries::Page<queries::ReviewThread> = self
+                .graphql_json(
+                    raw::THREADS,
+                    vars,
+                    pr,
+                    "/repository/pullRequest/reviewThreads",
+                )
+                .await?;
+            Ok(page.into_results(ReviewThread::from_wire))
         };
         let what = format!("{pr}'s review threads");
         let threads = self.more_pages(what, page(None).await?, FILE_PAGES, page);
@@ -1287,16 +1075,32 @@ impl GitHub {
         &self,
         pr: &PrRef,
     ) -> Result<(NodeId, Option<PendingReview>), ApiError> {
-        let op = queries::PendingReviewQuery::build(number_vars(pr)?);
-        let pr_node = self.find(op, pr, |q| q.repository?.pull_request).await?;
-        let review = nodes(pr_node.reviews.and_then(|r| r.nodes))
+        #[derive(Deserialize)]
+        struct WirePr {
+            id: NodeId,
+            reviews: Option<browse::wire::Nodes<WireReview>>,
+        }
+        #[derive(Deserialize)]
+        struct WireReview {
+            id: NodeId,
+            commit: Option<queries::CommitOid>,
+            comments: browse::wire::Total,
+        }
+        let vars = json!({ "owner": pr.repo.owner, "name": pr.repo.name, "number": pr.number });
+        let pr_node: WirePr = self
+            .graphql_json(raw::PENDING_REVIEW, vars, pr, "/repository/pullRequest")
+            .await?;
+        let review = pr_node
+            .reviews
+            .into_iter()
+            .flatten()
             .next()
             .map(|r| PendingReview {
-                id: r.id.into(),
-                commit: r.commit.map(|c| c.oid.0),
-                comments: crate::api::model::count(r.comments.total_count),
+                id: r.id,
+                commit: r.commit.map(|c| c.oid),
+                comments: r.comments.total_count,
             });
-        Ok((pr_node.id.into(), review))
+        Ok((pr_node.id, review))
     }
 
     /// The head commit of `login`'s latest submitted review, if any.
@@ -1305,25 +1109,34 @@ impl GitHub {
         pr: &PrRef,
         login: &str,
     ) -> Result<Option<String>, ApiError> {
-        let op = queries::LastReviewQuery::build(queries::LastReviewVariables {
-            owner: pr.repo.owner.to_string(),
-            name: pr.repo.name.to_string(),
-            number: pr_number(pr)?,
-            login: login.to_owned(),
+        #[derive(Deserialize)]
+        struct WirePr {
+            reviews: Option<browse::wire::Nodes<WireReview>>,
+        }
+        #[derive(Deserialize)]
+        struct WireReview {
+            state: crate::api::model::ReviewState,
+            commit: Option<queries::CommitOid>,
+        }
+        let vars = json!({
+            "owner": pr.repo.owner,
+            "name": pr.repo.name,
+            "number": pr.number,
+            "login": login,
         });
-        let reviews = self
-            .find(op, pr, |q| q.repository?.pull_request)
-            .await?
+        let pr_node: WirePr = self
+            .graphql_json(raw::LAST_REVIEW, vars, pr, "/repository/pullRequest")
+            .await?;
+        Ok(pr_node
             .reviews
-            .and_then(|r| r.nodes)
-            .unwrap_or_default();
-        Ok(reviews
             .into_iter()
             .flatten()
+            .collect::<Vec<_>>()
+            .into_iter()
             .rev()
             .find(|r| r.state != crate::api::model::ReviewState::Pending)
             .and_then(|r| r.commit)
-            .map(|c| c.oid.0))
+            .map(|c| c.oid))
     }
 
     /// Starts a pending review on `commit`.
@@ -1332,16 +1145,14 @@ impl GitHub {
         pull_request_id: &NodeId,
         commit: &str,
     ) -> Result<NodeId, ApiError> {
-        let op = queries::StartReview::build(queries::StartReviewVariables {
-            pull_request_id: pull_request_id.gql(),
-            commit: queries::GitObjectId(commit.to_owned()),
-        });
-        self.mutate(op)
-            .await?
-            .add_pull_request_review
-            .and_then(|p| p.pull_request_review)
-            .map(|r| NodeId::from(r.id))
-            .ok_or_else(|| ApiError::Decode("no review in response".into()))
+        let r: queries::Id = self
+            .mutate_at(
+                raw::START_REVIEW,
+                json!({ "pullRequestId": pull_request_id, "commit": commit }),
+                "/addPullRequestReview/pullRequestReview",
+            )
+            .await?;
+        Ok(r.id)
     }
 
     /// Adds a thread to a pending review. Fails (with GitHub's message) if
@@ -1351,29 +1162,31 @@ impl GitHub {
         review_id: &NodeId,
         thread: &NewThread,
     ) -> Result<NodeId, ApiError> {
-        let line = |n: Option<u32>| n.and_then(|n| i32::try_from(n).ok());
-        let input = queries::AddThreadInput {
-            pull_request_review_id: Some(review_id.gql()),
-            path: Some(thread.path.clone()),
-            body: thread.body.clone(),
-            line: line(thread.line),
-            side: thread.line.map(|_| thread.side),
-            start_line: line(thread.start_line),
-            start_side: thread.start_line.and(thread.start_side),
-            subject_type: Some(if thread.line.is_some() {
-                queries::ThreadSubjectType::Line
-            } else {
-                queries::ThreadSubjectType::File
-            }),
-        };
-        self.mutate(queries::AddThread::build(queries::AddThreadVariables {
-            input,
-        }))
-        .await?
-        .add_pull_request_review_thread
-        .and_then(|p| p.thread)
-        .map(|t| NodeId::from(t.id))
-        .ok_or_else(|| ApiError::Decode("no thread in response".into()))
+        let mut input = serde_json::Map::new();
+        input.insert("pullRequestReviewId".into(), json!(review_id));
+        input.insert("path".into(), json!(thread.path));
+        input.insert("body".into(), json!(thread.body));
+        if let Some(line) = thread.line {
+            input.insert("line".into(), json!(line));
+            input.insert("side".into(), json!(thread.side));
+            input.insert("subjectType".into(), json!("LINE"));
+        } else {
+            input.insert("subjectType".into(), json!("FILE"));
+        }
+        if let Some(start) = thread.start_line {
+            input.insert("startLine".into(), json!(start));
+            if let Some(side) = thread.start_side {
+                input.insert("startSide".into(), json!(side));
+            }
+        }
+        let t: queries::Id = self
+            .mutate_at(
+                raw::ADD_REVIEW_THREAD,
+                json!({ "input": input }),
+                "/addPullRequestReviewThread/thread",
+            )
+            .await?;
+        Ok(t.id)
     }
 
     pub async fn submit_review(
@@ -1383,27 +1196,25 @@ impl GitHub {
         body: &str,
     ) -> Result<(), ApiError> {
         let event = match event {
-            ReviewEvent::Comment => queries::ReviewEvent::Comment,
-            ReviewEvent::Approve => queries::ReviewEvent::Approve,
-            ReviewEvent::RequestChanges => queries::ReviewEvent::RequestChanges,
+            ReviewEvent::Comment => "COMMENT",
+            ReviewEvent::Approve => "APPROVE",
+            ReviewEvent::RequestChanges => "REQUEST_CHANGES",
         };
-        let op = queries::SubmitReview::build(queries::SubmitReviewVariables {
-            review_id: review_id.gql(),
-            event,
-            body: (!body.trim().is_empty()).then(|| body.to_owned()),
-        });
-        self.mutate(op).await.map(drop)
+        let body = (!body.trim().is_empty()).then_some(body);
+        self.mutate_json(
+            raw::SUBMIT_REVIEW,
+            json!({ "reviewId": review_id, "event": event, "body": body }),
+        )
+        .await
     }
 
     pub async fn set_resolved(&self, thread_id: &NodeId, resolved: bool) -> Result<(), ApiError> {
-        let vars = queries::ThreadIdVariables {
-            thread_id: thread_id.gql(),
-        };
-        if resolved {
-            self.mutate(queries::Resolve::build(vars)).await.map(drop)
+        let q = if resolved {
+            raw::RESOLVE_THREAD
         } else {
-            self.mutate(queries::Unresolve::build(vars)).await.map(drop)
-        }
+            raw::UNRESOLVE_THREAD
+        };
+        self.mutate_json(q, json!({ "threadId": thread_id })).await
     }
 
     // ---- browsing ----------------------------------------------------------
@@ -1415,8 +1226,9 @@ impl GitHub {
 
     /// A repository's overview: stats, root directory, last commit.
     pub async fn repo(&self, repo: &RepoId) -> Result<browse::RepoOverview, ApiError> {
-        let op = browse::RepoQuery::build(browse::RepoVariables::at(repo, "HEAD:"));
-        self.find(op, repo, |q| q.repository?.into_overview()).await
+        let vars = repo_vars!(repo, "expression": "HEAD:");
+        let overview = browse::RepoFull::into_overview;
+        (self.find(raw::REPO, vars, repo, "/repository", overview)).await
     }
 
     /// The README GitHub shows for the repository root, if it has one.
@@ -1467,7 +1279,7 @@ impl GitHub {
             browse::GitObject::Blob(b) => Ok(browse::Blob {
                 path: path.to_owned(),
                 text: b.text.filter(|_| b.is_binary != Some(true)),
-                size: crate::api::model::count(b.byte_size),
+                size: b.byte_size,
                 truncated: b.is_truncated,
             }),
             _ => Err(ApiError::NotFound(format!("{repo}/{path}"))),
@@ -1480,10 +1292,14 @@ impl GitHub {
         rev: &str,
         path: &str,
     ) -> Result<browse::GitObject, ApiError> {
-        let op =
-            browse::ObjectQuery::build(browse::RepoVariables::at(repo, format!("{rev}:{path}")));
-        self.find(op, format!("{repo}/{path}"), |q| q.repository?.object)
-            .await
+        let vars = repo_vars!(repo, "expression": format!("{rev}:{path}"));
+        self.graphql_json(
+            raw::OBJECT,
+            vars,
+            format!("{repo}/{path}"),
+            "/repository/object",
+        )
+        .await
     }
 
     /// One page of search results: [`Self::search_showing`], whole.
@@ -1499,15 +1315,24 @@ impl GitHub {
     /// How many issues or pull requests `query` finds open and closed, in
     /// one request.
     pub async fn state_counts(&self, query: &str) -> Result<browse::StateCounts, ApiError> {
-        let op = browse::StateCountsQuery::build(browse::StateCountsVariables {
-            open: format!("{query} is:open"),
-            closed: format!("{query} is:closed"),
+        #[derive(Deserialize)]
+        struct Wire {
+            open: Count,
+            closed: Count,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Count {
+            issue_count: u64,
+        }
+        let vars = json!({
+            "open": format!("{query} is:open"),
+            "closed": format!("{query} is:closed"),
         });
-        let found = self.graphql(op).await?;
-        let count = crate::api::model::count;
+        let found: Wire = self.graphql_data(raw::STATE_COUNTS, vars, true).await?;
         Ok(browse::StateCounts {
-            open: count(found.open.issue_count),
-            closed: count(found.closed.issue_count),
+            open: found.open.issue_count,
+            closed: found.closed.issue_count,
         })
     }
 
@@ -1580,15 +1405,52 @@ impl GitHub {
     /// The checks of these pull requests, by ID. Checks are a decoration:
     /// without them, the rows still show, so a failure is only logged.
     async fn checks_of(&self, ids: &[NodeId]) -> std::collections::HashMap<String, ChecksState> {
-        let ids = ids.iter().map(NodeId::gql).collect();
-        let op = queries::RollupsQuery::build(queries::NodesVariables { ids });
-        match self.graphql(op).await {
-            Ok(q) => (q.nodes.into_iter().flatten())
+        #[derive(Deserialize)]
+        #[serde(tag = "__typename")]
+        enum Node {
+            PullRequest {
+                id: String,
+                commits: browse::wire::Nodes<CommitNode>,
+            },
+            #[serde(other)]
+            Other,
+        }
+        #[derive(Deserialize)]
+        struct CommitNode {
+            commit: Commit,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Commit {
+            status_check_rollup: Option<Rollup>,
+        }
+        #[derive(Deserialize)]
+        struct Rollup {
+            state: queries::StatusState,
+        }
+        match self
+            .graphql_json::<Vec<Option<Node>>>(
+                raw::ROLLUPS,
+                json!({ "ids": ids }),
+                "checks",
+                "/nodes",
+            )
+            .await
+        {
+            Ok(nodes) => nodes
+                .into_iter()
+                .flatten()
                 .filter_map(|node| match node {
-                    queries::RollupNode::PullRequest(pr) => {
-                        Some((pr.id.into_inner(), crate::api::model::checks(&pr.commits)?))
+                    Node::PullRequest { id, commits } => {
+                        let state = commits
+                            .into_iter()
+                            .next()?
+                            .commit
+                            .status_check_rollup?
+                            .state;
+                        Some((id, ChecksState::from(state)))
                     }
-                    queries::RollupNode::Other => None,
+                    Node::Other => None,
                 })
                 .collect(),
             Err(err) => {
@@ -1634,7 +1496,7 @@ impl GitHub {
             if let Some(serde_json::Value::Array(nodes)) = search.get_mut("nodes") {
                 nodes.retain(|n| n.get("number").is_some());
             }
-            let page: browse::wire::Connection<browse::wire_discussions::Hit> =
+            let page: browse::wire::Paged<browse::wire_discussions::Hit> =
                 serde_json::from_value(search)?;
             return Ok(SearchResults::Discussions(
                 page.filter_results(browse::wire_discussions::Hit::into_hit),
@@ -1687,19 +1549,14 @@ impl GitHub {
         after: Option<String>,
     ) -> Result<browse::SearchResults, ApiError> {
         use browse::{BrowseItem, Results, SearchKind as Kind, SearchResults};
-        let op = browse::BrowseSearch::build(browse::BrowseSearchVariables {
-            query: query.to_owned(),
-            kind: search_type,
-            first: 30,
-            after,
-        });
-        let conn = self.graphql(op).await?.search;
+        let vars = json!({ "query": query, "kind": search_type, "first": 30, "after": after });
+        let conn: browse::BrowseSearchConnection =
+            (self.graphql_json(raw::BROWSE_SEARCH, vars, "the search", "/search")).await?;
         let next = conn.page_info.next();
         let items = nodes(conn.nodes);
-        let count = crate::api::model::count;
         Ok(match kind {
             Kind::Repos => SearchResults::Repos(Results {
-                total: count(conn.repository_count),
+                total: conn.repository_count,
                 items: items
                     .filter_map(|i| match i {
                         BrowseItem::Repository(r) => r.into_summary(),
@@ -1709,13 +1566,13 @@ impl GitHub {
                 next,
             }),
             Kind::Issues | Kind::Pulls => SearchResults::Issues(Results {
-                total: count(conn.issue_count),
+                total: conn.issue_count,
                 items: items.filter_map(BrowseItem::into_issue).collect(),
                 next,
             }),
             Kind::Users | Kind::Discussions | Kind::Commits | Kind::Code => {
                 SearchResults::Users(Results {
-                    total: count(conn.user_count),
+                    total: conn.user_count,
                     items: items.filter_map(BrowseItem::into_user).collect(),
                     next,
                 })
@@ -1734,22 +1591,26 @@ impl GitHub {
             repo: repo.clone(),
             number,
         };
-        let op = browse::IssueQuery::build(number_vars(&at)?);
-        let pick = |q: browse::IssueQuery| match q.repository?.issue_or_pull_request? {
+        let pick = |found| match found {
             browse::IssueOrPr::Issue(issue) => issue.into_detail().map(Some),
             browse::IssueOrPr::PullRequest(_) => Some(None),
             browse::IssueOrPr::Other => None,
         };
-        self.find(op, at, pick).await
+        let (vars, of) = (number_vars(&at)?, "/repository/issueOrPullRequest");
+        self.find(raw::ISSUE, vars, at, of, pick).await
     }
 
     /// A pull request's timeline (comments, reviews, events), commits and
     /// review threads: the threads apart, in pages, at the same time.
     pub async fn pr_activity(&self, pr: &PrRef) -> Result<browse::PrActivity, ApiError> {
-        let op = browse::PrActivityQuery::build(number_vars(pr)?);
-        let activity = self.find(op, pr, |q| {
-            Some(q.repository?.pull_request?.into_activity())
-        });
+        let (vars, of) = (number_vars(pr)?, "/repository/pullRequest");
+        let activity = self.find(
+            raw::PR_ACTIVITY,
+            vars,
+            pr,
+            of,
+            |p: browse::WirePrActivity| Some(p.into_activity()),
+        );
         let (activity, threads) = tokio::try_join!(activity, self.review_threads(pr))?;
         Ok(browse::PrActivity {
             threads,
@@ -1759,14 +1620,12 @@ impl GitHub {
 
     /// All of a pull request's reviews, oldest first.
     pub async fn reviews(&self, pr: &PrRef) -> Result<Capped<timeline::Review>, ApiError> {
-        let page = move |after| async move {
-            let op = timeline::ReviewsQuery::build(page_vars(pr, after)?);
-            let page = self
-                .find(op, pr, |q| q.repository?.pull_request?.reviews)
+        let page = move |after: Option<String>| async move {
+            let vars = page_vars(pr, after.as_deref())?;
+            let page: queries::Page<timeline::WireReview> = self
+                .graphql_json(raw::REVIEWS, vars, pr, "/repository/pullRequest/reviews")
                 .await?;
-            let reviews = nodes(page.nodes).map(timeline::WireReview::into_review);
-            let reviews = reviews.collect();
-            Ok(browse::Results::uncounted(reviews, page.page_info.next()))
+            Ok(page.into_results(timeline::WireReview::into_review))
         };
         let what = format!("{pr}'s reviews");
         let reviews = self.more_pages(what, page(None).await?, FILE_PAGES, page);
@@ -1775,11 +1634,11 @@ impl GitHub {
 
     /// A user's or organization's profile.
     pub async fn profile(&self, login: &str) -> Result<browse::Profile, ApiError> {
-        let op = browse::ProfileQuery::build(browse::ProfileVariables {
-            login: login.to_owned(),
-        });
-        self.find(op, login, browse::ProfileQuery::into_profile)
-            .await
+        let (vars, whole) = (
+            json!({ "login": login }),
+            browse::ProfileQuery::into_profile,
+        );
+        self.find(raw::PROFILE, vars, login, "", whole).await
     }
 
     /// Every file path at `rev` (GitHub's "Go to file"), and whether GitHub
@@ -1880,12 +1739,9 @@ impl GitHub {
 
     /// A commit, by a revision GitHub can resolve (a short or full SHA).
     pub async fn commit(&self, repo: &RepoId, rev: &str) -> Result<browse::CommitDetail, ApiError> {
-        let op = browse::CommitQuery::build(browse::RepoVariables::at(repo, rev));
-        let pick = |q: browse::CommitQuery| match q.repository?.object? {
-            browse::CommitObject::Commit(c) => Some(c.into_detail()),
-            browse::CommitObject::Other => None,
-        };
-        self.find(op, format!("{repo}@{rev}"), pick).await
+        let (vars, what) = (repo_vars!(repo, "expression": rev), format!("{repo}@{rev}"));
+        let detail = |c: Box<browse::WireCommit>| c.into_detail();
+        self.commit_at(raw::COMMIT, vars, what, detail).await
     }
 
     /// A revision's commits, newest first, touching `path` if it isn't
@@ -1897,28 +1753,19 @@ impl GitHub {
         path: &str,
         after: Option<String>,
     ) -> Result<browse::Results<browse::CommitInfo>, ApiError> {
-        let op = browse::HistoryQuery::build(browse::HistoryVariables {
-            owner: repo.owner.to_string(),
-            name: repo.name.to_string(),
-            expression: rev.to_owned(),
-            path: (!path.is_empty()).then(|| path.to_owned()),
-            after,
-        });
-        let pick = |q: browse::HistoryQuery| match q.repository?.object? {
-            browse::HistoryObject::Commit(c) => {
-                Some(c.history.filter_results(|c| Some(c.into_info())))
-            }
-            browse::HistoryObject::Other => None,
-        };
-        let history = self.find(op, format!("{repo}@{rev}"), pick).await?;
+        let path = (!path.is_empty()).then_some(path);
+        let vars = repo_vars!(repo, "expression": rev, "path": path, "after": after);
+        let page = |c: browse::HistoryCommit| c.history.filter_results(|c| Some(c.into_info()));
+        let what = format!("{repo}@{rev}");
+        let history = self.commit_at(raw::HISTORY, vars, what, page).await?;
         Ok(self.checked(history, format!("{repo}@{rev}'s history")))
     }
 
     /// The checks on a pull request's head commit.
     pub async fn pr_checks(&self, pr: &PrRef) -> Result<browse::Checks, ApiError> {
-        let op = browse::PrChecksQuery::build(number_vars(pr)?);
-        let pr_checks = self.find(op, pr, |q| q.repository?.pull_request).await?;
-        let want = pr_checks.head_ref_oid.0;
+        let (vars, of) = (number_vars(pr)?, "/repository/pullRequest");
+        let pr_checks: browse::PrChecks = self.graphql_json(raw::PR_CHECKS, vars, pr, of).await?;
+        let want = pr_checks.head_ref_oid;
         let head = nodes(pr_checks.commits.nodes)
             .next()
             .ok_or_else(|| ApiError::NotFound(pr.to_string()))?;
@@ -1940,22 +1787,14 @@ impl GitHub {
         repo: &RepoId,
         commit: browse::ChecksCommit,
     ) -> Result<browse::Checks, ApiError> {
-        let oid = commit.oid.0;
+        let oid = commit.oid;
         let first = browse::rollup_contexts(commit.status_check_rollup);
         let what = format!("{}'s checks", text_short(&oid));
         let expression = &oid;
         let page = move |after| async move {
-            let op = browse::ContextsQuery::build(browse::ContextsVariables {
-                owner: repo.owner.to_string(),
-                name: repo.name.to_string(),
-                expression: expression.clone(),
-                after,
-            });
-            let pick = |q: browse::ContextsQuery| match q.repository?.object? {
-                browse::ContextsTarget::Commit(c) => Some(c.status_check_rollup),
-                browse::ContextsTarget::Other => None,
-            };
-            let rollup = self.find(op, repo, pick).await?;
+            let vars = repo_vars!(repo, "expression": expression, "after": after);
+            let rollup = |c: browse::ContextsCommit| c.status_check_rollup;
+            let rollup = self.commit_at(raw::CONTEXTS, vars, repo, rollup).await?;
             Ok(rollup.map_or_else(browse::Results::default, |r| {
                 r.contexts.filter_results(Some)
             }))
@@ -1991,10 +1830,11 @@ impl GitHub {
             L::Following(login) => of_login("user(login: $login)", "following", login),
         };
         let query = raw::users(root, field);
-        let wire: browse::wire::Connection<browse::wire::Person> =
-            self.graphql_json(&query, vars, &who, "/node/list").await?;
-        self.check_connection(&wire, 30, format!("{who}'s {field}"));
-        Ok(wire.into_results(browse::wire::Person::into_summary))
+        let of = ("/node/list", 30, field);
+        (self.page_of(&query, vars, &who, of, |w| {
+            Some(browse::UserCard::into_summary(w))
+        }))
+        .await
     }
 
     /// A user's or organization's own repositories in `sort` order, 30 at a
@@ -2005,19 +1845,25 @@ impl GitHub {
         sort: browse::RepoSort,
         after: Option<String>,
     ) -> Result<browse::Results<browse::RepoSummary>, ApiError> {
-        let op = browse::OwnerReposQuery::build(browse::OwnerReposVariables {
-            login: login.to_owned(),
-            after,
-            order: sort.into(),
+        let (field, direction) = match sort {
+            browse::RepoSort::Updated => ("PUSHED_AT", "DESC"),
+            browse::RepoSort::Name => ("NAME", "ASC"),
+            browse::RepoSort::Stars => ("STARGAZERS", "DESC"),
+        };
+        let vars = json!({
+            "login": login,
+            "after": after,
+            "order": { "field": field, "direction": direction },
         });
-        let repos = self.find(op, login, |q| {
-            Some(
-                q.repository_owner?
-                    .repositories
-                    .filter_results(browse::RepoCard::into_summary),
-            )
-        });
-        Ok(self.checked(repos.await?, format!("{login}'s repositories")))
+        let of = ("/repositoryOwner/repositories", 30, "repositories");
+        (self.page_of(
+            raw::OWNER_REPOS,
+            vars,
+            login,
+            of,
+            browse::RepoCard::into_summary,
+        ))
+        .await
     }
 
     /// What a user starred, most recently first, 30 at a time from
@@ -2027,18 +1873,16 @@ impl GitHub {
         login: &str,
         after: Option<String>,
     ) -> Result<browse::Results<browse::RepoSummary>, ApiError> {
-        let op = browse::StarredQuery::build(browse::LoginPageVariables {
-            login: login.to_owned(),
-            after,
-        });
-        let stars = self.find(op, login, |q| {
-            Some(
-                q.user?
-                    .starred_repositories
-                    .filter_results(browse::RepoCard::into_summary),
-            )
-        });
-        Ok(self.checked(stars.await?, format!("{login}'s stars")))
+        let vars = json!({ "login": login, "after": after });
+        let of = ("/user/starredRepositories", 30, "stars");
+        (self.page_of(
+            raw::STARRED,
+            vars,
+            login,
+            of,
+            browse::RepoCard::into_summary,
+        ))
+        .await
     }
 
     /// The repositories you watch, 30 at a time from `after`.
@@ -2046,15 +1890,16 @@ impl GitHub {
         &self,
         after: Option<String>,
     ) -> Result<browse::Results<browse::RepoSummary>, ApiError> {
-        let op = browse::WatchingQuery::build(browse::AfterVariables { after });
-        let watched = self.find(op, "the repositories you watch", |q| {
-            Some(
-                q.viewer
-                    .watching
-                    .filter_results(browse::RepoCard::into_summary),
-            )
-        });
-        Ok(self.checked(watched.await?, "the repositories you watch"))
+        let vars = json!({ "after": after });
+        let of = ("/viewer/watching", 30, "");
+        (self.page_of(
+            raw::WATCHING,
+            vars,
+            "the repositories you watch",
+            of,
+            browse::RepoCard::into_summary,
+        ))
+        .await
     }
 
     /// A repository's forks, most starred first, 30 at a time from
@@ -2064,15 +1909,9 @@ impl GitHub {
         repo: &RepoId,
         after: Option<String>,
     ) -> Result<browse::Results<browse::RepoSummary>, ApiError> {
-        let op = browse::ForksQuery::build(list_vars(repo, after));
-        let forks = self.find(op, repo, |q| {
-            Some(
-                q.repository?
-                    .forks
-                    .filter_results(browse::RepoCard::into_summary),
-            )
-        });
-        Ok(self.checked(forks.await?, format!("{repo}'s forks")))
+        let vars = repo_vars!(repo, "after": after);
+        let of = ("/repository/forks", 30, "forks");
+        (self.page_of(raw::FORKS, vars, repo, of, browse::RepoCard::into_summary)).await
     }
 
     /// A repository's releases, newest first, 20 at a time from `after`;
@@ -2082,24 +1921,26 @@ impl GitHub {
         repo: &RepoId,
         after: Option<String>,
     ) -> Result<browse::Results<browse::Release>, ApiError> {
-        let op = browse::ReleasesQuery::build(list_vars(repo, after));
-        let releases = self.find(op, repo, |q| {
-            Some((q.repository?.releases).filter_results(|r| Some(r.into_release())))
-        });
-        Ok(self.checked(releases.await?, format!("{repo}'s releases")))
+        let vars = repo_vars!(repo, "after": after);
+        let of = ("/repository/releases", 20, "releases");
+        (self.page_of(raw::RELEASES, vars, repo, of, |w| {
+            Some(browse::WireRelease::into_release(w))
+        }))
+        .await
     }
 
     /// A release by its tag, with its notes and assets.
     pub async fn release(&self, repo: &RepoId, tag: &str) -> Result<browse::Release, ApiError> {
-        let op = browse::ReleaseQuery::build(browse::ReleaseVariables {
-            owner: repo.owner.to_string(),
-            name: repo.name.to_string(),
-            tag: tag.to_owned(),
-        });
-        let release = self.find(op, format!("{repo} release {tag}"), |q| {
-            q.repository?.release
-        });
-        Ok(release.await?.into_release())
+        let vars = repo_vars!(repo, "tag": tag);
+        let wire: browse::WireReleaseFull = self
+            .graphql_json(
+                raw::RELEASE,
+                vars,
+                format!("{repo} release {tag}"),
+                "/repository/release",
+            )
+            .await?;
+        Ok(wire.into_release())
     }
 
     /// A repository's tags, 30 at a time from `after`; the first page is
@@ -2109,15 +1950,12 @@ impl GitHub {
         repo: &RepoId,
         after: Option<String>,
     ) -> Result<browse::Results<browse::TagInfo>, ApiError> {
-        let op = browse::TagsQuery::build(list_vars(repo, after));
-        let tags = self.find(op, repo, |q| {
-            Some(
-                q.repository?
-                    .refs?
-                    .filter_results(browse::TagRef::into_info),
-            )
-        });
-        Ok(self.checked(tags.await?, format!("{repo}'s tags")))
+        let vars = repo_vars!(repo, "after": after);
+        let of = ("/repository/refs", 30, "tags");
+        (self.page_of(raw::TAGS, vars, repo, of, |w| {
+            Some(browse::TagRef::into_info(w))
+        }))
+        .await
     }
 
     /// Branches by name, 30 at a time from `after`, each with its latest
@@ -2132,7 +1970,7 @@ impl GitHub {
         #[serde(rename_all = "camelCase")]
         struct Wire {
             default_branch_ref: Option<browse::wire::Name>,
-            refs: browse::wire::Connection<browse::wire_branches::Branch>,
+            refs: browse::wire::Paged<browse::wire_branches::Branch>,
         }
         let vars = repo_vars!(repo, "after": after);
         let wire: Wire = self
@@ -2151,12 +1989,12 @@ impl GitHub {
         closed: bool,
         after: Option<String>,
     ) -> Result<browse::MilestoneList, ApiError> {
-        use browse::wire::{Connection, Count};
+        use browse::wire::{Paged, Total};
         #[derive(serde::Deserialize)]
         struct Wire {
-            open: Count,
-            closed: Count,
-            milestones: Connection<browse::wire_milestones::Milestone>,
+            open: Total,
+            closed: Total,
+            milestones: Paged<browse::wire_milestones::Milestone>,
         }
         let query = raw::milestones(closed);
         let vars = repo_vars!(repo, "after": after);
@@ -2218,10 +2056,10 @@ impl GitHub {
         environment: Option<&str>,
         after: Option<String>,
     ) -> Result<browse::DeploymentList, ApiError> {
-        use browse::wire::{Connection, Counted, Name};
+        use browse::wire::{Counted, Name, Paged};
         #[derive(serde::Deserialize)]
         struct Wire {
-            deployments: Connection<browse::wire_deployments::Deployment>,
+            deployments: Paged<browse::wire_deployments::Deployment>,
             environments: Counted<Name>,
         }
         let environments = environment.map(|e| vec![e]);
@@ -2231,7 +2069,7 @@ impl GitHub {
             .await?;
         self.check_connection(&wire.deployments, 25, format!("{repo}'s deployments"));
         let list = browse::DeploymentList {
-            environments: wire.environments.into_capped(|n| Some(n.name)),
+            environments: wire.environments.into_capped(|n| n.name),
             results: (wire.deployments)
                 .into_results(browse::wire_deployments::Deployment::into_info),
         };
@@ -2312,12 +2150,13 @@ impl GitHub {
         login: &str,
         after: Option<String>,
     ) -> Result<browse::Results<browse::GistSummary>, ApiError> {
-        let vars = serde_json::json!({ "login": login, "after": after });
-        let wire: browse::wire::Connection<browse::wire_gists::Gist> =
-            (self.graphql_json(raw::GISTS, vars, format!("{login}'s gists"), "/user/gists"))
-                .await?;
-        self.check_connection(&wire, 30, format!("{login}'s gists"));
-        Ok(wire.into_results(browse::wire_gists::Gist::into_summary))
+        let vars = json!({ "login": login, "after": after });
+        let what = format!("{login}'s gists");
+        let of = ("/user/gists", 30, "");
+        (self.page_of(raw::GISTS, vars, &what, of, |w| {
+            Some(browse::wire_gists::Gist::into_summary(w))
+        }))
+        .await
     }
     /// The teams in an organization you can see (its members see them),
     /// by name, 30 at a time from `after`.
@@ -2326,11 +2165,12 @@ impl GitHub {
         org: &str,
         after: Option<String>,
     ) -> Result<browse::Results<browse::TeamSummary>, ApiError> {
-        let vars = serde_json::json!({ "org": org, "after": after });
-        let wire: browse::wire::Connection<browse::wire_teams::Team> =
-            (self.graphql_json(&raw::teams(), vars, org, "/organization/teams")).await?;
-        self.check_connection(&wire, 30, format!("{org}'s teams"));
-        Ok(wire.into_results(browse::wire_teams::Team::into_summary))
+        let vars = json!({ "org": org, "after": after });
+        let of = ("/organization/teams", 30, "teams");
+        (self.page_of(&raw::teams(), vars, org, of, |w| {
+            Some(browse::wire_teams::Team::into_summary(w))
+        }))
+        .await
     }
 
     /// A team: its members, repositories and child teams.
@@ -2584,37 +2424,6 @@ impl GitHub {
         Ok((format!("{list}?{}", params.finish()), what))
     }
 
-    /// Asks whether a discussion changed since the answer `seen` (its
-    /// title, text, answer, and its comments' count and newest, as
-    /// [`raw::DISCUSSION_PROBE`] has them). GraphQL has no ETags: the
-    /// answer is its own tag, and each ask costs a point of the rate limit.
-    pub async fn poll_discussion(
-        &self,
-        repo: &RepoId,
-        number: u64,
-        seen: Option<&str>,
-    ) -> Result<Polled, ApiError> {
-        let vars = repo_vars!(repo, "number": number);
-        let subject = format!("{repo} discussion {number}");
-        let node: Value = self
-            .graphql_json(
-                raw::DISCUSSION_PROBE,
-                vars,
-                subject,
-                "/repository/discussion",
-            )
-            .await?;
-        let body = node.to_string();
-        Ok(if seen == Some(body.as_str()) {
-            Polled::Same
-        } else {
-            Polled::Changed {
-                etag: body.clone(),
-                body,
-            }
-        })
-    }
-
     /// Your notifications that `query` keeps (see
     /// [`notifications::InboxFilter`]), most recently updated first, a page
     /// at a time; `after` is the page number (REST pages by number). GitHub
@@ -2735,12 +2544,8 @@ impl GitHub {
         repo: &RepoId,
         rev: &str,
     ) -> Result<browse::Checks, ApiError> {
-        let op = browse::CommitChecksQuery::build(browse::RepoVariables::at(repo, rev));
-        let pick = |q: browse::CommitChecksQuery| match q.repository?.object? {
-            browse::ChecksTarget::Commit(commit) => Some(commit),
-            browse::ChecksTarget::Other => None,
-        };
-        let commit = self.find(op, format!("{repo}@{rev}"), pick).await?;
+        let (vars, what) = (repo_vars!(repo, "expression": rev), format!("{repo}@{rev}"));
+        let commit = (self.commit_at(raw::COMMIT_CHECKS, vars, what, |commit| commit)).await?;
         let checks = self.all_checks(repo, commit).await?;
         // A full commit ID names the commit checked.
         if rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit()) && checks.oid != rev {
@@ -2772,7 +2577,7 @@ impl GitHub {
         let page = move |after| async move {
             let vars = serde_json::json!({ "q": format!("org:{org}"), "after": after });
             let subject = format!("{org}'s discussions");
-            let search: browse::wire::Connection<browse::wire_discussions::Found> =
+            let search: browse::wire::Paged<browse::wire_discussions::Found> =
                 (self.graphql_json(raw::DISCUSSION_URLS, vars, subject, "/search")).await?;
             let mut found = search.filter_results(|n| {
                 (n.url.to_lowercase().starts_with(prefix))
@@ -2801,7 +2606,7 @@ impl GitHub {
         let at = "/repository/discussionCategories";
         let categories: browse::wire::Counted<w::Category> =
             (self.graphql_json(raw::DISCUSSION_CATEGORIES, vars, &repo, at)).await?;
-        let categories = categories.into_capped(Some);
+        let categories = categories.into_capped(|c| c);
         let category_id = match category {
             Some(slug) => match categories.iter().find(|c| c.slug == slug) {
                 Some(c) => Some(c.id.clone()),
@@ -2817,7 +2622,7 @@ impl GitHub {
             None => None,
         };
         let vars = repo_vars!(repo, "after": after, "category": category_id);
-        let page: browse::wire::Connection<w::Summary> =
+        let page: browse::wire::Paged<w::Summary> =
             (self.graphql_json(raw::DISCUSSIONS, vars, &repo, "/repository/discussions")).await?;
         self.check_connection(&page, 25, format!("{repo}'s discussions"));
         let list = browse::DiscussionList {
@@ -2849,17 +2654,17 @@ impl GitHub {
     /// tags; with how many there are of each. (GitHub's commit-date order
     /// sorts branches by name, backwards, so it isn't used for them.)
     pub async fn refs(&self, repo: &RepoId) -> Result<browse::Refs, ApiError> {
-        use browse::wire::{Connection, Name};
+        use browse::wire::{Name, Paged};
         /// The first page, which has the tags too.
         #[derive(serde::Deserialize)]
         struct Wire {
-            heads: Connection<Name>,
-            tags: Connection<Name>,
+            heads: Paged<Name>,
+            tags: Paged<Name>,
         }
         let what = &format!("{repo}'s branches");
         let vars =
             |after: &Option<String>| repo_vars!(repo, "after": after, "tags": after.is_none());
-        let heads = |heads: Connection<Name>| {
+        let heads = |heads: Paged<Name>| {
             self.check_connection(&heads, 100, what);
             heads.into_results(|n| n.name)
         };
@@ -2925,28 +2730,6 @@ impl GitHub {
     }
 }
 
-/// A query whose root GitHub never answers with null (`search`,
-/// `viewer`), so [`GitHub::graphql`] may take its data whole. A claim
-/// about GitHub's schema: a query for one thing goes through
-/// [`GitHub::find`] instead.
-trait Unrooted {}
-impl Unrooted for queries::RollupsQuery {}
-impl Unrooted for browse::BrowseSearch {}
-impl Unrooted for browse::StateCountsQuery {}
-
-/// GraphQL request `body`'s query without what `lacks` names, if it
-/// names any of it.
-fn rewritten(
-    body: &Value,
-    lacks: &[crate::api::enterprise::Lack],
-) -> Option<crate::api::enterprise::Rewritten> {
-    if lacks.is_empty() {
-        return None;
-    }
-    let query = body.get("query").and_then(Value::as_str)?;
-    crate::api::enterprise::rewrite(query, lacks)
-}
-
 use reply::Reply;
 mod reply {
     use serde::de::DeserializeOwned;
@@ -2966,50 +2749,21 @@ mod reply {
             Self { data, errors }
         }
 
-        /// What a typed query's data yields to `pick`; see [`Self::found`].
-        /// `Q` is a query's own type, so the whole data can't be taken as a
-        /// `Value` and its nulls explained by hand.
-        pub(super) fn picked<Q: DeserializeOwned + cynic::QueryFragment, T>(
-            self,
-            subject: impl std::fmt::Display,
-            pick: impl FnOnce(Q) -> Option<T>,
-            leave_out: impl FnOnce(Vec<String>),
-        ) -> Result<T, ApiError> {
-            self.found(subject, |d| serde_json::from_value(d).map(pick), leave_out)
-        }
-
-        /// The non-null value at `at`, a JSON pointer below the data's root
-        /// (never the whole data); see [`Self::found`].
-        pub(super) fn at<T: DeserializeOwned>(
-            self,
+        /// What `pick` makes of the non-null value at `at`, a JSON pointer
+        /// into the data: the one place that decides why a value is
+        /// missing. Found, GitHub's errors are what it left out; missing
+        /// beside errors, they say why; missing without any, `subject` is
+        /// not found.
+        pub(super) fn picked<W: DeserializeOwned, T>(
+            mut self,
             subject: impl std::fmt::Display,
             at: &str,
+            pick: impl FnOnce(W) -> Option<T>,
             leave_out: impl FnOnce(Vec<String>),
         ) -> Result<T, ApiError> {
-            if at.len() < 2 || !at.starts_with('/') {
-                return Err(ApiError::Internal(format!("{at:?} is not below the root")));
-            }
-            let read = |mut data: Value| {
-                let value = data.pointer_mut(at).map(Value::take);
-                value
-                    .filter(|v| !v.is_null())
-                    .map(T::deserialize)
-                    .transpose()
-            };
-            self.found(subject, read, leave_out)
-        }
-
-        /// What a query `read`s from the data: the one place that decides
-        /// why a value is missing. Found, GitHub's errors are what it left
-        /// out; missing beside errors, they say why; missing without any,
-        /// `subject` is not found.
-        fn found<T>(
-            self,
-            subject: impl std::fmt::Display,
-            read: impl FnOnce(Value) -> Result<Option<T>, serde_json::Error>,
-            leave_out: impl FnOnce(Vec<String>),
-        ) -> Result<T, ApiError> {
-            match read(self.data) {
+            let value = self.data.pointer_mut(at).map(Value::take);
+            let read = value.filter(|v| !v.is_null()).map(W::deserialize);
+            match read.transpose().map(|found| found.and_then(pick)) {
                 Ok(Some(found)) => {
                     leave_out(self.errors);
                     Ok(found)
@@ -3075,9 +2829,6 @@ fn messages(errors: impl IntoIterator<Item = GqlError>) -> Vec<String> {
     };
     errors.into_iter().map(said).collect()
 }
-
-/// Where an Enterprise Server says its version.
-const META: &str = "/meta";
 
 /// How many items a REST list page holds here.
 const REST_PAGE: u64 = 30;
@@ -3234,29 +2985,12 @@ fn pr_number(pr: &PrRef) -> Result<i32, ApiError> {
     i32::try_from(pr.number).map_err(|_| ApiError::NotFound(pr.to_string()))
 }
 
-fn list_vars(repo: &RepoId, after: Option<String>) -> browse::ListVariables {
-    browse::ListVariables {
-        owner: repo.owner.to_string(),
-        name: repo.name.to_string(),
-        after,
-    }
+fn number_vars(pr: &PrRef) -> Result<Value, ApiError> {
+    Ok(repo_vars!(pr.repo, "number": pr_number(pr)?))
 }
 
-fn number_vars(pr: &PrRef) -> Result<queries::NumberVariables, ApiError> {
-    Ok(queries::NumberVariables {
-        owner: pr.repo.owner.to_string(),
-        name: pr.repo.name.to_string(),
-        number: pr_number(pr)?,
-    })
-}
-
-fn page_vars(pr: &PrRef, after: Option<String>) -> Result<queries::PageVariables, ApiError> {
-    Ok(queries::PageVariables {
-        owner: pr.repo.owner.to_string(),
-        name: pr.repo.name.to_string(),
-        number: pr_number(pr)?,
-        after,
-    })
+fn page_vars(pr: &PrRef, after: Option<&str>) -> Result<Value, ApiError> {
+    Ok(repo_vars!(pr.repo, "number": pr_number(pr)?, "after": after))
 }
 
 /// A failed response's error. A 404 names `what` was asked for: GitHub's

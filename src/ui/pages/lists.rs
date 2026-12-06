@@ -278,9 +278,7 @@ pub fn issue_list(
     let sort = format!("Sort: {} ▾", sort_label(query));
     let sort = link_seg(page, sort, Link::Sort, Role::Meta);
     let Some(r) = results.show_or(page, "the list", |page| {
-        page.box_top(title.clone(), vec![sort.clone()]);
-        skeleton(page);
-        page.box_bottom();
+        page.boxed(title.clone(), vec![sort.clone()], skeleton);
     }) else {
         return;
     };
@@ -314,50 +312,50 @@ pub fn search(
     let Some(results) = results.show_or(page, "results", searching) else { return };
     let (total, shown) = results.counts();
     let title = format!("{} {what} {}", compact(total), noun(total, "result"));
-    page.box_top(vec![strong(title)], Vec::new());
-    if shown == 0 {
-        empty_row(page, "Your search did not match anything.");
-    }
-    let updated = by_update(query);
-    match results {
-        SearchResults::Repos(r) => box_rows(page, r, |page, r| repo_row(page, r, now, true)),
-        SearchResults::Issues(r) => box_rows(page, r, |page, i| {
-            issue_row(page, i, (true, updated), icons, now, false);
-        }),
-        SearchResults::Users(r) => box_rows(page, r, user_row),
-        SearchResults::Discussions(r) => box_rows(page, r, |page, hit| {
-            let d = &hit.summary;
-            let target = format!("{}/discussions/{}", url::repo(&hit.repo), d.number);
-            discussion_row(page, target, (&hit.repo.to_string(), false), d, now);
-        }),
-        SearchResults::Commits(r) => box_rows(page, r, |page, hit| {
-            let c = &hit.commit;
-            item(page, url::commit(&hit.repo, &c.oid), |page, link| {
-                let right = vec![Seg::new(short_sha(&c.oid), Role::Code)];
-                link_line(page, c.headline.clone(), Role::Strong, link, right);
-                let (who, when) = (c.author.name(), time::ago_iso(&c.date, now));
-                let subline = format!("{} · {who} committed {when}", hit.repo);
-                body(page, vec![meta(subline)]);
-            });
-        }),
-        SearchResults::Code(r) => box_rows(page, r, |page, hit| {
-            // Git says where it searched, and which lines matched.
-            let rev = hit.rev.as_deref().unwrap_or("HEAD");
-            let file = url::blob(&hit.repo, rev, &hit.path);
-            item(page, file.clone(), |page, link| {
-                link_line(page, hit.path.clone(), Role::Code, link, Vec::new());
-                body(page, vec![meta(hit.repo.to_string())]);
-            });
-            for (n, text) in &hit.lines {
-                item(page, format!("{file}#L{n}"), |page, link| {
-                    let number = Seg::linked(format!("{n:>5}  "), Role::Meta, link);
-                    let text = truncate(text.trim(), 200);
-                    body(page, vec![number, Seg::new(text, Role::Code)]);
+    page.boxed(vec![strong(title)], Vec::new(), |page| {
+        if shown == 0 {
+            empty_row(page, "Your search did not match anything.");
+        }
+        let updated = by_update(query);
+        match results {
+            SearchResults::Repos(r) => box_rows(page, r, |page, r| repo_row(page, r, now, true)),
+            SearchResults::Issues(r) => box_rows(page, r, |page, i| {
+                issue_row(page, i, (true, updated), icons, now, false);
+            }),
+            SearchResults::Users(r) => box_rows(page, r, user_row),
+            SearchResults::Discussions(r) => box_rows(page, r, |page, hit| {
+                let d = &hit.summary;
+                let target = format!("{}/discussions/{}", url::repo(&hit.repo), d.number);
+                discussion_row(page, target, (&hit.repo.to_string(), false), d, now);
+            }),
+            SearchResults::Commits(r) => box_rows(page, r, |page, hit| {
+                let c = &hit.commit;
+                item(page, url::commit(&hit.repo, &c.oid), |page, link| {
+                    let right = vec![Seg::new(short_sha(&c.oid), Role::Code)];
+                    link_line(page, c.headline.clone(), Role::Strong, link, right);
+                    let (who, when) = (c.author.name(), time::ago_iso(&c.date, now));
+                    let subline = format!("{} · {who} committed {when}", hit.repo);
+                    body(page, vec![meta(subline)]);
                 });
-            }
-        }),
-    }
-    page.box_bottom();
+            }),
+            SearchResults::Code(r) => box_rows(page, r, |page, hit| {
+                // Git says where it searched, and which lines matched.
+                let rev = hit.rev.as_deref().unwrap_or("HEAD");
+                let file = url::blob(&hit.repo, rev, &hit.path);
+                item(page, file.clone(), |page, link| {
+                    link_line(page, hit.path.clone(), Role::Code, link, Vec::new());
+                    body(page, vec![meta(hit.repo.to_string())]);
+                });
+                for (n, text) in &hit.lines {
+                    item(page, format!("{file}#L{n}"), |page, link| {
+                        let number = Seg::linked(format!("{n:>5}  "), Role::Meta, link);
+                        let text = truncate(text.trim(), 200);
+                        body(page, vec![number, Seg::new(text, Role::Code)]);
+                    });
+                }
+            }),
+        }
+    });
 }
 
 #[cfg(test)]

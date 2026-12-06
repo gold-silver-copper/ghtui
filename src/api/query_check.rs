@@ -1,9 +1,8 @@
 //! Every GraphQL query ghtui sends, checked against GitHub's schema and
 //! for lists cut short without saying so.
 //!
-//! The typed (cynic) queries are checked against the schema when they
-//! compile, the raw ones ([`crate::api::raw`]) only here. Both are checked here
-//! that:
+//! Nothing else checks [`crate::api::raw`]'s queries against the schema.
+//! Each is checked besides that:
 //! - every field with `first:` or `last:` either pages (`pageInfo`) or
 //!   fetches `totalCount`, so the page can say what it left out;
 //! - no `last:` comes with a descending `orderBy` (that's the oldest N,
@@ -22,11 +21,10 @@ use cynic_parser::{ExecutableDocument, Value};
 /// row each, so rustfmt is kept off.
 #[rustfmt::skip]
 const ALLOWED: &[(&str, &str)] = &[
-    ("q::LastReviewQuery: repository.pullRequest.reviews", "Your newest submitted review: you have at most one pending review on a PR, so your last 20 include it"),
-    ("b::ProfileQuery: user.pinnedItems", "GitHub pins at most 6"),
-    ("b::ProfileQuery: organization.pinnedItems", "GitHub pins at most 6"),
-    ("b::ProfileQuery: user.socialAccounts", "GitHub keeps at most 4 social accounts"),
-    ("TOPIC: topic.relatedTopics", "A topic's related topics: GitHub relates at most 10"),
+    ("LAST_REVIEW: repository.pullRequest.reviews", "Your newest submitted review: you have at most one pending review on a PR, so your last 20 include it"),
+    ("PROFILE: user.pinnedItems", "GitHub pins at most 6"),
+    ("PROFILE: organization.pinnedItems", "GitHub pins at most 6"),
+    ("PROFILE: user.socialAccounts", "GitHub keeps at most 4 social accounts"),
     ("BRANCHES: repository.refs.nodes.associatedPullRequests", "Only the newest from this branch in this repository is shown; 10 newer ones from forks' branches of the same name is not worth paging for"),
 ];
 
@@ -286,117 +284,18 @@ impl<'d> Walk<'_, 'd> {
     }
 }
 
-macro_rules! typed {
-    ($($kind:ident $query:ty, $vars:ty;)*) => {
-        vec![$((
-            stringify!($query),
-            cynic::queries::build_executable_document::<$query, $vars>(
-                cynic::queries::OperationType::$kind,
-                None,
-                HashSet::new(),
-                None,
-            ),
-        )),*]
-    };
-}
-
-/// The typed queries, as sent.
-fn typed() -> Vec<(&'static str, String)> {
-    use crate::api::browse as b;
-    use crate::api::change as c;
-    use crate::api::edit as e;
-    use crate::api::queries as q;
-    use crate::api::timeline as t;
-    typed! {
-        Query q::RollupsQuery, q::NodesVariables;
-        Query q::PullRequestQuery, q::NumberVariables;
-        Query q::BehindQuery, q::BehindVariables;
-        Query q::PrFilesQuery, q::PageVariables;
-        Mutation q::MarkFileAsViewed, q::ViewedVariables;
-        Mutation q::UnmarkFileAsViewed, q::ViewedVariables;
-        Query q::ThreadsQuery, q::PageVariables;
-        Query q::PendingReviewQuery, q::NumberVariables;
-        Mutation q::StartReview, q::StartReviewVariables;
-        Mutation q::AddThread, q::AddThreadVariables;
-        Mutation q::SubmitReview, q::SubmitReviewVariables;
-        Mutation q::Reply, q::ReplyVariables;
-        Mutation q::Resolve, q::ThreadIdVariables;
-        Mutation q::Unresolve, q::ThreadIdVariables;
-        Query q::LastReviewQuery, q::LastReviewVariables;
-        Query b::RepoQuery, b::RepoVariables;
-        Query b::ObjectQuery, b::RepoVariables;
-        Query b::BrowseSearch, b::BrowseSearchVariables;
-        Query b::StateCountsQuery, b::StateCountsVariables;
-        Query b::IssueQuery, q::NumberVariables;
-        Query b::PrActivityQuery, q::NumberVariables;
-        Query b::CommitQuery, b::RepoVariables;
-        Query b::HistoryQuery, b::HistoryVariables;
-        Query b::PrChecksQuery, q::NumberVariables;
-        Query b::ContextsQuery, b::ContextsVariables;
-        Query b::CommitChecksQuery, b::RepoVariables;
-        Query b::ProfileQuery, b::ProfileVariables;
-        Query b::ForksQuery, b::ListVariables;
-        Query b::OwnerReposQuery, b::OwnerReposVariables;
-        Query b::StarredQuery, b::LoginPageVariables;
-        Query b::WatchingQuery, b::AfterVariables;
-        Query b::ReleasesQuery, b::ListVariables;
-        Query b::ReleaseQuery, b::ReleaseVariables;
-        Query b::TagsQuery, b::ListVariables;
-        Mutation c::AddComment, c::AddCommentVariables;
-        Mutation c::AddStar, c::IdVariables;
-        Mutation c::RemoveStar, c::IdVariables;
-        Mutation c::MergePr, c::MergeVariables;
-        Mutation c::EnableAutoMerge, c::MergeVariables;
-        Mutation c::DisableAutoMerge, c::IdVariables;
-        Mutation c::Enqueue, c::EnqueueVariables;
-        Mutation c::Dequeue, c::IdVariables;
-        Mutation c::ClosePr, c::IdVariables;
-        Mutation c::ReopenPr, c::IdVariables;
-        Mutation c::CloseIssue, c::CloseIssueVariables;
-        Mutation c::ReopenIssue, c::IdVariables;
-        Mutation c::MarkReady, c::IdVariables;
-        Mutation c::UpdateBranch, c::UpdateBranchVariables;
-        Query e::SidebarQuery, q::NumberVariables;
-        Query e::TeamsQuery, e::TeamsVariables;
-        Mutation e::UpdateIssueBody, e::BodyVariables;
-        Mutation e::UpdatePrBody, e::BodyVariables;
-        Mutation e::UpdateIssueComment, e::BodyVariables;
-        Mutation e::UpdateReviewComment, e::BodyVariables;
-        Mutation e::DeleteIssueComment, c::IdVariables;
-        Mutation e::DeleteReviewComment, c::IdVariables;
-        Mutation e::UpdateReview, e::BodyVariables;
-        Mutation e::DeleteReview, c::IdVariables;
-        Query t::ReviewsQuery, q::PageVariables;
-        Mutation e::UpdateIssueTitle, e::TitleVariables;
-        Mutation e::UpdatePrTitle, e::TitleVariables;
-        Mutation e::AddReaction, e::ReactVariables;
-        Mutation e::RemoveReaction, e::ReactVariables;
-        Mutation e::AddLabels, e::AddVariables;
-        Mutation e::RemoveLabels, e::RemoveVariables;
-        Mutation e::AddAssignees, e::AddVariables;
-        Mutation e::RemoveAssignees, e::RemoveVariables;
-        Mutation e::RequestReviews, e::ReviewersVariables;
-        Mutation e::SetIssueMilestone, e::MilestoneVariables;
-        Mutation e::SetPrMilestone, e::MilestoneVariables;
-        Mutation e::SetIssueType, e::IssueTypeVariables;
-        Mutation crate::api::create::CreateIssue, crate::api::create::CreateIssueVariables;
-        Mutation crate::api::create::CreatePr, crate::api::create::CreatePrVariables;
-        Query crate::api::watch::RepoWatchQuery, crate::api::watch::RepoNameVariables;
-        Query crate::api::watch::ThreadWatchQuery, q::NumberVariables;
-        Query crate::api::watch::DiscussionWatchQuery, q::NumberVariables;
-        Mutation crate::api::watch::UpdateSubscription, crate::api::watch::SubscribeVariables;
-        Query crate::api::release::TagQuery, crate::api::release::TagVariables;
-    }
-}
+/// GitHub's public GraphQL schema. Refresh it from
+/// <https://docs.github.com/public/fpt/schema.docs.graphql>.
+const SDL: &str = include_str!("../schema/github.graphql");
 
 #[test]
 fn every_query_is_valid_and_says_what_it_leaves_out() {
-    let text = include_str!(env!("GITHUB_SDL"));
+    let text = SDL;
     let doc = cynic_parser::parse_type_system_document(text).unwrap();
     let schema = Schema::new(&doc, text);
     let mut errors = Vec::new();
     let mut allowed = HashSet::new();
-    for (name, query) in typed().into_iter().chain(crate::api::raw::all()) {
+    for (name, query) in crate::api::raw::all() {
         let report = check(&schema, name, &query);
         errors.extend(report.errors);
         allowed.extend(report.allowed);
@@ -412,83 +311,10 @@ fn every_query_is_valid_and_says_what_it_leaves_out() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-/// Every query, without what the oldest Enterprise Server lacks, is
-/// still a valid query: what's left out leaves no empty selection or
-/// variable behind, and what stands in is a field GitHub has.
-#[test]
-fn every_query_without_what_an_old_server_lacks_is_valid() {
-    use crate::api::enterprise::{Server, Version, lacks, rewrite};
-    let text = include_str!(env!("GITHUB_SDL"));
-    let doc = cynic_parser::parse_type_system_document(text).unwrap();
-    let schema = Schema::new(&doc, text);
-    let old = lacks(Server {
-        version: Some(Version(3, 9)),
-    });
-    let mut errors = Vec::new();
-    let mut rewritten = 0;
-    for (name, query) in typed().into_iter().chain(crate::api::raw::all()) {
-        let Some(done) = rewrite(&query, &old) else { continue };
-        rewritten += 1;
-        errors.extend(check(&schema, name, &done.query).errors);
-        let doc = cynic_parser::parse_executable_document(&done.query).unwrap();
-        for op in doc.operations() {
-            for var in op.variable_definitions() {
-                let used = done.query.matches(&format!("${}", var.name())).count() > 1;
-                if !used {
-                    errors.push(format!("{name}: ${} is declared but not used", var.name()));
-                }
-            }
-        }
-    }
-    assert!(rewritten > 5, "only {rewritten} queries lack anything");
-    assert!(errors.is_empty(), "{}", errors.join("\n"));
-}
-
-/// What an Enterprise Server's schema lacks of what ghtui asks: run with
-/// `GHTUI_GHES_SDL` naming one of the schemas GitHub publishes (in
-/// github/docs, `src/graphql/data/ghes-3.N/schema.docs-enterprise.graphql`),
-/// it lists them, to keep [`crate::api::enterprise`]'s table up to date.
-#[test]
-#[ignore = "reads an Enterprise Server's schema named by GHTUI_GHES_SDL"]
-#[expect(clippy::print_stdout, reason = "its report is its output")]
-fn what_an_enterprise_schema_lacks() {
-    let path = std::env::var("GHTUI_GHES_SDL").unwrap();
-    let text = std::fs::read_to_string(path).unwrap();
-    let doc = cynic_parser::parse_type_system_document(&text).unwrap();
-    let schema = Schema::new(&doc, &text);
-    // With its version in GHTUI_GHES_VERSION, what ghtui leaves out for
-    // it is left out first: then nothing should be listed.
-    let version = std::env::var("GHTUI_GHES_VERSION").ok();
-    let server = crate::api::enterprise::Server {
-        version: version.and_then(|v| crate::api::enterprise::Version::parse(&v)),
-    };
-    let left_out = crate::api::enterprise::lacks(server);
-    let mut lacks = std::collections::BTreeSet::new();
-    for (name, query) in typed().into_iter().chain(crate::api::raw::all()) {
-        let query = match server.version {
-            Some(_) => {
-                crate::api::enterprise::rewrite(&query, &left_out).map_or(query, |r| r.query)
-            }
-            None => query,
-        };
-        for error in check(&schema, name, &query).errors {
-            // Only what's missing: the rest is checked against github.com.
-            if let Some((_, what)) = error.split_once(": no ").or(error.split_once(": takes no")) {
-                lacks.insert(format!("{what}    ({error})"));
-            } else if error.contains("takes no") {
-                lacks.insert(error);
-            }
-        }
-    }
-    for line in lacks {
-        println!("{line}");
-    }
-}
-
 /// The checks above catch what they're meant to.
 #[test]
 fn the_check_catches_cut_lists_and_bad_fields() {
-    let text = include_str!(env!("GITHUB_SDL"));
+    let text = SDL;
     let doc = cynic_parser::parse_type_system_document(text).unwrap();
     let schema = Schema::new(&doc, text);
     let errors = |q: &str| check(&schema, "t", q).errors;
@@ -529,52 +355,14 @@ fn the_check_catches_cut_lists_and_bad_fields() {
     assert_eq!(huge.nodes, 100 + 100 * 100 + 100 * 100 * 100);
 }
 
-/// Every typed query is in [`typed`], and every raw one in
-/// [`crate::api::raw::all`].
+/// Every query is in [`crate::api::raw::all`]: `raw!` lists its own, but
+/// not those built at run time, each a `pub(crate) fn` (but `all` itself).
 #[test]
 fn every_query_is_checked() {
-    let source = [
-        include_str!("queries.rs"),
-        include_str!("browse.rs"),
-        include_str!("change.rs"),
-        include_str!("edit.rs"),
-        include_str!("create.rs"),
-        include_str!("watch.rs"),
-        include_str!("release.rs"),
-        include_str!("timeline.rs"),
-    ]
-    .concat();
-    // The rows of `fragments! { root "Query" .. }` tables are queries too.
-    let roots: usize = (source.split("root \"Query\"").skip(1))
-        .map(|table| {
-            table
-                .split('}')
-                .next()
-                .unwrap_or("")
-                .matches(") =>")
-                .count()
-        })
-        .sum();
-    // `mutations!` writes `graphql_type = "Mutation"` once for all its
-    // rows, which it counts itself.
-    let operations = source.matches("graphql_type = \"Query\"").count()
-        + source.matches("graphql_type = \"Mutation\"").count()
-        - 1
-        + crate::api::change::MUTATIONS
-        + crate::api::edit::MUTATIONS
-        + crate::api::create::MUTATIONS
-        + crate::api::watch::MUTATIONS
-        + roots;
-    assert_eq!(typed().len(), operations);
-    // The text queries are listed by `raw!`, but those built at run time
-    // by hand: each `pub(crate) fn` but `all` itself.
     let built = include_str!("raw.rs").matches("\npub(crate) fn ").count() - 1;
     let names: HashSet<&str> = crate::api::raw::all()
         .into_iter()
         .map(|(n, _)| n.split('(').next().unwrap_or(n))
         .collect();
-    let consts = crate::api::raw::RAW.len()
-        + crate::api::housekeeping::RAW.len()
-        + crate::api::org::RAW.len();
-    assert_eq!(names.len(), consts + built);
+    assert_eq!(names.len(), crate::api::raw::RAW.len() + built);
 }

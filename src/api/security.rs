@@ -604,8 +604,8 @@ mod wire {
         Alert, AlertKind, AlertState, Closing, CodeAlert, Detail, SecretAlert, SecretLocation,
     };
     use crate::api::ApiError;
+    use crate::api::browse::Actor as Login;
     use crate::api::browse::Severity;
-    use crate::api::browse::UserLogin as Login;
     use crate::api::browse::rest_advisories::{Cwe, Package};
 
     #[derive(Deserialize, Default)]

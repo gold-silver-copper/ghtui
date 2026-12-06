@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use crate::api::browse::{CommitInfo, PrActivity, RepoOverview};
 use crate::api::model::{PrDetail, PrRef, RepoId};
 use crate::ui::Fetched;
-use crate::ui::page::{Page, PageLine, Role, Seg};
+use crate::ui::page::{Page, PageLine};
 use crate::ui::pages::{self, Keys};
 
 use crate::data::{Data, DataKey, Picked};
@@ -230,14 +230,10 @@ impl State {
             self.first_key(Action::FindFile),
             self.first_key(Action::Search),
         );
-        let archive = self.first_key(Action::ArchiveItem);
-        let resolve = self.first_key(Action::ResolveConflicts);
         let keys = Keys {
-            resolve: &resolve,
             comment: &comment,
             find_file: &find_file,
             filter: &filter,
-            archive: &archive,
         };
         let cx = pages::PageCtx { icons, keys, now };
         // Reading stays narrow enough to follow, lists get room for their
@@ -256,20 +252,10 @@ impl State {
             let when = self
                 .page_cached_at(route)
                 .map_or_else(|| "before".to_owned(), |at| crate::ui::time::ago(at, now));
-            let why = crate::offline::banner(self, &when).unwrap_or_else(|| {
-                format!("Couldn't refresh: {err}. Showing what was loaded {when}.")
-            });
+            let why = format!("Couldn't refresh: {err}. Showing what was loaded {when}.");
             pages::flash(&mut page, &why);
             page.blank();
         }
-        // Where the page was read: a clone at a commit, or GitHub's API.
-        let source = route.family().shown_source();
-        if let Some(from) = source.and_then(|k| self.remote(&k)?.source.as_ref()) {
-            let note = vec![Seg::new(from.note(now), Role::Meta)];
-            page.wrapped(note, 0, crate::ui::page::Frame::None);
-        }
-        // Writes made here, waiting for GitHub.
-        crate::offline::queued_here(self, route, &mut page, now);
         let banner = page.lines.len();
         let retry = self.first_key(Action::Refresh);
         let b = Build {

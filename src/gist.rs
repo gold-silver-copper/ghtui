@@ -18,7 +18,6 @@ use crate::ui::page::{Link, Page};
 use crate::ui::pages::{Mark, TextBox, WriteFormView};
 
 use crate::data::DataKey;
-use crate::follow::{Expectation, Shown};
 use crate::forms::Answer;
 use crate::forms::{Fields, filling, form_row, say};
 use crate::keymap::Action;
@@ -498,56 +497,6 @@ pub fn delete(state: &mut State, route: &Route) -> Cmds {
     })
 }
 
-/// What a gist, or its owner's gists, show once GitHub has a change.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Expected {
-    /// A gist with this description and these files' names and text.
-    Gist {
-        id: String,
-        description: String,
-        files: Vec<(String, String)>,
-    },
-    /// A gist no longer among its owner's.
-    GistGone(String, String),
-}
-
-impl Expectation for Expected {
-    fn waiting(&self) -> &'static str {
-        match self {
-            Expected::Gist { .. } => "Waiting for GitHub to show the gist",
-            Expected::GistGone(..) => "Waiting for GitHub to show the gist gone",
-        }
-    }
-
-    fn shown(&self, state: &State, _: &Route) -> Shown {
-        use crate::api::browse::{GistSummary, Results};
-        match self {
-            Expected::Gist {
-                id,
-                description,
-                files,
-            } => state
-                .picked::<Gist>(&DataKey::Gist(id.clone()))
-                .is_some_and(|g| {
-                    let shown: Vec<(&str, Option<&str>)> = (g.files.iter())
-                        .map(|f| (f.name.as_str(), f.text.as_deref().filter(|_| !f.truncated)))
-                        .collect();
-                    g.description == *description
-                        && shown.len() == files.len()
-                        && files.iter().all(|(name, text)| {
-                            shown
-                                .iter()
-                                .any(|(n, t)| n == name && t.is_none_or(|t| t == text))
-                        })
-                }),
-            Expected::GistGone(owner, id) => state
-                .picked::<Results<GistSummary>>(&DataKey::Gists(owner.to_lowercase()))
-                .is_some_and(|r| r.items.iter().all(|g| g.id != *id)),
-        }
-        .into()
-    }
-}
-
 /// The gist's page follows GitHub until it shows it.
 impl Job for Create {
     type Out = MadeGist;
@@ -559,22 +508,14 @@ impl Job for Create {
     fn done(self, state: &mut State, result: Result<MadeGist, Failure>) -> Cmds {
         let route = self.route;
         let made = or_return!(result, |why| unsaved(state, &route, &why));
-        let form: Form = crate::forms::done(state, &route);
+        let _form: Form = crate::forms::done(state, &route);
         let owner = made.owner.map(|o| o.login).or_else(|| state.viewer.clone());
         state.info("Created the gist");
         if state.route() != Some(&route) {
             return Cmds::new();
         }
-        let page = Route::Gists(gists::Gist {
-            owner,
-            id: made.id.clone(),
-        });
-        let shown = Expected::Gist {
-            id: made.id,
-            files: named(&form).unwrap_or_default(),
-            description: form.description,
-        };
-        crate::follow::replace(state, page, shown)
+        let page = Route::Gists(gists::Gist { owner, id: made.id });
+        state.replace(page, true, None)
     }
 }
 
@@ -587,11 +528,11 @@ impl Job for Update {
     }
 
     fn done(self, state: &mut State, result: Result<(), Failure>) -> Cmds {
-        let Update { route, change } = self;
+        let Update { route, .. } = self;
         if let Err(why) = result {
             return unsaved(state, &route, &why);
         }
-        let form: Form = crate::forms::done(state, &route);
+        let _form: Form = crate::forms::done(state, &route);
         state.info("Saved the gist");
         let Route::Gists(gists::EditGist { owner, id }) = &route else {
             return Cmds::new();
@@ -603,12 +544,6 @@ impl Job for Update {
             owner: Some(owner.clone()),
             id: id.clone(),
         });
-        let shown = Expected::Gist {
-            id: change.id,
-            description: change.description,
-            files: named(&form).unwrap_or_default(),
-        };
-        crate::follow::expect(state, page.clone(), shown);
         back_to(state, page)
     }
 }
@@ -632,8 +567,8 @@ impl Job for Delete {
         if !on_it {
             return Cmds::new();
         }
-        let page = Route::Gists(gists::Gists(owner.clone()));
-        crate::follow::replace(state, page, Expected::GistGone(owner, id))
+        let page = Route::Gists(gists::Gists(owner));
+        state.replace(page, true, None)
     }
 }
 
@@ -685,8 +620,7 @@ fn doables(state: &State, out: &mut Vec<Doable>) {
     }
     if matches!(
         route,
-        Route::Gists(gists::Gist { .. })
-            | Route::Gists(gists::Gists(_))
+        Route::Gists(gists::Gist { .. } | gists::Gists(_))
             | Route::People(people::User { .. })
             | Route::App(app::Home)
     ) {

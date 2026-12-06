@@ -10,7 +10,6 @@ use crate::route::{Dest, Route, Target, discussions, issues, pulls};
 
 use crate::act::Step;
 use crate::data::DataKey;
-use crate::follow::{Expectation, Shown};
 use crate::keymap::Action;
 use crate::nav::{Doable, row};
 use crate::picker::{Choice, entry, fuzzy_score, listed};
@@ -37,12 +36,7 @@ impl Job for Subscribe {
         match result {
             Ok(()) => {
                 state.info(said(&self.of, self.state));
-                if let Some(route) = state.route().cloned() {
-                    let what = Subscribed(self.of.clone(), self.state);
-                    crate::follow::expect(state, route, what);
-                }
                 let key = DataKey::Subscription(self.of);
-                // What the page shows of it (a repository's watchers) follows.
                 state.ensure(key, true).and(state.load_visible(false))
             }
             Err(why) => {
@@ -65,31 +59,6 @@ impl Job for Subscribe {
     }
 }
 
-/// A subscription, once GitHub shows it set.
-#[derive(Debug)]
-struct Subscribed(Watched, SubscriptionState);
-
-impl Expectation for Subscribed {
-    fn needs(&self, _: &State, route: &Route) -> Vec<DataKey> {
-        let mut keys = vec![DataKey::Subscription(self.0.clone())];
-        // The list of what you watch follows too.
-        if *route == Route::People(crate::route::people::Page::Watching) {
-            keys.push(DataKey::Watching);
-        }
-        keys
-    }
-
-    fn waiting(&self) -> &'static str {
-        "Waiting for GitHub to show the subscription"
-    }
-
-    fn shown(&self, state: &State, _: &Route) -> Shown {
-        let key = DataKey::Subscription(self.0.clone());
-        let s = state.picked::<Subscription>(&key);
-        s.is_some_and(|s| s.state == Some(self.1)).into()
-    }
-}
-
 /// What a page (or the row selected on a list) is about, to subscribe to.
 fn of_route(route: &Route) -> Option<Watched> {
     Some(match route {
@@ -101,8 +70,9 @@ fn of_route(route: &Route) -> Option<Watched> {
         }) => Watched::Discussion(repo.clone(), *number),
         // An organization's discussion is in a repository its page
         // doesn't name.
-        Route::Discussions(discussions::Discussion { .. })
-        | Route::Discussions(discussions::Discussions { .. }) => return None,
+        Route::Discussions(discussions::Discussion { .. } | discussions::Discussions { .. }) => {
+            return None;
+        }
         route => Watched::Repo(route.repo()?.clone()),
     })
 }

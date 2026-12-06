@@ -20,7 +20,6 @@ fn palette_goes_places_and_runs_actions() {
         cmds,
         vec![
             fetch(DataKey::Repo(RepoId::new("a", "b"))),
-            fetch(DataKey::InProjects(RepoId::new("a", "b"), 9)),
             fetch(key.clone())
         ]
     );
@@ -85,12 +84,9 @@ fn an_older_suggestion_reply_does_not_replace_a_newer_one() {
 #[test]
 fn palette_searches_github() {
     let state = state();
-    let choices: Vec<Choice> = state
-        .commands("ratatui widgets")
-        .into_iter()
-        .filter_map(|(_, c)| c)
-        .collect();
-    assert!(choices.contains(&Choice::Search("ratatui widgets".into())));
+    let commands = state.commands("ratatui widgets");
+    let search = Some(Choice::Search("ratatui widgets".into()));
+    assert!(commands.iter().any(|(_, c)| *c == search));
     assert_eq!(
         state.commands("ratatui/ratatui")[0].1,
         Some(Choice::Go(
@@ -286,7 +282,7 @@ fn search_box_jumps_searches_and_loads_more() {
     }
     update(
         &mut state,
-        Msg::FetchedMore(key.clone(), "c1".into(), Ok(Data::from(more)), None),
+        Msg::FetchedMore(key.clone(), "c1".into(), Ok(Data::from(more))),
     );
     let Some(Data::Search(results)) = state.get(&key) else { panic!() };
     assert_eq!(results.next(), None);
@@ -316,7 +312,6 @@ fn search_box_jumps_searches_and_loads_more() {
             key.clone(),
             "c2".into(),
             Ok(Data::from(fixtures::issue_results(None))),
-            None,
         ),
     );
     let Some(Data::Search(results)) = state.get(&key) else { panic!() };

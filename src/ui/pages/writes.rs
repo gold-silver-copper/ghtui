@@ -143,29 +143,30 @@ fn text_box(page: &mut Page, b: &TextBox<'_>, v: &WriteFormView<'_>) {
     } else {
         Seg::linked(b.title.clone(), Role::Strong, title_link)
     };
-    page.box_top(vec![title], right);
-    if rename.is_some() {
-        page.item(title_start, title_link);
-    }
-    let body_start = page.lines.len();
+    let mut body_start = 0;
     let link = page.link(b.link.clone());
-    if b.body.trim().is_empty() {
-        empty_row(page, b.empty);
-    } else if b.markdown {
-        markdown::render(page, b.body, v.base.as_ref(), Frame::Body);
-    } else {
-        let lines: Vec<&str> = b.body.lines().collect();
-        for line in lines.iter().take(SHOWN) {
-            body(page, vec![Seg::new((*line).to_owned(), Role::Code)]);
+    page.boxed(vec![title], right, |page| {
+        if rename.is_some() {
+            page.item(title_start, title_link);
         }
-        if lines.len() > SHOWN {
-            let more = lines.len() - SHOWN;
-            empty_row(page, &format!("and {}", plural(more as u64, "more line")));
+        body_start = page.lines.len();
+        if b.body.trim().is_empty() {
+            empty_row(page, b.empty);
+        } else if b.markdown {
+            markdown::render(page, b.body, v.base.as_ref(), Frame::Body);
+        } else {
+            let lines: Vec<&str> = b.body.lines().collect();
+            for line in lines.iter().take(SHOWN) {
+                body(page, vec![Seg::new((*line).to_owned(), Role::Code)]);
+            }
+            if lines.len() > SHOWN {
+                let more = lines.len() - SHOWN;
+                empty_row(page, &format!("and {}", plural(more as u64, "more line")));
+            }
         }
-    }
-    page.box_gap();
-    body(page, vec![Seg::linked(b.hint.to_owned(), Role::Meta, link)]);
-    page.box_bottom();
+        page.box_gap();
+        body(page, vec![Seg::linked(b.hint.to_owned(), Role::Meta, link)]);
+    });
     page.item(
         if rename.is_some() {
             body_start
