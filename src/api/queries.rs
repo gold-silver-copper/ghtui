@@ -3,22 +3,12 @@
 
 use crate::api::model::{Label, MergeState, Mergeable, NodeId, ReviewDecision, Side};
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
-#[serde(transparent)]
-pub struct DateTime(pub String);
-
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
-#[serde(transparent)]
-pub struct Uri(pub String);
-
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
-#[serde(transparent)]
-pub struct GitObjectId(pub String);
-
-/// A number too big for GraphQL's `Int`, as GitHub writes it: a string.
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
-#[serde(transparent)]
-pub struct BigInt(pub String);
+/// GitHub's scalars that come as text: a time (ISO 8601), a URL, a commit
+/// or other object's ID, and a number too big for GraphQL's `Int`.
+pub type DateTime = String;
+pub type Uri = String;
+pub type GitObjectId = String;
+pub type BigInt = String;
 
 /// The non-null nodes of a GraphQL list.
 pub(crate) fn nodes<T>(list: Option<Vec<Option<T>>>) -> impl Iterator<Item = T> {

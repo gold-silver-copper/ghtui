@@ -31,7 +31,7 @@ pub fn decode(shape: u8, json: &[u8]) {
         1 => model!(q::ReviewThread, v => model::ReviewThread::from_wire(v)),
         2 => model!(b::ChecksCommit, v => {
             let first = b::rollup_contexts(v.status_check_rollup);
-            b::checks(v.oid.0, model::Capped::new(first.items, first.total))
+            b::checks(v.oid, model::Capped::new(first.items, first.total))
         }),
         3 => model!(b::wire_branches::Branch, v => v.into_info(&repo, Some("main"))),
         4 => model!(b::wire_milestones::Milestone, v => v.into_info()),

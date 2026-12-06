@@ -567,7 +567,7 @@ pub struct WireRequest {
 fn event(actor_: Option<Actor>, at: DateTime, what: What) -> Item {
     Item::Event(Event {
         actor: author(actor_),
-        at: at.0,
+        at,
         what,
     })
 }
@@ -577,11 +577,11 @@ fn linked(issue: Option<LinkedIssue>) -> Option<Linked> {
 }
 
 fn oid(c: Option<CommitOid>) -> Option<String> {
-    c.map(|c| c.oid.0)
+    c.map(|c| c.oid)
 }
 
 fn database_id(id: Option<BigInt>) -> Option<u64> {
-    id.and_then(|id| id.0.parse().ok())
+    id.and_then(|id| id.parse().ok())
 }
 
 impl LinkedIssue {
@@ -653,7 +653,7 @@ impl WireReview {
             author: author(self.author),
             state: self.state,
             body: self.body,
-            at: self.submitted_at.unwrap_or(self.created_at).0,
+            at: self.submitted_at.unwrap_or(self.created_at),
             commit: oid(self.commit),
             comments: self.comments.total_count,
             editable: Editable {
@@ -675,7 +675,7 @@ macro_rules! item {
             TimelineItem::IssueComment(c) => Some(Item::Comment(comment(*c))),
             TimelineItem::PullRequestReview(r) => Some(Item::Review(r.into_review())),
             TimelineItem::PullRequestCommit(c) => {
-                let at = c.commit.committed_date.0.clone();
+                let at = c.commit.committed_date.clone();
                 let info = c.commit.into_info();
                 let actor = info.author.login().unwrap_or_default().to_owned();
                 Some(Item::Event(Event { actor, at, what: What::Committed(info) }))
@@ -691,7 +691,7 @@ impl TimelineItem {
         item!(self;
             ClosedEvent(e) => {
                 let by = match e.closer {
-                    Some(WireCloser::Commit(c)) => Some(Closer::Commit(c.oid.0)),
+                    Some(WireCloser::Commit(c)) => Some(Closer::Commit(c.oid)),
                     Some(WireCloser::PullRequest(p)) => p.into_linked().map(Closer::Pr),
                     _ => None,
                 };
@@ -851,7 +851,7 @@ pub(crate) fn latest(l: Option<Counted<WireLatest>>) -> Capped<Latest> {
             author: author(r.author),
             state: r.state,
             id: database_id(r.full_database_id),
-            at: r.submitted_at.map(|d| d.0).unwrap_or_default(),
+            at: r.submitted_at.unwrap_or_default(),
             commit: oid(r.commit),
             for_teams: nodes(r.on_behalf_of.nodes)
                 .map(|t| t.combined_slug)

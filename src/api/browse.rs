@@ -1752,10 +1752,10 @@ impl WireCheckRun {
             name: self.name,
             group,
             outcome,
-            started_at: self.started_at.map(|d| d.0),
-            completed_at: self.completed_at.map(|d| d.0),
+            started_at: self.started_at,
+            completed_at: self.completed_at,
             summary: self.title.filter(|t| !t.trim().is_empty()),
-            url: self.details_url.map(|u| u.0),
+            url: self.details_url,
             annotations: (self.annotations)
                 .map(|a| {
                     let a = a.into_capped(crate::api::workflows::Annotation::from);
@@ -1778,10 +1778,10 @@ impl WireStatusContext {
             name: self.context,
             group: "Statuses".into(),
             outcome,
-            started_at: Some(self.created_at.0),
+            started_at: Some(self.created_at),
             completed_at: None,
             summary: self.description.filter(|d| !d.trim().is_empty()),
-            url: self.target_url.map(|u| u.0),
+            url: self.target_url,
             annotations: Capped::default(),
         }
     }
@@ -3810,7 +3810,7 @@ impl WireContributions {
 
 /// The `YYYY-MM` a contribution is filed under.
 fn month(at: &DateTime) -> String {
-    at.0.get(..7).unwrap_or_default().to_owned()
+    at.get(..7).unwrap_or_default().to_owned()
 }
 
 /// The month `at` is in, filed the first time it's asked for.
@@ -3829,7 +3829,7 @@ fn month_of<'m>(
 /// month and before, there may be more: that month, if `total` says so.
 fn cut<'a>(total: u64, at: impl Iterator<Item = &'a DateTime>) -> Option<String> {
     let at: Vec<&DateTime> = at.collect();
-    let oldest = at.iter().min_by(|a, b| a.0.cmp(&b.0));
+    let oldest = at.iter().min_by(std::cmp::Ord::cmp);
     oldest
         .filter(|_| usize::try_from(total).unwrap_or_default() > at.len())
         .map(|a| month(a))
@@ -4042,14 +4042,14 @@ impl WireCommit {
             c.name() != author.name() && *c != Person::Unknown && c.login() != Some("web-flow")
         });
         CommitDetail {
-            oid: self.oid.0,
+            oid: self.oid,
             headline: headline.trim().to_owned(),
             body: body.trim().to_owned(),
             author,
-            authored_at: self.authored_date.0,
+            authored_at: self.authored_date,
             committer,
-            committed_at: self.committed_date.0,
-            parents: self.parents.into_capped(|p| p.oid.0),
+            committed_at: self.committed_date,
+            parents: self.parents.into_capped(|p| p.oid),
             additions: self.additions,
             deletions: self.deletions,
             changed_files: self.changed_files_if_available,
@@ -4062,9 +4062,9 @@ impl CommitCard {
     pub(crate) fn into_info(self) -> CommitInfo {
         CommitInfo {
             author: self.author.into(),
-            oid: self.oid.0,
+            oid: self.oid,
             headline: self.message.lines().next().unwrap_or_default().to_owned(),
-            date: self.committed_date.0,
+            date: self.committed_date,
         }
     }
 }
@@ -4079,7 +4079,7 @@ impl RepoCard {
             forks: self.fork_count,
             language,
             language_color: color.flatten(),
-            pushed_at: self.pushed_at.map(|d| d.0),
+            pushed_at: self.pushed_at,
             private: self.is_private,
             fork: self.is_fork,
             archived: self.is_archived,
@@ -4125,7 +4125,7 @@ impl RepoFull {
         };
         Some(RepoOverview {
             summary: self.card.into_summary()?,
-            homepage: self.homepage_url.map(|u| u.0).filter(|u| !u.is_empty()),
+            homepage: self.homepage_url.filter(|u| !u.is_empty()),
             watchers: self.watchers.total_count,
             open_issues: self.issues.total_count,
             open_prs: self.pull_requests.total_count,
@@ -4166,10 +4166,10 @@ impl BrowseItem {
                     kind: $kind,
                     title: $i.title,
                     author: author($i.author),
-                    updated_at: $i.updated_at.0,
+                    updated_at: $i.updated_at,
                     comments: $i.comments.total_count,
                     labels: labels($i.labels),
-                    created_at: $i.created_at.0,
+                    created_at: $i.created_at,
                 }
             };
         }
@@ -4219,7 +4219,7 @@ impl IssueFull {
             body: self.body,
             state: issue_state(self.state, self.state_reason),
             author: author(self.author),
-            created_at: self.created_at.0,
+            created_at: self.created_at,
             labels: labels(self.labels),
             assignees: self.assignees.into_capped(|u| u.login),
             milestone: self.milestone.map(MilestoneRef::from_wire),
@@ -4263,10 +4263,10 @@ impl IssueFull {
 
 pub(crate) fn comment(c: WireComment) -> Comment {
     Comment {
-        id: c.full_database_id.and_then(|id| id.0.parse().ok()),
+        id: c.full_database_id.and_then(|id| id.parse().ok()),
         author: author(c.author),
         body: c.body,
-        created_at: c.created_at.0,
+        created_at: c.created_at,
         editable: Some(Editable {
             id: c.id,
             can_update: c.viewer_can_update,
@@ -4297,7 +4297,7 @@ impl WirePrActivity {
             latest: timeline::latest(self.latest_reviews),
             closing: (self.closing_issues_references)
                 .map_or_else(Capped::default, timeline::linked_issues),
-            merge_commit: self.merge_commit.map(|c| c.oid.0),
+            merge_commit: self.merge_commit.map(|c| c.oid),
             threads: Vec::new(),
         }
     }
@@ -4333,7 +4333,7 @@ impl ProfileQuery {
                 emoji: s.emoji.filter(|e| !e.trim().is_empty()),
                 message: s.message.filter(|m| !m.trim().is_empty()),
                 busy: s.indicates_limited_availability,
-                expires_at: s.expires_at.map(|at| at.0),
+                expires_at: s.expires_at,
             });
             let status = status.filter(|s| s.text().is_some() || s.busy);
             return Some(Profile {
@@ -4344,7 +4344,7 @@ impl ProfileQuery {
                 status,
                 pronouns: u.pronouns.filter(|p| !p.trim().is_empty()),
                 socials: nodes(u.social_accounts.nodes)
-                    .map(|s| (s.display_name, s.url.0))
+                    .map(|s| (s.display_name, s.url))
                     .collect(),
                 orgs: u.organizations.into_capped(|o| o.login),
                 contributions: Some(u.contributions_collection.into_contributions()),
@@ -4353,7 +4353,7 @@ impl ProfileQuery {
                 bio: u.bio.filter(|b| !b.trim().is_empty()),
                 company: u.company.filter(|c| !c.is_empty()),
                 location: u.location.filter(|l| !l.is_empty()),
-                website: u.website_url.map(|w| w.0).filter(|w| !w.is_empty()),
+                website: u.website_url.filter(|w| !w.is_empty()),
                 followers: Some(u.followers.total_count),
                 following: Some(u.following.total_count),
                 pinned: pinned(u.pinned_items),
@@ -4370,7 +4370,7 @@ impl ProfileQuery {
             name: o.name.filter(|n| !n.is_empty()),
             bio: o.description.filter(|b| !b.trim().is_empty()),
             location: o.location.filter(|l| !l.is_empty()),
-            website: o.website_url.map(|w| w.0).filter(|w| !w.is_empty()),
+            website: o.website_url.filter(|w| !w.is_empty()),
             is_org: true,
             pinned: pinned(o.pinned_items),
             repos: repo_list(o.repositories),

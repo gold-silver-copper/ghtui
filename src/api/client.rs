@@ -1809,7 +1809,7 @@ impl GitHub {
     pub async fn pr_checks(&self, pr: &PrRef) -> Result<browse::Checks, ApiError> {
         let (vars, of) = (number_vars(pr)?, "/repository/pullRequest");
         let pr_checks: browse::PrChecks = self.graphql_json(raw::PR_CHECKS, vars, pr, of).await?;
-        let want = pr_checks.head_ref_oid.0;
+        let want = pr_checks.head_ref_oid;
         let head = nodes(pr_checks.commits.nodes)
             .next()
             .ok_or_else(|| ApiError::NotFound(pr.to_string()))?;
@@ -1831,7 +1831,7 @@ impl GitHub {
         repo: &RepoId,
         commit: browse::ChecksCommit,
     ) -> Result<browse::Checks, ApiError> {
-        let oid = commit.oid.0;
+        let oid = commit.oid;
         let first = browse::rollup_contexts(commit.status_check_rollup);
         let what = format!("{}'s checks", text_short(&oid));
         let expression = &oid;

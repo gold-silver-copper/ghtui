@@ -212,7 +212,7 @@ impl From<WireAnnotation> for Annotation {
             level: a.annotation_level.unwrap_or(Level::Notice),
             title: a.title.unwrap_or_default(),
             message: a.message,
-            blob: a.blob_url.0,
+            blob: a.blob_url,
         })
     }
 }
