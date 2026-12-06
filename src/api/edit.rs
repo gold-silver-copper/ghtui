@@ -330,7 +330,7 @@ impl GitHub {
                     "/organization/teams",
                 )
                 .await
-                .map(|t| t.into_capped(|n| Some(n.into())))
+                .map(|t| t.into_capped(std::convert::Into::into))
                 .map_err(|err| err.to_string());
             sidebar.teams = Some(teams);
         }
@@ -458,7 +458,7 @@ mod wire_sidebar {
     }
 
     fn named_list(list: Option<Counted<WireNamed>>) -> Capped<Named> {
-        list.map_or_else(Capped::default, |l| l.into_capped(|n| Some(n.into())))
+        list.map_or_else(Capped::default, |l| l.into_capped(std::convert::Into::into))
     }
 
     impl Repo {
@@ -490,11 +490,8 @@ mod wire_sidebar {
             let mut requested = Requested::default();
             if let Some(r) = requests {
                 let mut shown = 0u64;
-                for asked in r
-                    .nodes
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|r| r.requested_reviewer)
+                for asked in
+                    crate::api::queries::nodes(r.nodes).filter_map(|r| r.requested_reviewer)
                 {
                     shown += 1;
                     match asked {
@@ -514,7 +511,7 @@ mod wire_sidebar {
             let issue_types = if pr {
                 Capped::default()
             } else if let Some(list) = self.issue_types {
-                let all = list.into_capped(Some);
+                let all = list.into_capped(|n| n);
                 let off = all.items.iter().filter(|t| !t.is_enabled).count() as u64;
                 let total = all.total().saturating_sub(off);
                 let on = all
@@ -532,12 +529,12 @@ mod wire_sidebar {
             };
             let sidebar = Sidebar {
                 labels: named_list(labels),
-                assignees: assignees.into_capped(|n| Some(n.into())),
+                assignees: assignees.into_capped(std::convert::Into::into),
                 milestone: milestone.map(Named::from),
                 requested,
                 author,
                 all_labels: named_list(self.labels),
-                users: self.assignable_users.into_capped(|n| Some(n.into())),
+                users: self.assignable_users.into_capped(std::convert::Into::into),
                 milestones: named_list(self.milestones),
                 teams: None,
                 issue_types,

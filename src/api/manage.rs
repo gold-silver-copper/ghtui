@@ -421,7 +421,7 @@ impl GitHub {
         ))
         .await?;
         let total = found.total_count;
-        let items = (found.nodes.into_iter().flatten())
+        let items = (crate::api::queries::nodes(found.nodes))
             .filter(|r| {
                 let writes = matches!(
                     r.viewer_permission.as_deref(),
@@ -453,7 +453,7 @@ impl GitHub {
         }
         let found: crate::api::browse::wire::Counted<Issue> =
             (self.graphql_json(raw::OPEN_ISSUES, json!(repo), repo, "/repository/issues")).await?;
-        Ok(found.into_capped(|i| Some((i.number, i.title))))
+        Ok(found.into_capped(|i| (i.number, i.title)))
     }
 
     /// A repository's discussion categories, with their forms.
@@ -486,7 +486,7 @@ impl GitHub {
                 })
                 .map(|(_, text)| text.clone())
         };
-        let categories = found.discussion_categories.into_capped(|c| {
+        let categories = found.discussion_categories.filter_capped(|c| {
             Some(Category {
                 form: form(&c.slug),
                 id: c.id,

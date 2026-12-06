@@ -340,11 +340,11 @@ impl GitHub {
     /// (nulls count: they're items the token can't see).
     pub(crate) fn check_connection<T>(
         &self,
-        page: &browse::wire::Connection<T>,
+        page: &browse::wire::Paged<T>,
         size: usize,
         what: impl std::fmt::Display,
     ) {
-        let n = page.nodes.len();
+        let n = page.nodes.as_ref().map_or(0, Vec::len);
         if page.page_info.has_next_page && n < size {
             self.doubt(format!(
                 "{what}: a page of {n} (of {size}) says there are more"
@@ -578,13 +578,9 @@ impl GitHub {
             "" => subject.to_string(),
             name => format!("{subject}'s {name}"),
         };
-        let wire: browse::wire::Connection<W> = self.graphql_json(query, vars, subject, at).await?;
+        let wire: browse::wire::Paged<W> = self.graphql_json(query, vars, subject, at).await?;
         self.check_connection(&wire, size, what);
-        Ok(browse::Results {
-            total: wire.total_count,
-            next: wire.page_info.next(),
-            items: wire.nodes.into_iter().flatten().filter_map(map).collect(),
-        })
+        Ok(wire.filter_results(map))
     }
 
     /// A query (or, not `idempotent`, a mutation) given as text, for its
@@ -1110,7 +1106,7 @@ impl GitHub {
         struct WireReview {
             id: NodeId,
             commit: Option<Oid>,
-            comments: browse::wire::Count,
+            comments: browse::wire::Total,
         }
         #[derive(Deserialize)]
         struct Oid {
@@ -1538,7 +1534,7 @@ impl GitHub {
             if let Some(serde_json::Value::Array(nodes)) = search.get_mut("nodes") {
                 nodes.retain(|n| n.get("number").is_some());
             }
-            let page: browse::wire::Connection<browse::wire_discussions::Hit> =
+            let page: browse::wire::Paged<browse::wire_discussions::Hit> =
                 serde_json::from_value(search)?;
             return Ok(SearchResults::Discussions(
                 page.filter_results(browse::wire_discussions::Hit::into_hit),
@@ -2014,7 +2010,7 @@ impl GitHub {
         #[serde(rename_all = "camelCase")]
         struct Wire {
             default_branch_ref: Option<browse::wire::Name>,
-            refs: browse::wire::Connection<browse::wire_branches::Branch>,
+            refs: browse::wire::Paged<browse::wire_branches::Branch>,
         }
         let vars = repo_vars!(repo, "after": after);
         let wire: Wire = self
@@ -2033,12 +2029,12 @@ impl GitHub {
         closed: bool,
         after: Option<String>,
     ) -> Result<browse::MilestoneList, ApiError> {
-        use browse::wire::{Connection, Count};
+        use browse::wire::{Paged, Total};
         #[derive(serde::Deserialize)]
         struct Wire {
-            open: Count,
-            closed: Count,
-            milestones: Connection<browse::wire_milestones::Milestone>,
+            open: Total,
+            closed: Total,
+            milestones: Paged<browse::wire_milestones::Milestone>,
         }
         let query = raw::milestones(closed);
         let vars = repo_vars!(repo, "after": after);
@@ -2100,10 +2096,10 @@ impl GitHub {
         environment: Option<&str>,
         after: Option<String>,
     ) -> Result<browse::DeploymentList, ApiError> {
-        use browse::wire::{Connection, Counted, Name};
+        use browse::wire::{Counted, Name, Paged};
         #[derive(serde::Deserialize)]
         struct Wire {
-            deployments: Connection<browse::wire_deployments::Deployment>,
+            deployments: Paged<browse::wire_deployments::Deployment>,
             environments: Counted<Name>,
         }
         let environments = environment.map(|e| vec![e]);
@@ -2113,7 +2109,7 @@ impl GitHub {
             .await?;
         self.check_connection(&wire.deployments, 25, format!("{repo}'s deployments"));
         let list = browse::DeploymentList {
-            environments: wire.environments.into_capped(|n| Some(n.name)),
+            environments: wire.environments.into_capped(|n| n.name),
             results: (wire.deployments)
                 .into_results(browse::wire_deployments::Deployment::into_info),
         };
@@ -2621,7 +2617,7 @@ impl GitHub {
         let page = move |after| async move {
             let vars = serde_json::json!({ "q": format!("org:{org}"), "after": after });
             let subject = format!("{org}'s discussions");
-            let search: browse::wire::Connection<browse::wire_discussions::Found> =
+            let search: browse::wire::Paged<browse::wire_discussions::Found> =
                 (self.graphql_json(raw::DISCUSSION_URLS, vars, subject, "/search")).await?;
             let mut found = search.filter_results(|n| {
                 (n.url.to_lowercase().starts_with(prefix))
@@ -2650,7 +2646,7 @@ impl GitHub {
         let at = "/repository/discussionCategories";
         let categories: browse::wire::Counted<w::Category> =
             (self.graphql_json(raw::DISCUSSION_CATEGORIES, vars, &repo, at)).await?;
-        let categories = categories.into_capped(Some);
+        let categories = categories.into_capped(|c| c);
         let category_id = match category {
             Some(slug) => match categories.iter().find(|c| c.slug == slug) {
                 Some(c) => Some(c.id.clone()),
@@ -2666,7 +2662,7 @@ impl GitHub {
             None => None,
         };
         let vars = repo_vars!(repo, "after": after, "category": category_id);
-        let page: browse::wire::Connection<w::Summary> =
+        let page: browse::wire::Paged<w::Summary> =
             (self.graphql_json(raw::DISCUSSIONS, vars, &repo, "/repository/discussions")).await?;
         self.check_connection(&page, 25, format!("{repo}'s discussions"));
         let list = browse::DiscussionList {
@@ -2698,17 +2694,17 @@ impl GitHub {
     /// tags; with how many there are of each. (GitHub's commit-date order
     /// sorts branches by name, backwards, so it isn't used for them.)
     pub async fn refs(&self, repo: &RepoId) -> Result<browse::Refs, ApiError> {
-        use browse::wire::{Connection, Name};
+        use browse::wire::{Name, Paged};
         /// The first page, which has the tags too.
         #[derive(serde::Deserialize)]
         struct Wire {
-            heads: Connection<Name>,
-            tags: Connection<Name>,
+            heads: Paged<Name>,
+            tags: Paged<Name>,
         }
         let what = &format!("{repo}'s branches");
         let vars =
             |after: &Option<String>| repo_vars!(repo, "after": after, "tags": after.is_none());
-        let heads = |heads: Connection<Name>| {
+        let heads = |heads: Paged<Name>| {
             self.check_connection(&heads, 100, what);
             heads.into_results(|n| n.name)
         };

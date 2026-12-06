@@ -1,7 +1,8 @@
 //! What GitHub's GraphQL API answers [`crate::api::raw`]'s queries with, as
 //! it's sent; [`crate::api::model`] holds what the rest of the app uses.
 
-use crate::api::model::{Label, MergeState, Mergeable, NodeId, ReviewDecision, Side};
+use crate::api::browse::Results;
+use crate::api::model::{Capped, Label, MergeState, Mergeable, NodeId, ReviewDecision, Side};
 
 /// GitHub's scalars that come as text: a time (ISO 8601), a URL, a commit
 /// or other object's ID, and a number too big for GraphQL's `Int`.
@@ -28,7 +29,17 @@ pub struct Nodes<T> {
     pub nodes: Option<Vec<Option<T>>>,
 }
 
-/// A list's nodes, and how many there are in all.
+/// The nodes that aren't null (one your token can't see is).
+impl<T> IntoIterator for Nodes<T> {
+    type Item = T;
+    type IntoIter = std::iter::Flatten<std::vec::IntoIter<Option<T>>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.nodes.unwrap_or_default().into_iter().flatten()
+    }
+}
+
+/// Some of a list's nodes, and how many there are in all.
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Counted<T> {
@@ -38,27 +49,43 @@ pub struct Counted<T> {
 
 impl<N> Counted<N> {
     /// Its nodes, each made an item by `item`, of its total.
-    pub fn into_capped<T>(self, item: impl FnMut(N) -> T) -> crate::api::model::Capped<T> {
-        crate::api::model::Capped::from_nodes(self.total_count, self.nodes, item)
+    pub fn into_capped<T>(self, mut item: impl FnMut(N) -> T) -> Capped<T> {
+        self.filter_capped(|node| Some(item(node)))
+    }
+
+    /// [`Self::into_capped`], the nodes `item` makes nothing of left out.
+    pub fn filter_capped<T>(self, item: impl FnMut(N) -> Option<T>) -> Capped<T> {
+        Capped::new(
+            nodes(self.nodes).filter_map(item).collect(),
+            self.total_count,
+        )
     }
 }
 
-/// A page of a list's nodes, and how many there are in all.
+/// A page of a list's nodes, and how many there are in all (a search's
+/// count of discussions included).
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Paged<T> {
+    #[serde(alias = "discussionCount")]
     pub total_count: u64,
     pub page_info: PageInfo,
     pub nodes: Option<Vec<Option<T>>>,
 }
 
 impl<N> Paged<N> {
+    /// The page as results, each node made an item by `item`.
+    pub fn into_results<T>(self, mut item: impl FnMut(N) -> T) -> Results<T> {
+        self.filter_results(|node| Some(item(node)))
+    }
+
     /// The page as results, the nodes `item` makes nothing of left out.
-    pub fn filter_results<T>(
-        self,
-        item: impl FnMut(N) -> Option<T>,
-    ) -> crate::api::browse::Results<T> {
-        crate::api::browse::Results::from_page(self.total_count, self.page_info, self.nodes, item)
+    pub fn filter_results<T>(self, item: impl FnMut(N) -> Option<T>) -> Results<T> {
+        Results {
+            total: self.total_count,
+            items: nodes(self.nodes).filter_map(item).collect(),
+            next: self.page_info.next(),
+        }
     }
 }
 

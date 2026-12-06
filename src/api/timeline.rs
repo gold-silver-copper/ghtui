@@ -546,7 +546,7 @@ pub struct PinnedIssue {
 
 /// A repository's pinned issues.
 pub(crate) fn pinned_issues(p: Counted<PinnedIssue>) -> Capped<Linked> {
-    capped(p.total_count, p.nodes, |p| p.issue.into_linked())
+    p.filter_capped(|p| p.issue.into_linked())
 }
 
 /// How many reviewers' latest word is an approval.
@@ -787,15 +787,6 @@ impl TimelineItem {
     }
 }
 
-/// The nodes `f` makes items, of a connection's `total`.
-fn capped<N, T>(
-    total: u64,
-    list: Option<Vec<Option<N>>>,
-    f: impl FnMut(N) -> Option<T>,
-) -> Capped<T> {
-    Capped::new(nodes(list).filter_map(f).collect(), total)
-}
-
 /// A timeline's items, oldest first, of how many there are in all: what
 /// ghtui doesn't show isn't left out.
 fn timeline(total: u64, list: Option<Vec<Option<TimelineItem>>>) -> Capped<Item> {
@@ -827,15 +818,15 @@ pub(crate) fn issue_timeline(t: Counted<TimelineItem>) -> Capped<Item> {
 }
 
 pub(crate) fn linked_issues(c: Counted<LinkedIssue>) -> Capped<Linked> {
-    capped(c.total_count, c.nodes, LinkedIssue::into_linked)
+    c.filter_capped(LinkedIssue::into_linked)
 }
 
 pub(crate) fn linked_prs(c: Counted<LinkedPr>) -> Capped<Linked> {
-    capped(c.total_count, c.nodes, LinkedPr::into_linked)
+    c.filter_capped(LinkedPr::into_linked)
 }
 
 pub(crate) fn branches(b: Counted<WireLinkedBranch>) -> Capped<String> {
-    capped(b.total_count, b.nodes, |b| Some(b.branch?.name))
+    b.filter_capped(|b| Some(b.branch?.name))
 }
 
 pub(crate) fn progress(p: &WireProgress) -> Option<Progress> {
@@ -864,7 +855,7 @@ pub(crate) fn latest(l: Option<Counted<WireLatest>>) -> Capped<Latest> {
 /// cover (an enterprise team) counts as left out.
 pub(crate) fn requested(r: Option<Counted<WireRequest>>) -> Capped<Requested> {
     r.map_or_else(Capped::default, |r| {
-        capped(r.total_count, r.nodes, |r| {
+        r.filter_capped(|r| {
             Some(Requested {
                 who: reviewer(r.requested_reviewer)?,
                 code_owner: r.as_code_owner,

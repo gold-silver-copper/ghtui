@@ -163,8 +163,8 @@ mod wire {
     }
 }
 
-fn capped<T, U>(c: Option<wire::Counted<T>>, mut f: impl FnMut(T) -> U) -> Capped<U> {
-    c.map_or_else(Capped::default, |c| c.into_capped(|t| Some(f(t))))
+fn capped<T, U>(c: Option<wire::Counted<T>>, f: impl FnMut(T) -> U) -> Capped<U> {
+    c.map_or_else(Capped::default, |c| c.into_capped(f))
 }
 
 impl GitHub {

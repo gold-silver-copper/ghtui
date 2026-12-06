@@ -336,21 +336,6 @@ page_in! {
 }
 
 impl<T> Results<T> {
-    /// A page of a connection: its total, its cursor, and the nodes `item`
-    /// makes something of.
-    pub(crate) fn from_page<N>(
-        total: u64,
-        page: PageInfo,
-        list: Option<Vec<Option<N>>>,
-        item: impl FnMut(N) -> Option<T>,
-    ) -> Self {
-        Self {
-            total,
-            items: nodes(list).filter_map(item).collect(),
-            next: page.next(),
-        }
-    }
-
     /// A page of a list GitHub doesn't count.
     pub(crate) fn uncounted(items: Vec<T>, next: Option<String>) -> Self {
         Self {
@@ -1321,7 +1306,7 @@ mod tests {
     /// directories first, then by name whatever its case.
     #[test]
     fn tags_resolve_to_commits_and_trees_list_dirs_first() {
-        let tags: wire::Connection<TagRef> = serde_json::from_value(serde_json::json!({
+        let tags: wire::Paged<TagRef> = serde_json::from_value(serde_json::json!({
             "totalCount": 3,
             "pageInfo": {"hasNextPage": true, "endCursor": "c"},
             "nodes": [
@@ -1609,7 +1594,7 @@ mod tests {
     /// spoil the list.
     #[test]
     fn gist_files_may_lack_names() {
-        let gists: wire::Connection<wire_gists::Gist> = serde_json::from_value(serde_json::json!({
+        let gists: wire::Paged<wire_gists::Gist> = serde_json::from_value(serde_json::json!({
             "totalCount": 1,
             "pageInfo": { "hasNextPage": false, "endCursor": null },
             "nodes": [{ "name": "abc", "description": null, "updatedAt": "2026-10-01T00:00:00Z",
@@ -2046,8 +2031,6 @@ pub(crate) fn filter_words(query: &str) -> Vec<String> {
 pub(crate) mod wire {
     use serde::Deserialize;
 
-    use super::Results;
-
     #[derive(Deserialize)]
     pub struct Name {
         pub name: String,
@@ -2154,73 +2137,7 @@ pub(crate) mod wire {
 
     pub use crate::api::queries::{PageInfo, RepositoryName as RepoName};
 
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    pub struct Count {
-        pub total_count: u64,
-    }
-
-    /// A connection's nodes, without paging.
-    #[derive(Deserialize)]
-    pub struct Nodes<T> {
-        pub nodes: Vec<Option<T>>,
-    }
-
-    /// The nodes that aren't null.
-    impl<T> IntoIterator for Nodes<T> {
-        type Item = T;
-        type IntoIter = std::iter::Flatten<std::vec::IntoIter<Option<T>>>;
-
-        fn into_iter(self) -> Self::IntoIter {
-            self.nodes.into_iter().flatten()
-        }
-    }
-
-    /// Some of a connection's nodes, and how many there are in all.
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    pub struct Counted<T> {
-        pub total_count: u64,
-        pub nodes: Vec<Option<T>>,
-    }
-
-    impl<T> Counted<T> {
-        /// The nodes that aren't null, each made an item by `item`.
-        pub fn into_capped<U>(
-            self,
-            item: impl FnMut(T) -> Option<U>,
-        ) -> crate::api::model::Capped<U> {
-            let items = self.nodes.into_iter().flatten().filter_map(item).collect();
-            crate::api::model::Capped::new(items, self.total_count)
-        }
-    }
-
-    /// A page of a connection, and how many there are in all (a search's
-    /// count of discussions included).
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    pub struct Connection<T> {
-        #[serde(alias = "discussionCount")]
-        pub total_count: u64,
-        pub page_info: PageInfo,
-        pub nodes: Vec<Option<T>>,
-    }
-
-    impl<T> Connection<T> {
-        /// The page as results, each node made an item by `item`.
-        pub fn into_results<U>(self, mut item: impl FnMut(T) -> U) -> Results<U> {
-            self.filter_results(|node| Some(item(node)))
-        }
-
-        /// The page as results, the nodes `item` makes nothing of left out.
-        pub fn filter_results<U>(self, item: impl FnMut(T) -> Option<U>) -> Results<U> {
-            Results {
-                total: self.total_count,
-                items: self.nodes.into_iter().flatten().filter_map(item).collect(),
-                next: self.page_info.next(),
-            }
-        }
-    }
+    pub use crate::api::queries::{Counted, Nodes, Paged, Total};
 }
 
 pub(crate) mod rest_actions {
@@ -2528,7 +2445,7 @@ pub struct MilestoneDetail {
 pub(crate) mod wire_milestones {
     use serde::Deserialize;
 
-    pub use super::wire::Count;
+    pub use super::wire::Total;
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -2540,10 +2457,10 @@ pub(crate) mod wire_milestones {
         pub closed: bool,
         pub closed_at: Option<String>,
         pub updated_at: String,
-        pub open_issues: Count,
-        pub done_issues: Count,
-        pub open_prs: Count,
-        pub done_prs: Count,
+        pub open_issues: Total,
+        pub done_issues: Total,
+        pub open_prs: Total,
+        pub done_prs: Total,
     }
 }
 
@@ -2883,7 +2800,7 @@ impl rest_gists::Gist {
 pub(crate) mod wire_gists {
     use serde::Deserialize;
 
-    pub use super::wire::Count;
+    pub use super::wire::Total;
 
     #[derive(Deserialize)]
     pub struct Name {
@@ -2898,7 +2815,7 @@ pub(crate) mod wire_gists {
         pub updated_at: String,
         pub stargazer_count: u64,
         pub files: Option<Vec<Option<Name>>>,
-        pub comments: Count,
+        pub comments: Total,
     }
 }
 
@@ -2961,7 +2878,7 @@ pub struct TeamDetail {
 pub(crate) mod wire_teams {
     use serde::Deserialize;
 
-    pub use super::wire::{Count, Counted};
+    pub use super::wire::{Counted, Total};
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -2970,8 +2887,8 @@ pub(crate) mod wire_teams {
         pub name: String,
         pub description: Option<String>,
         pub privacy: Option<String>,
-        pub members: Option<Count>,
-        pub repositories: Option<Count>,
+        pub members: Option<Total>,
+        pub repositories: Option<Total>,
     }
 
     #[derive(Deserialize)]
@@ -3072,7 +2989,7 @@ impl wire_teams::Detail {
             members: Capped::new(people, members.total_count),
             maintainers,
             repos: Capped::new(repos, self.repo_list.total_count),
-            children: self.child_teams.into_capped(|t| Some(t.into_summary())),
+            children: self.child_teams.into_capped(wire_teams::Team::into_summary),
         }
     }
 }
@@ -3375,7 +3292,7 @@ pub struct DiscussionComment {
 pub(crate) mod wire_discussions {
     use serde::Deserialize;
 
-    pub use super::wire::{Count, Counted, Name, RepoName};
+    pub use super::wire::{Counted, Name, RepoName, Total};
     pub use crate::api::queries::Actor;
 
     #[derive(Deserialize)]
@@ -3385,7 +3302,7 @@ pub(crate) mod wire_discussions {
         pub title: String,
         pub author: Option<Actor>,
         pub category: Name,
-        pub comments: Count,
+        pub comments: Total,
         pub is_answered: Option<bool>,
         pub upvote_count: u64,
         pub updated_at: String,
@@ -3531,7 +3448,7 @@ impl wire_discussions::Detail {
             answer: c.is_answer,
             can_mark: c.viewer_can_mark_as_answer,
             can_unmark: c.viewer_can_unmark_as_answer,
-            replies: (c.replies).map_or_else(Capped::default, |r| r.into_capped(|r| Some(said(r)))),
+            replies: (c.replies).map_or_else(Capped::default, |r| r.into_capped(&said)),
             comment: said(c.said),
         };
         DiscussionDetail {
@@ -3565,7 +3482,7 @@ impl wire_discussions::Detail {
             upvotes: self.upvote_count,
             answer: self.answer.map(|a| Box::new(comment(a))),
             answer_by: self.answer_chosen_by.map(|a| a.login),
-            comments: self.comments.into_capped(|c| Some(comment(c))),
+            comments: self.comments.into_capped(comment),
         }
     }
 }
@@ -3978,13 +3895,11 @@ impl WireReleaseFull {
     pub(crate) fn into_release(self) -> Release {
         Release {
             notes: self.description.filter(|d| !d.trim().is_empty()),
-            assets: self.release_assets.into_capped(|a| {
-                Some(Asset {
-                    name: a.name,
-                    size: a.size,
-                    downloads: a.download_count,
-                    url: a.download_url,
-                })
+            assets: self.release_assets.into_capped(|a| Asset {
+                name: a.name,
+                size: a.size,
+                downloads: a.download_count,
+                url: a.download_url,
             }),
             ..self.card.into_release()
         }

@@ -29,16 +29,6 @@ impl<T> Capped<T> {
         Self { items, total }
     }
 
-    /// From a connection's total and nodes; its null nodes (ones your
-    /// token can't see) count as left out.
-    pub(crate) fn from_nodes<N>(
-        total: u64,
-        list: Option<Vec<Option<N>>>,
-        f: impl FnMut(N) -> T,
-    ) -> Self {
-        Self::new(nodes(list).map(f).collect(), total)
-    }
-
     /// Each item made another by `f`, of the same total.
     pub fn map<U>(self, f: impl FnMut(T) -> U) -> Capped<U> {
         let items = self.items.into_iter().map(f).collect();
