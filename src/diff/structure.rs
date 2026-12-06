@@ -756,6 +756,24 @@ impl Matching {
                 }
             }
         }
+        // The lines of each block the lines call formatting, by its number:
+        // its two sides hold the same code, so its tokens are each other's.
+        let mut reformatted = [vec![0u32; old.len() + 1], vec![0u32; new.len() + 1]];
+        for (b, block) in (1u32..)
+            .zip(&line.blocks)
+            .filter(|(_, b)| b.formatting_only)
+        {
+            let entries = block.entries.start as usize..block.entries.end as usize;
+            for pos in (line.lines.get(entries).into_iter().flatten()).flat_map(|l| l.lines()) {
+                let s = usize::from(pos.side == crate::diff::anchor::Side::Right);
+                if let Some(of) = reformatted
+                    .get_mut(s)
+                    .and_then(|r| r.get_mut(pos.line as usize))
+                {
+                    *of = b;
+                }
+            }
+        }
         let texts = [old, new];
         // Novel ranges, lines with a token that isn't, and matched lines,
         // by side and line.
@@ -778,7 +796,9 @@ impl Matching {
                 // A match must agree with the context lines: a context
                 // line's tokens are its counterpart's, and a token doesn't
                 // cross one (that's code moved past code both sides keep,
-                // which the lines show as a change).
+                // which the lines show as a change). Nor does one go into
+                // or out of a block the lines call formatting: a token
+                // matched into it from elsewhere is one gone from there.
                 let agrees = there.is_some_and(|there| {
                     let at = |of: &[Vec<u32>; 2], s: usize, l: u32| {
                         of.get(s)
@@ -791,6 +811,7 @@ impl Matching {
                     (mine == 0 || mine == there)
                         && (theirs == 0 || theirs == here)
                         && at(&kept_before, s, here) == at(&kept_before, other, there)
+                        && at(&reformatted, s, here) == at(&reformatted, other, there)
                 });
                 let ranges: Vec<(u32, u32)> = if agrees {
                     if let Some(keeps) = keeps.get_mut(s) {
@@ -970,5 +991,19 @@ mod tests {
         };
         assert!(!folds("b\n// c\nb\n", "// c\nb b\n"));
         assert!(folds("f(a,\n\nb);\n", "f(a, b\n\n);\n"));
+    }
+
+    /// A token gone from one block isn't found again in a block the lines
+    /// call formatting: that block's two sides already hold the same code.
+    #[test]
+    fn a_token_isnt_matched_into_a_reformatted_block() {
+        // The second `"x y"` is gone; the first line is only re-spaced.
+        let text = text_diff(
+            "a.rs",
+            ")aaaaa\"x y\"// c\n\n\"x y\"}\naa\na\naaaafaabaaaafb aa",
+            ")aaaa a\"x y\"// c\n\n}aa\na\naaaafaabaaaafbaa",
+        );
+        let blocks = &text.view(Whitespace::Exact, true).blocks;
+        assert!(blocks.iter().any(|b| !b.formatting_only), "{blocks:?}");
     }
 }
