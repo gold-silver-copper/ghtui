@@ -46,16 +46,15 @@ fn merging_asks_first_and_ends_up_as_github_has_it() {
         sent,
         vec![fixtures::change(merge, By::Confirm(Subject::Pr(pr())))]
     );
-    assert!(overlay!(s, Ask).sent.sending);
+    assert!(overlay!(s, Ask).sent.sending());
     // Keys wait while it's sent.
     assert!(press(&mut s, "<Enter>").is_empty());
 
     let refused = ApiError::GraphQl(vec!["Must have push access to repository".into()]);
     answer(&mut s, &sent, Err(refused));
-    let error = overlay!(s, Ask).sent.error.clone().unwrap_or_default();
+    let error = overlay!(s, Ask).sent.error().unwrap_or_default().to_owned();
     assert!(error.contains("Must have push access"), "{error}");
     assert!(error.contains("Contents: write"), "{error}");
-    assert!(!overlay!(s, Ask).sent.sending);
 
     press(&mut s, "<Enter>");
     let cmds = answer(&mut s, &sent, Ok(()));
@@ -259,7 +258,7 @@ fn a_draft_is_marked_ready_at_once_and_hears_back_alone() {
     press(&mut s, "x");
     let refused = ApiError::GraphQl(vec!["Not now".into()]);
     answer(&mut s, &sent, Err(refused));
-    assert_eq!(overlay!(s, Ask).sent.error, None);
+    assert_eq!(overlay!(s, Ask).sent.error(), None);
     warns(&s, "Not now");
     press(&mut s, "<Esc>WcLGTM");
     answer(&mut s, &sent, Ok(()));

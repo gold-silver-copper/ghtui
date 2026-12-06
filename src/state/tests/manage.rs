@@ -181,7 +181,7 @@ fn a_revert_opens_the_pull_request_github_makes() {
         id: NodeId::new("PR_12"),
     };
     assert_eq!(fixtures::sent::<Revert>(&cmds), revert);
-    assert!(overlay!(s, Ask).sent.sending);
+    assert!(overlay!(s, Ask).sent.sending());
     fixtures::done(&mut s, revert, Ok(20));
     assert!(s.overlay.is_none());
     assert_eq!(

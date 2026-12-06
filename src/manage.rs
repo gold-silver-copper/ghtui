@@ -1272,7 +1272,7 @@ fn close_confirm(state: &mut State) {
 /// still open.
 fn refused(state: &mut State, text: String) -> Cmds {
     match &mut state.overlay {
-        Some(Overlay::Ask(c)) if c.sent.sending => c.sent.fail(text),
+        Some(Overlay::Ask(c)) if c.sent.sending() => c.sent.fail(text),
         _ => state.error(text),
     }
     Cmds::new()

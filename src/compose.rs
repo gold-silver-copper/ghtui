@@ -134,7 +134,7 @@ pub(crate) fn on_key(state: &mut State, key: KeyEvent) -> Cmds {
     let Some(Overlay::Compose(compose)) = &mut state.overlay else {
         return Cmds::new();
     };
-    if compose.sent.sending {
+    if compose.sent.sending() {
         return Cmds::new();
     }
     if let Some(cmds) = crate::typing::on_compose_key(state, key) {
@@ -166,7 +166,7 @@ pub(crate) fn on_key(state: &mut State, key: KeyEvent) -> Cmds {
         KeyCode::Char('s') if ctrl => return save(state),
         _ => {
             compose.discard_armed = None;
-            compose.sent.error = None;
+            compose.sent.clear();
             compose.completing.selected = 0;
             compose.input.input(key);
         }
@@ -178,12 +178,12 @@ pub(crate) fn on_key(state: &mut State, key: KeyEvent) -> Cmds {
 /// review summary: the first press only warns, a second of the same key
 /// goes ahead. Each key warns for itself, so esc then ctrl-c still asks.
 pub(crate) fn may_discard(state: &mut State, key: &'static str, verb: &str) -> bool {
-    let (text, armed, error, what) = match &mut state.overlay {
-        Some(Overlay::Compose(c)) => (c.text(), &mut c.discard_armed, &mut c.sent.error, "comment"),
+    let (text, armed, sent, what) = match &mut state.overlay {
+        Some(Overlay::Compose(c)) => (c.text(), &mut c.discard_armed, &mut c.sent, "comment"),
         Some(Overlay::Submit(d)) => (
             d.input.lines().join("\n"),
             &mut d.discard_armed,
-            &mut d.sent.error,
+            &mut d.sent,
             "summary",
         ),
         _ => return true,
@@ -192,7 +192,7 @@ pub(crate) fn may_discard(state: &mut State, key: &'static str, verb: &str) -> b
         return true;
     }
     *armed = Some(key);
-    *error = Some(format!("Press {key} again to {verb} this {what}"));
+    sent.fail(format!("Press {key} again to {verb} this {what}"));
     false
 }
 

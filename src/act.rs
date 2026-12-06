@@ -782,11 +782,11 @@ fn on_changed(state: &mut State, change: &Change, by: By, result: Result<(), Fai
     // The dialog or the composer that sent it, if it's still waiting.
     let sender = match (&by, &state.overlay) {
         (By::Confirm(_), Some(Overlay::Ask(c))) => {
-            c.sent.sending
+            c.sent.sending()
                 && (c.choices.get(c.selected))
                     .is_some_and(|(_, sent)| matches!(sent, Answer::Change(c) if c == change))
         }
-        (By::Compose | By::Reply(_) | By::Edit(_), Some(Overlay::Compose(c))) => c.sent.sending,
+        (By::Compose | By::Reply(_) | By::Edit(_), Some(Overlay::Compose(c))) => c.sent.sending(),
         _ => false,
     };
     match result {
@@ -854,7 +854,7 @@ pub fn follow(state: &mut State) -> Cmds {
     let Some(Overlay::Ask(ask)) = &state.overlay else { return cmds };
     // Another module's question (deleting a comment, a form's) is its own.
     let About::Act(action, about) = &ask.about else { return cmds };
-    if ask.sent.sending || !ACTIONS.contains(action) {
+    if ask.sent.sending() || !ACTIONS.contains(action) {
         return cmds;
     }
     let planned = plan_here(state, about, *action);

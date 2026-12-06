@@ -109,7 +109,7 @@ fn a_tag_with_a_release_is_refused() {
     let sent = press(&mut s, "<C-s>");
     assert_eq!(sent, []);
     assert_eq!(
-        fixtures::composer(&mut s).sent.error.as_deref(),
+        fixtures::composer(&mut s).sent.error(),
         Some("v0.2.0 has a release already")
     );
 }

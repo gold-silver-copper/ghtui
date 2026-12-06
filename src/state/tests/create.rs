@@ -65,7 +65,7 @@ fn a_new_issue_starts_from_its_template_and_opens_once_made() {
         new: Submission::Issue(new),
     };
     assert_eq!(sent, [fixtures::start(submit.clone())]);
-    assert!(fixtures::composer(&mut s).sent.sending);
+    assert!(fixtures::composer(&mut s).sent.sending());
 
     let cmds = fixtures::done(&mut s, submit, Ok(42));
     let issue = Route::Issues(issues::Issue {
@@ -91,9 +91,8 @@ fn a_refused_issue_says_why_in_the_composer() {
     let refused = ApiError::GraphQl(vec!["Title can't be blank".into()]);
     fixtures::done(&mut s, submit, Err(refused.into()));
     let c = fixtures::composer(&mut s);
-    assert!(!c.sent.sending);
     assert_eq!(
-        c.sent.error.as_deref(),
+        c.sent.error(),
         Some("GitHub didn't create the issue: Title can't be blank")
     );
     assert_eq!(s.route(), Some(&Route::Issues(issues::NewIssue(ghtui()))));

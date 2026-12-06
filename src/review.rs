@@ -474,9 +474,8 @@ pub(crate) fn on_submitted(state: &mut State, pr: &PrRef, outcome: &SubmitOutcom
         });
         cmds.extend(state.load_visible(false));
     } else if let Some(Overlay::Submit(dialog)) = &mut state.overlay {
-        dialog.sent.sending = false;
         dialog.on_github = outcome.on_github.or(dialog.on_github);
-        dialog.sent.error = Some(match (&outcome.error, outcome.rejected.len()) {
+        dialog.sent.fail(match (&outcome.error, outcome.rejected.len()) {
             (Some(err), _) => err.clone(),
             (None, n) => format!(
                 "GitHub rejected {n} {}; they're marked in the diff. The review stays pending on GitHub until you submit again.",
@@ -1005,7 +1004,7 @@ pub(crate) fn save(state: &mut State, comment: Comment, body: String) -> Cmds {
 
 pub(crate) fn on_submit_key(state: &mut State, key: KeyEvent) -> Cmds {
     let Some(Overlay::Submit(dialog)) = &mut state.overlay else { return Cmds::new() };
-    if dialog.sent.sending {
+    if dialog.sent.sending() {
         return Cmds::new();
     }
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -1028,7 +1027,7 @@ pub(crate) fn on_submit_key(state: &mut State, key: KeyEvent) -> Cmds {
         KeyCode::Enter if dialog.quick => return submit(state),
         _ => {
             dialog.discard_armed = None;
-            dialog.sent.error = None;
+            dialog.sent.clear();
             dialog.input.input(key);
         }
     }
@@ -1060,11 +1059,14 @@ fn submit(state: &mut State) -> Cmds {
     };
     let Some(Overlay::Submit(dialog)) = &mut state.overlay else { return Cmds::new() };
     let (None, Some(drafts), Some(head)) = (problem, drafts, head) else {
-        dialog.sent.error = problem.map(Into::into);
+        if let Some(problem) = problem {
+            dialog.sent.fail(problem.into());
+        } else {
+            dialog.sent.clear();
+        }
         return Cmds::new();
     };
-    dialog.sent.sending = true;
-    dialog.sent.error = None;
+    dialog.sent.start();
     crate::work::start(Submit {
         pr,
         head,

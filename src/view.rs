@@ -220,8 +220,8 @@ pub fn view(state: &State, frame: &mut Frame, now: u64) {
                     .as_ref()
                     .map(|p| (p.start_line, p.original.as_slice(), p.suggested.as_slice())),
                 note: compose.note(),
-                error: compose.sent.error.as_deref(),
-                sending: compose.sent.sending,
+                error: compose.sent.error(),
+                sending: compose.sent.sending(),
                 save: compose.target.save(state),
                 completions: (completions.as_deref())
                     .map(|c| (c, selected.min(c.len().saturating_sub(1)))),
@@ -238,8 +238,8 @@ pub fn view(state: &State, frame: &mut Frame, now: u64) {
                 pending: pending.len(),
                 on_github: dialog.on_github,
                 rejected,
-                error: dialog.sent.error.as_deref(),
-                sending: dialog.sent.sending,
+                error: dialog.sent.error(),
+                sending: dialog.sent.sending(),
                 quick: dialog.quick,
             }
             .render(area, buf);
@@ -252,7 +252,7 @@ pub fn view(state: &State, frame: &mut Frame, now: u64) {
                 facts: &ask.facts,
                 choices: &choices,
                 selected: ask.selected,
-                error: ask.sent.error.as_deref(),
+                error: ask.sent.error(),
                 sending: ask.busy().as_deref(),
             }
             .render(area, buf);
