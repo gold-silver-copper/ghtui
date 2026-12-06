@@ -2031,10 +2031,7 @@ pub(crate) fn filter_words(query: &str) -> Vec<String> {
 pub(crate) mod wire {
     use serde::Deserialize;
 
-    #[derive(Deserialize)]
-    pub struct Name {
-        pub name: String,
-    }
+    pub use crate::api::queries::Named as Name;
 
     /// A REST commit's git author or committer.
     #[derive(Deserialize)]
