@@ -227,12 +227,74 @@ fn status_bar_hints_follow_the_context() {
     let hints = |state: &State| Vec::from_iter(state.key_hints().into_iter().map(|(_, _, w)| w));
     assert_eq!(hints(&state)[..2], ["menu", "open"]);
     assert!(hints(&state).contains(&"go to file".into()));
+    assert!(hints(&state).contains(&"star".into()));
+    assert!(hints(&state).contains(&"new issue".into()));
     press(&mut state, "2");
-    let hints = hints(&state);
+    let list_hints = hints(&state);
     assert!(
-        hints.contains(&"filter".into()) && hints.contains(&"tabs".into()),
-        "{hints:?}"
+        list_hints.contains(&"filter".into()) && list_hints.contains(&"tabs".into()),
+        "{list_hints:?}"
     );
+    // Inbox shows read/done + mark-all keys.
+    let inbox = with_notifications();
+    let inbox_hints = hints(&inbox);
+    assert!(
+        inbox_hints.contains(&"all read".into()) && inbox_hints.contains(&"all done".into()),
+        "{inbox_hints:?}"
+    );
+    // Diff tree pairs </> for resizing.
+    let tree = screen_state(Pos { file: 2, row: 0 }, Pane::Tree);
+    let tree_hints: Vec<_> = tree
+        .key_hints()
+        .into_iter()
+        .map(|(_, k, w)| (k, w))
+        .collect();
+    assert!(
+        tree_hints.contains(&("</>".into(), "resize".into())),
+        "{tree_hints:?}"
+    );
+    // On a PR conversation: thread verbs by default, comment verbs when a comment is selected.
+    let mut pr = with_pr();
+    let pr_hints = hints(&pr);
+    assert!(
+        pr_hints.contains(&"labels".into()) && pr_hints.contains(&"reviewers".into()),
+        "{pr_hints:?}"
+    );
+    fixtures::select_by(&mut pr, |l| {
+        matches!(l, crate::ui::page::Link::Quote { .. })
+    });
+    let on_comment = hints(&pr);
+    assert_eq!(
+        on_comment.get(1..3),
+        Some(&["reply".into(), "quote".into()][..]),
+        "{on_comment:?}"
+    );
+}
+
+#[test]
+fn contextual_new_key_opens_the_right_form() {
+    // Issues list -> new issue.
+    let mut s = with_issues();
+    press(&mut s, "C");
+    assert_eq!(
+        s.route(),
+        Some(&Route::Issues(crate::route::issues::NewIssue(ghtui())))
+    );
+    // PR page -> new pull request.
+    let mut s = with_pr();
+    press(&mut s, "C");
+    assert_eq!(
+        s.route(),
+        Some(&Route::Pulls(crate::route::pulls::NewPr(ghtui())))
+    );
+    // Gists -> new gist.
+    let mut s = with_gists();
+    press(&mut s, "C");
+    assert_eq!(s.route(), Some(&Route::Gists(crate::route::gists::NewGist)));
+    // Home -> nothing to create.
+    let mut s = state();
+    press(&mut s, "C");
+    says(&s, "Nothing to create");
 }
 
 #[test]

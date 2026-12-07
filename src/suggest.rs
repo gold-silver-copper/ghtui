@@ -650,7 +650,7 @@ fn offers(state: &State, out: &mut Vec<Doable>) {
         "Review",
         Action::CommitSuggestion,
         commit,
-        "",
+        "commit",
         commit_why,
     ));
     if suggests {
@@ -661,7 +661,7 @@ fn offers(state: &State, out: &mut Vec<Doable>) {
         } else {
             "Add the suggestion to the batch"
         };
-        out.push(row("Review", Action::BatchSuggestion, label, "", why));
+        out.push(row("Review", Action::BatchSuggestion, label, "batch", why));
     }
 }
 

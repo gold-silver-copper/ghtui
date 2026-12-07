@@ -349,6 +349,30 @@ pub struct WireReactionGroup {
     pub reactors: Total,
 }
 
+/// Shared GraphQL fields for anything that can be edited or reacted to.
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct WireEditable {
+    pub id: NodeId,
+    pub viewer_can_update: bool,
+    #[serde(default)]
+    pub viewer_can_delete: bool,
+    pub viewer_can_react: bool,
+    pub reaction_groups: Option<Vec<WireReactionGroup>>,
+}
+
+impl WireEditable {
+    pub(crate) fn into_editable(self) -> Editable {
+        Editable {
+            id: self.id,
+            can_update: self.viewer_can_update,
+            can_delete: self.viewer_can_delete,
+            can_react: self.viewer_can_react,
+            reactions: reactions(self.reaction_groups),
+        }
+    }
+}
+
 /// The reactions anyone gave, from GitHub's groups (which list all eight).
 pub(crate) fn reactions(groups: Option<Vec<WireReactionGroup>>) -> Vec<Reaction> {
     (groups.into_iter().flatten())

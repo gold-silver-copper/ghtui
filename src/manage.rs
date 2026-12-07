@@ -406,7 +406,13 @@ pub fn doables(state: &State, out: &mut Vec<Doable>) {
         crate::nav::row("Change", action, label, "", plan(state, action).err())
     };
     if discussions_repo(state).is_some() {
-        out.push(row(Action::NewDiscussion, "Start a new discussion"));
+        out.push(crate::nav::row(
+            "Change",
+            Action::NewDiscussion,
+            "Start a new discussion",
+            "new discussion",
+            plan(state, Action::NewDiscussion).err(),
+        ));
     }
     let Some(about) = here(state) else { return };
     let locked = match &about {
@@ -617,14 +623,8 @@ pub fn rows(state: &State, pick: &Pick, q: &str) -> Rows {
                     Some(lock(None)),
                 ));
             }
-            for reason in [
-                LockReason::OffTopic,
-                LockReason::TooHeated,
-                LockReason::Resolved,
-                LockReason::Spam,
-            ] {
-                let said = reason.said();
-                let label = format!("Lock as {said}");
+            for reason in LockReason::ALL {
+                let label = format!("Lock as {}", reason.said());
                 if fuzzy_score(q, &label).is_some() {
                     rows.push(crate::picker::entry(label, "", Some(lock(Some(reason)))));
                 }

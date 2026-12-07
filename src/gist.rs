@@ -624,7 +624,7 @@ fn doables(state: &State, out: &mut Vec<Doable>) {
             | Route::People(people::User { .. })
             | Route::App(app::Home)
     ) {
-        out.push(row("New", Action::NewGist, "New gist", "", None));
+        out.push(row("New", Action::NewGist, "New gist", "new gist", None));
     }
 }
 

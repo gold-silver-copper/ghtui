@@ -178,4 +178,5 @@ jobs! {
     CommitSuggestions(crate::suggest::Commit),
     SubmitReview(crate::review::Submit),
     Dispatch(crate::workflows::Dispatch),
+    FindDefinitions(crate::peek::FindDefinitions),
 }

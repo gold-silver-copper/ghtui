@@ -11,9 +11,9 @@ use crate::api::browse::{
     Comment, CommitInfo, PrCommitNode, RequestedReviewer, Reviewer, StateReason, TeamSlug,
     WireComment, WireIssueState, comment,
 };
-use crate::api::edit::{Editable, WireReactionGroup, reactions};
+use crate::api::edit::{Editable, WireEditable};
 use crate::api::model::{
-    Capped, IssueState, Label, NodeId, PrState, PrStatus, RepoId, ReviewState, Status, author,
+    Capped, IssueState, Label, PrState, PrStatus, RepoId, ReviewState, Status, author,
 };
 use crate::api::queries::{
     Actor, BigInt, CommitOid, Counted, DateTime, Named, RepositoryName, Total, fragments, nodes,
@@ -410,7 +410,8 @@ fragments! { author: Option<Actor>; ReviewAuthor }
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct WireReview {
-    pub id: NodeId,
+    #[serde(flatten)]
+    pub editable: WireEditable,
     /// `databaseId` overflows GraphQL's `Int` on newer reviews.
     pub full_database_id: Option<BigInt>,
     pub author: Option<Actor>,
@@ -420,10 +421,6 @@ pub struct WireReview {
     pub created_at: DateTime,
     pub commit: Option<CommitOid>,
     pub comments: Total,
-    pub viewer_can_update: bool,
-    pub viewer_can_delete: bool,
-    pub viewer_can_react: bool,
-    pub reaction_groups: Option<Vec<WireReactionGroup>>,
 }
 
 /// An item of a timeline, an issue's or a pull request's: each asks for
@@ -618,13 +615,7 @@ impl WireReview {
             at: self.submitted_at.unwrap_or(self.created_at),
             commit: oid(self.commit),
             comments: self.comments.total_count,
-            editable: Editable {
-                id: self.id,
-                can_update: self.viewer_can_update,
-                can_delete: self.viewer_can_delete,
-                can_react: self.viewer_can_react,
-                reactions: reactions(self.reaction_groups),
-            },
+            editable: self.editable.into_editable(),
         }
     }
 }

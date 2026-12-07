@@ -196,10 +196,7 @@ fn a_pull_request_from_the_clones_branch_is_pushed_then_made() {
     );
 
     assert!(press(&mut s, "<C-s>").is_empty());
-    fixtures::warns(
-        &s,
-        "fix-parser isn't on GitHub: :push branch pushes it to origin",
-    );
+    fixtures::warns(&s, "fix-parser isn't on GitHub: P pushes it to origin");
     assert!(act(&mut s, Action::PushBranch).is_empty());
     assert_eq!(overlay!(s, Ask).title, "Push fix-parser to origin?");
     let push = press(&mut s, "<Enter>");

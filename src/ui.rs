@@ -79,7 +79,13 @@ pub fn fill(buf: &mut Buffer, area: Rect, theme: &Theme, bg: Bg) {
 /// (none when `right` is empty), cutting the left side first (with `…`)
 /// when they don't fit.
 #[deny(clippy::arithmetic_side_effects)]
-fn render_split(area: Rect, buf: &mut Buffer, left: &[Span<'_>], right: &[Span<'_>], gap: u16) {
+pub(crate) fn render_split(
+    area: Rect,
+    buf: &mut Buffer,
+    left: &[Span<'_>],
+    right: &[Span<'_>],
+    gap: u16,
+) {
     let right_width = cols(text::spans_width(right)).min(area.width);
     let gap = if right_width > 0 { gap } else { 0 };
     let left_area = Rect {
@@ -96,7 +102,7 @@ fn render_split(area: Rect, buf: &mut Buffer, left: &[Span<'_>], right: &[Span<'
 }
 
 /// `spans` cut to `room` columns, ending in `…` where cut.
-fn fit_spans<'a>(spans: &'a [Span<'_>], room: u16) -> Vec<Span<'a>> {
+pub(crate) fn fit_spans<'a>(spans: &'a [Span<'_>], room: u16) -> Vec<Span<'a>> {
     let mut room = usize::from(room);
     spans
         .iter()
@@ -128,7 +134,7 @@ fn list_row(
 }
 
 /// `key what · key what`: keys in bold accent, what they do in meta.
-fn key_hints<'a>(theme: &Theme, bg: Bg, hints: &[(&'a str, &str)]) -> Vec<Span<'a>> {
+pub(crate) fn key_hints<'a>(theme: &Theme, bg: Bg, hints: &[(&'a str, &str)]) -> Vec<Span<'a>> {
     let mut spans = Vec::new();
     for (i, &(key, what)) in hints.iter().enumerate() {
         if i > 0 {

@@ -883,7 +883,7 @@ fn offers(state: &State, out: &mut Vec<Doable>) {
             _ => Some(format!("no branch here to push ({push})")),
         };
         let label = "Push the branch to GitHub";
-        out.push(row("This page", Action::PushBranch, label, "", why));
+        out.push(row("This page", Action::PushBranch, label, "push", why));
     }
 }
 
@@ -892,8 +892,20 @@ fn offers(state: &State, out: &mut Vec<Doable>) {
 fn doables(state: &State, route: &Route, out: &mut Vec<Doable>) {
     let Some(repo) = route.repo() else { return };
     let why = |pr| refused(state, repo, pr);
-    out.push(row("New", Action::NewIssue, "New issue", "", why(false)));
-    out.push(row("New", Action::NewPr, "New pull request", "", why(true)));
+    out.push(row(
+        "New",
+        Action::NewIssue,
+        "New issue",
+        "new issue",
+        why(false),
+    ));
+    out.push(row(
+        "New",
+        Action::NewPr,
+        "New pull request",
+        "new PR",
+        why(true),
+    ));
 }
 
 /// "3 commits".

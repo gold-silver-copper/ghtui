@@ -894,6 +894,15 @@ pub fn apply(
                 notice.info("No more context here");
             }
         }
+        Action::ExpandScope => {
+            let pos = screen.cursor;
+            let mut expanded = None;
+            preserving_position(screen, state, |d| expanded = d.doc.expand_scope(pos));
+            match expanded {
+                Some(name) => notice.info(format!("Expanded {name}")),
+                None => notice.info("No enclosing scope to expand here"),
+            }
+        }
         Action::FullFile => {
             let file = screen.cursor.file;
             preserving_position(screen, state, |d| d.doc.toggle_full(file));
@@ -1031,12 +1040,13 @@ fn reveal(screen: &mut DiffScreen, doc: &Doc, height: usize) {
         .take_while(|&g| matches!(doc.row(doc.to_pos(g)), Some(Row::Thread(_))))
         .count();
     let rows = (threads + 1).min(height);
-    // Row 0 of the view is the sticky header's, but on a file's header.
-    let first = doc.to_global(screen.top) + usize::from(screen.cursor.row != 0);
+    // Keep clear of the sticky header (and scope bar, if shown).
+    let sticky = doc.sticky_rows(screen.top, u16::try_from(height).unwrap_or(u16::MAX));
+    let first = doc.to_global(screen.top) + if screen.cursor.row != 0 { sticky } else { 0 };
     if cursor >= first && cursor + rows <= doc.to_global(screen.top) + height {
         return;
     }
-    let above = (height / 2).min(height - rows).max(1);
+    let above = (height / 2).min(height - rows).max(sticky.max(1));
     screen.top = doc.to_pos(cursor.saturating_sub(above));
 }
 
@@ -1294,7 +1304,7 @@ pub fn settle(screen: &mut DiffScreen, state: &mut DiffState, content: Rect) -> 
     let cursor = doc.to_global(screen.cursor);
     let mut top = doc.to_global(screen.top).min(total.saturating_sub(height));
     // Row 0 of the viewport is covered by the sticky header unless it's the
-    // file's own header.
+    // file's own header, and row 1 by the sticky scope bar when shown.
     let upper = if screen.cursor.row == 0 {
         cursor
     } else {
@@ -1302,6 +1312,12 @@ pub fn settle(screen: &mut DiffScreen, state: &mut DiffState, content: Rect) -> 
     };
     if top > upper {
         top = upper;
+    }
+    if screen.cursor.row > 0 && doc.sticky_rows(doc.to_pos(top), lay.diff.height) > 1 {
+        let upper = cursor.saturating_sub(2);
+        if top > upper {
+            top = upper;
+        }
     }
     // All of the cursor's line, wrapped, if it fits.
     let rows = doc.line_end(screen.cursor).row - screen.cursor.row + 1;

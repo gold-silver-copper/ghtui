@@ -68,7 +68,7 @@ impl State {
             if i == menu.selected {
                 selected = rows.len();
             }
-            let key = self.key_here(d.action).unwrap_or_default();
+            let key = self.row_key(d.action).unwrap_or_default();
             rows.push(match &d.unavailable {
                 Some(why) => KeyRow {
                     dim: true,
@@ -85,6 +85,9 @@ pub fn on_menu_key(state: &mut State, key: KeyEvent) -> Cmds {
     let stack = state.contexts();
     let pressed = crate::keymap::Key::from(key);
     let action = state.keymap.resolve(pressed, stack);
+    let new_target = (action == Some(Action::New))
+        .then(|| state.new_target())
+        .flatten();
     let Some(Overlay::Menu(menu)) = &mut state.overlay else { return Cmds::new() };
     let last = menu.shown().len().saturating_sub(1);
     let typed = !key.modifiers.contains(KeyModifiers::CONTROL);
@@ -120,7 +123,10 @@ pub fn on_menu_key(state: &mut State, key: KeyEvent) -> Cmds {
         (None, _) if action == Some(Action::Menu) => None,
         // A row's own key runs it.
         (None, _) => {
-            let keys = |d: &&Doable| state.keymap.keys_in(d.action, stack).any(|k| k == pressed);
+            let keys = |d: &&Doable| {
+                state.keymap.keys_in(d.action, stack).any(|k| k == pressed)
+                    || new_target == Some(d.action)
+            };
             match menu.rows.iter().find(keys).cloned() {
                 Some(d) => Some(d),
                 None => {

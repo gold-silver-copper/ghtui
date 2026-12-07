@@ -227,5 +227,5 @@ fn doable(state: &State) -> Option<Doable> {
     let why = s
         .filter(|s| !s.can)
         .map(|_| "GitHub doesn't let you subscribe to it".to_owned());
-    Some(row("Change", Action::Watch, label, "", why))
+    Some(row("Change", Action::Watch, label, "watch", why))
 }

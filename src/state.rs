@@ -2,7 +2,7 @@
 //! results arrive as [`Msg`]s; [`update`] mutates [`State`] and returns
 //! [`Cmd`]s for the runtime to execute in the background.
 
-use crate::route::{Route, Target, app, code, runs};
+use crate::route::{Route, Target, app, code, discussions, issues, people, pulls, runs, search};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -412,6 +412,8 @@ pub enum Overlay {
     Submit(Box<SubmitDialog>),
     /// Asking before a write: a form's, or an action's change.
     Ask(Box<crate::forms::Ask>),
+    /// Peeking at a symbol's definition from the diff.
+    Peek(Box<crate::peek::Peek>),
 }
 
 pub struct State {
@@ -569,9 +571,15 @@ impl State {
             Screen::Diff(d) if d.focus == Pane::Tree && d.prefs.tree_visible => Context::Tree,
             Screen::Diff(_) => Context::Diff,
             Screen::Page(p) => match &p.route {
+                Route::Search(search::Notifications { .. }) => Context::Inbox,
                 Route::Runs(runs::Job { .. }) => Context::Log,
                 Route::Code(code::Blob { .. } | code::Blame { .. }) => Context::File,
+                Route::Issues(issues::Issue { .. })
+                | Route::Pulls(pulls::Pr { .. })
+                | Route::Discussions(discussions::Discussion { .. }) => Context::Thread,
+                Route::People(people::User { .. }) => Context::Profile,
                 route if route.family().query().is_some() => Context::List,
+                route if route.repo().is_some() => Context::Repo,
                 _ => Context::Page,
             },
         };
