@@ -970,22 +970,7 @@ fn code_spans(
     };
 
     // Segments of (byte range, token kind) covering the whole line.
-    let mut segments: Vec<(usize, usize, Option<TokenKind>)> = Vec::new();
-    let mut at = 0usize;
-    for t in tokens {
-        let (s, e) = (t.start as usize, (t.end as usize).min(content.len()));
-        if s < at || s >= e {
-            continue;
-        }
-        if s > at {
-            segments.push((at, s, None));
-        }
-        segments.push((s, e, Some(t.kind)));
-        at = e;
-    }
-    if at < content.len() {
-        segments.push((at, content.len(), None));
-    }
+    let segments = crate::diff::highlight::split_spans(content.len(), tokens);
     // Cut segments at emphasis boundaries.
     let mut pieces: Vec<(usize, usize, Option<TokenKind>, bool)> = Vec::new();
     let mut bounds: Vec<usize> = Vec::new();

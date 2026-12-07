@@ -15,7 +15,7 @@ use ratatui::widgets::Widget;
 
 use crate::api::model::RepoId;
 use crate::diff::anchor::{LinePos, Side};
-use crate::diff::highlight::{Language, Span as TokenSpan, highlight};
+use crate::diff::highlight::{Language, Span as TokenSpan, highlight, split_spans};
 use crate::diff::scope;
 use crate::diff::text::Text;
 use crate::git::repo::Repo;
@@ -26,6 +26,7 @@ use crate::ui::diff_doc::Doc;
 use crate::ui::diff_view::syntax_role;
 use crate::ui::{Ctx, PAD_X, fill, fit_spans, inset, key_hints, render_split, row, text};
 use crate::work::{self, Cx, Failure, Job};
+use ratatui::widgets::{Block, BorderType};
 
 /// Maximum lines of a definition kept for scrolling in the peek sheet.
 const MAX_DEF_LINES: u32 = 48;
@@ -46,22 +47,81 @@ pub struct Definition {
     pub file_index: Option<usize>,
 }
 
+/// State of the optional background local-clone lookup for a peek sheet.
+/// Making `Searching` carry `head` prevents a searching state with no commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lookup {
+    DiffOnly,
+    Searching { head: String },
+    Done { head: String },
+}
+
+impl Lookup {
+    fn head(&self) -> Option<&str> {
+        match self {
+            Lookup::DiffOnly => None,
+            Lookup::Searching { head } | Lookup::Done { head } => Some(head),
+        }
+    }
+
+    fn searching(&self) -> bool {
+        matches!(self, Lookup::Searching { .. })
+    }
+}
+
 /// Floating peek overlay showing definitions of `symbol`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Peek {
     pub symbol: String,
     pub repo: RepoId,
-    pub head: Option<String>,
+    pub lookup: Lookup,
     pub defs: Vec<Definition>,
     pub selected: usize,
     pub scroll: usize,
-    /// True while a background lookup in a local clone is still running.
-    pub searching: bool,
 }
 
 impl Peek {
     pub fn current(&self) -> Option<&Definition> {
         self.defs.get(self.selected)
+    }
+
+    fn scroll_by(&mut self, delta: isize) {
+        let max = self
+            .current()
+            .map_or(0, |d| d.lines.len().saturating_sub(1));
+        self.scroll = self.scroll.saturating_add_signed(delta).min(max);
+    }
+
+    fn step_match(&mut self, delta: isize) {
+        let n = self.defs.len();
+        if n > 0 {
+            self.selected = (self.selected + n).saturating_add_signed(delta) % n;
+            self.scroll = 0;
+        }
+    }
+}
+
+fn build_definition(
+    path: String,
+    s: &scope::Scope,
+    scope: String,
+    file_index: Option<usize>,
+    line_at: impl Fn(u32) -> (String, Vec<TokenSpan>),
+) -> Definition {
+    let start = *s.lines.start();
+    let end = (*s.lines.end()).min(start.saturating_add(MAX_DEF_LINES - 1));
+    let lines = (start..=end)
+        .map(|n| {
+            let (code, spans) = line_at(n);
+            (n, code, spans)
+        })
+        .collect();
+    Definition {
+        path,
+        line: start,
+        scope,
+        lines,
+        file_index,
     }
 }
 
@@ -123,24 +183,20 @@ impl Job for FindDefinitions {
             let spans = highlight(Some(lang), &text);
             for s in found {
                 let start = *s.lines.start();
-                let end = (*s.lines.end()).min(start.saturating_add(MAX_DEF_LINES - 1));
-                let lines = (start..=end)
-                    .map(|n| {
+                out.push(build_definition(
+                    path.clone(),
+                    s,
+                    scope::path(&scopes, start).join(" › "),
+                    None,
+                    |n| {
                         let line_spans = n
                             .checked_sub(1)
                             .and_then(|i| spans.get(i as usize))
                             .cloned()
                             .unwrap_or_default();
-                        (n, text.line_no(n).to_owned(), line_spans)
-                    })
-                    .collect();
-                out.push(Definition {
-                    path: path.clone(),
-                    line: start,
-                    scope: scope::path(&scopes, start).join(" › "),
-                    lines,
-                    file_index: None,
-                });
+                        (text.line_no(n).to_owned(), line_spans)
+                    },
+                ));
             }
         }
         Ok(out)
@@ -151,7 +207,7 @@ impl Job for FindDefinitions {
         if peek.symbol != self.symbol || peek.repo != self.repo {
             return Cmds::new();
         }
-        peek.searching = false;
+        peek.lookup = Lookup::Done { head: self.head };
         if let Ok(extra) = result {
             for def in extra {
                 let dup = peek
@@ -175,84 +231,77 @@ impl Job for FindDefinitions {
 /// Definitions of `symbol` across the diff's loaded files, preferring the
 /// current file first.
 pub fn definitions_in_doc(doc: &Doc, symbol: &str, current_file: usize) -> Vec<Definition> {
-    let mut defs = Vec::new();
-    for (file_index, file) in doc.files().iter().enumerate() {
-        let Some(text) = file.text() else { continue };
-        for s in text.scopes() {
-            if s.defines.as_deref() != Some(symbol) {
-                continue;
-            }
-            let start = *s.lines.start();
-            let end = (*s.lines.end()).min(start.saturating_add(MAX_DEF_LINES - 1));
-            let lines = (start..=end)
-                .map(|line| {
-                    let pos = LinePos {
-                        side: Side::Right,
-                        line,
-                    };
-                    (line, text.line(pos).to_owned(), text.spans(pos).to_vec())
+    let mut defs: Vec<Definition> = (doc.files().iter().enumerate())
+        .filter_map(|(fi, file)| Some((fi, file.meta.path(), file.text()?)))
+        .flat_map(|(fi, path, text)| {
+            text.scopes()
+                .iter()
+                .filter(move |s| s.defines.as_deref() == Some(symbol))
+                .map(move |s| {
+                    build_definition(
+                        path.to_owned(),
+                        s,
+                        text.scope(*s.lines.start()).join(" › "),
+                        Some(fi),
+                        |line| {
+                            let pos = LinePos {
+                                side: Side::Right,
+                                line,
+                            };
+                            (text.line(pos).to_owned(), text.spans(pos).to_vec())
+                        },
+                    )
                 })
-                .collect();
-            defs.push(Definition {
-                path: file.meta.path().to_owned(),
-                line: start,
-                scope: text.scope(start).join(" › "),
-                lines,
-                file_index: Some(file_index),
-            });
-        }
-    }
+        })
+        .collect();
     defs.sort_by_key(|d| (d.file_index != Some(current_file), d.file_index, d.line));
     defs
 }
 
 /// Words that are almost never the symbol a user means when pressing `d` on a
 /// line without first positioning the word cursor.
-fn is_keyword(w: &str) -> bool {
-    matches!(
-        w,
-        "pub"
-            | "fn"
-            | "let"
-            | "mut"
-            | "const"
-            | "static"
-            | "return"
-            | "if"
-            | "else"
-            | "for"
-            | "in"
-            | "while"
-            | "match"
-            | "use"
-            | "mod"
-            | "struct"
-            | "enum"
-            | "trait"
-            | "impl"
-            | "type"
-            | "async"
-            | "await"
-            | "def"
-            | "class"
-            | "func"
-            | "var"
-            | "function"
-            | "export"
-            | "import"
-            | "default"
-            | "private"
-            | "public"
-            | "protected"
-            | "void"
-            | "int"
-            | "bool"
-            | "self"
-            | "this"
-            | "true"
-            | "false"
-    )
-}
+const KEYWORDS: &[&str] = &[
+    "pub",
+    "fn",
+    "let",
+    "mut",
+    "const",
+    "static",
+    "return",
+    "if",
+    "else",
+    "for",
+    "in",
+    "while",
+    "match",
+    "use",
+    "mod",
+    "struct",
+    "enum",
+    "trait",
+    "impl",
+    "type",
+    "async",
+    "await",
+    "def",
+    "class",
+    "func",
+    "var",
+    "function",
+    "export",
+    "import",
+    "default",
+    "private",
+    "public",
+    "protected",
+    "void",
+    "int",
+    "bool",
+    "self",
+    "this",
+    "true",
+    "false",
+];
 
 /// Opens the definition peek sheet for the word under the cursor on the diff
 /// screen.
@@ -266,7 +315,10 @@ pub fn open(state: &mut State) -> Cmds {
         Some(col) => text::word_at(&words, col),
         None => words
             .iter()
-            .find(|w| code.get(w.bytes.clone()).is_some_and(|s| !is_keyword(s)))
+            .find(|w| {
+                code.get(w.bytes.clone())
+                    .is_some_and(|s| !KEYWORDS.contains(&s))
+            })
             .or_else(|| words.first()),
     };
     let Some(word) = chosen
@@ -289,15 +341,17 @@ pub fn open(state: &mut State) -> Cmds {
     if defs.is_empty() && head.is_none() {
         return state.just_say(format!("No definition of “{word}” in this diff"));
     }
-    let searching = head.is_some();
+    let lookup = match &head {
+        Some(head) => Lookup::Searching { head: head.clone() },
+        None => Lookup::DiffOnly,
+    };
     let peek = Peek {
         symbol: word.clone(),
         repo: repo.clone(),
-        head: head.clone(),
+        lookup,
         defs,
         selected: 0,
         scroll: 0,
-        searching,
     };
     state.overlay = Some(Overlay::Peek(Box::new(peek)));
     match head {
@@ -315,39 +369,16 @@ pub fn open(state: &mut State) -> Cmds {
 pub fn on_key(state: &mut State, key: KeyEvent) -> Cmds {
     let Some(Overlay::Peek(peek)) = &mut state.overlay else { return Cmds::new() };
     match key.code {
-        KeyCode::Esc | KeyCode::Char('q') => {
-            state.overlay = None;
-        }
-        KeyCode::Down | KeyCode::Char('j') => {
-            if let Some(def) = peek.current() {
-                let max = def.lines.len().saturating_sub(1);
-                peek.scroll = (peek.scroll + 1).min(max);
-            }
-        }
-        KeyCode::Up | KeyCode::Char('k') => {
-            peek.scroll = peek.scroll.saturating_sub(1);
-        }
-        KeyCode::PageDown => {
-            if let Some(def) = peek.current() {
-                let max = def.lines.len().saturating_sub(1);
-                peek.scroll = (peek.scroll + 8).min(max);
-            }
-        }
-        KeyCode::PageUp => {
-            peek.scroll = peek.scroll.saturating_sub(8);
-        }
-        KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') if !peek.defs.is_empty() => {
-            peek.selected = (peek.selected + 1) % peek.defs.len();
-            peek.scroll = 0;
-        }
-        KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') if !peek.defs.is_empty() => {
-            let n = peek.defs.len();
-            peek.selected = (peek.selected + n - 1) % n;
-            peek.scroll = 0;
-        }
+        KeyCode::Esc | KeyCode::Char('q') => state.overlay = None,
+        KeyCode::Down | KeyCode::Char('j') => peek.scroll_by(1),
+        KeyCode::Up | KeyCode::Char('k') => peek.scroll_by(-1),
+        KeyCode::PageDown => peek.scroll_by(8),
+        KeyCode::PageUp => peek.scroll_by(-8),
+        KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => peek.step_match(1),
+        KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => peek.step_match(-1),
         KeyCode::Enter => {
             let Some(def) = peek.current().cloned() else { return Cmds::new() };
-            let (repo, head) = (peek.repo.clone(), peek.head.clone());
+            let (repo, head) = (peek.repo.clone(), peek.lookup.head().map(str::to_owned));
             state.overlay = None;
             if let Some(file_index) = def.file_index
                 && let Some((screen, diff)) = state.diff_parts()
@@ -400,7 +431,10 @@ pub fn render(ctx: Ctx<'_>, peek: &Peek, area: Rect, buf: &mut Buffer) {
     let theme = ctx.theme;
     let bg = Bg::ContainerHigh;
     fill(buf, rect, theme, bg);
-    draw_border(rect, theme, bg, buf);
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(theme.separator(bg))
+        .render(rect, buf);
 
     let inner = inset(rect, 1, 1);
     if inner.height < 3 || inner.width < 4 {
@@ -426,7 +460,7 @@ pub fn render(ctx: Ctx<'_>, peek: &Peek, area: Rect, buf: &mut Buffer) {
             ));
         }
     }
-    if peek.searching {
+    if peek.lookup.searching() {
         right.push(Span::styled("  searching…", theme.meta(bg)));
     }
     render_split(header_area, buf, &left, &right, 2);
@@ -479,7 +513,7 @@ pub fn render(ctx: Ctx<'_>, peek: &Peek, area: Rect, buf: &mut Buffer) {
         }
     } else {
         let msg_area = inset(row(inner, body_top), PAD_X, 0);
-        let msg = if peek.searching {
+        let msg = if peek.lookup.searching() {
             format!("Searching local clone for “{}”…", peek.symbol)
         } else {
             format!("No definition of “{}” found", peek.symbol)
@@ -505,74 +539,24 @@ fn highlighted_spans(
     theme: &crate::theme::Theme,
     bg: Bg,
 ) -> Vec<Span<'static>> {
-    let base = theme.body(bg);
-    if spans.is_empty() {
-        return vec![Span::styled(code.to_owned(), base)];
-    }
-    let mut out = Vec::new();
-    let mut at = 0usize;
-    for s in spans {
-        let (start, end) = (
-            (s.start as usize).min(code.len()),
-            (s.end as usize).min(code.len()),
-        );
-        if start > at
-            && let Some(plain) = code.get(at..start)
-        {
-            out.push(Span::styled(plain.to_owned(), base));
-        }
-        if end > start
-            && let Some(tok) = code.get(start..end)
-        {
-            let role = syntax_role(s.kind);
-            let style = theme.style(Fg::Syntax(role), bg);
-            let style = if role == crate::theme::Syntax::Comment {
-                style.add_modifier(Modifier::ITALIC)
-            } else {
-                style
+    split_spans(code.len(), spans)
+        .into_iter()
+        .filter_map(|(start, end, kind)| {
+            let tok = code.get(start..end)?;
+            let style = match kind.map(syntax_role) {
+                Some(role) => {
+                    let s = theme.style(Fg::Syntax(role), bg);
+                    if role == crate::theme::Syntax::Comment {
+                        s.add_modifier(Modifier::ITALIC)
+                    } else {
+                        s
+                    }
+                }
+                None => theme.body(bg),
             };
-            out.push(Span::styled(tok.to_owned(), style));
-        }
-        at = at.max(end);
-    }
-    if at < code.len()
-        && let Some(rest) = code.get(at..)
-    {
-        out.push(Span::styled(rest.to_owned(), base));
-    }
-    out
-}
-
-fn draw_border(rect: Rect, theme: &crate::theme::Theme, bg: Bg, buf: &mut Buffer) {
-    let style = theme.separator(bg);
-    let (x0, x1) = (rect.x, rect.right().saturating_sub(1));
-    let (y0, y1) = (rect.y, rect.bottom().saturating_sub(1));
-    for x in x0..=x1 {
-        if let Some(c) = buf.cell_mut((x, y0)) {
-            c.set_symbol("─").set_style(style);
-        }
-        if let Some(c) = buf.cell_mut((x, y1)) {
-            c.set_symbol("─").set_style(style);
-        }
-    }
-    for y in y0..=y1 {
-        if let Some(c) = buf.cell_mut((x0, y)) {
-            c.set_symbol("│").set_style(style);
-        }
-        if let Some(c) = buf.cell_mut((x1, y)) {
-            c.set_symbol("│").set_style(style);
-        }
-    }
-    for ((x, y), ch) in [
-        ((x0, y0), "╭"),
-        ((x1, y0), "╮"),
-        ((x0, y1), "╰"),
-        ((x1, y1), "╯"),
-    ] {
-        if let Some(c) = buf.cell_mut((x, y)) {
-            c.set_symbol(ch).set_style(style);
-        }
-    }
+            Some(Span::styled(tok.to_owned(), style))
+        })
+        .collect()
 }
 
 #[cfg(test)]

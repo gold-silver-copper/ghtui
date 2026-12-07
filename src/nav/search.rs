@@ -425,7 +425,7 @@ pub fn search_log(state: &mut State, query: &str) {
     let log = DataKey::JobLog(repo.clone(), *job);
     query.clone_into(q);
     // Rebuilt, it opens at the first match, or where it opened before.
-    (p.built, p.mark, p.jumped) = (None, None, None);
+    (p.built, p.mark, p.jumped) = (None, None, screen::JumpState::Pending);
     state.sync_page();
     let Screen::Page(p) = state.screen() else { return };
     let loaded = state

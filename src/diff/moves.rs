@@ -275,32 +275,32 @@ fn detect_edited_moves(
 
     // Greedily accept the strongest non-overlapping fuzzy moves.
     candidates.sort_by_key(|a| std::cmp::Reverse(a.matched_chars));
+    let free = |used: &[Vec<bool>], fi: usize, span: &Range<usize>| {
+        used.get(fi)
+            .and_then(|u| u.get(span.clone()))
+            .is_some_and(|s| s.iter().all(|&b| !b))
+    };
+    let mark = |used: &mut [Vec<bool>], fi: usize, span: Range<usize>| {
+        if let Some(s) = used.get_mut(fi).and_then(|u| u.get_mut(span)) {
+            s.fill(true);
+        }
+    };
     for cand in candidates {
-        let rem_free = used_removed
-            .get(cand.rem_fi)
-            .and_then(|u| u.get(cand.rem_span.clone()))
-            .is_some_and(|s| s.iter().all(|&b| !b));
-        let add_free = used_added
-            .get(cand.add_fi)
-            .and_then(|u| u.get(cand.add_span.clone()))
-            .is_some_and(|s| s.iter().all(|&b| !b));
-        if !rem_free || !add_free {
+        if !free(used_removed, cand.rem_fi, &cand.rem_span)
+            || !free(used_added, cand.add_fi, &cand.add_span)
+        {
             continue;
         }
-        if let Some(s) = used_removed
-            .get_mut(cand.rem_fi)
-            .and_then(|u| u.get_mut(cand.rem_span.clone()))
-        {
-            s.fill(true);
-        }
-        if let Some(s) = used_added
-            .get_mut(cand.add_fi)
-            .and_then(|u| u.get_mut(cand.add_span.clone()))
-        {
-            s.fill(true);
-        }
+        mark(used_removed, cand.rem_fi, cand.rem_span);
+        mark(used_added, cand.add_fi, cand.add_span);
         moves.push(cand.mv);
     }
+}
+
+fn matched_bounds(keys: &[&str], matched: &[bool]) -> Option<(usize, usize)> {
+    let ok =
+        |&i: &usize| matched.get(i) == Some(&true) && !trivial(keys.get(i).copied().unwrap_or(""));
+    Some(((0..keys.len()).find(ok)?, (0..keys.len()).rfind(ok)?))
 }
 
 fn score_fuzzy(
@@ -314,80 +314,53 @@ fn score_fuzzy(
     let a_slice = alines.get(arun.range.clone())?;
     let r_keys: Vec<&str> = r_slice.iter().map(|l| key(rtext.line(l.shown()))).collect();
     let a_keys: Vec<&str> = a_slice.iter().map(|l| key(atext.line(l.shown()))).collect();
-    let r_joined = r_keys.join("\n");
-    let a_joined = a_keys.join("\n");
+    let (r_joined, a_joined) = (r_keys.join("\n"), a_keys.join("\n"));
     let input = InternedInput::new(r_joined.as_str(), a_joined.as_str());
     let diff = Diff::compute(Algorithm::Histogram, &input);
 
     // Collect unchanged (matched) pairs from the diff between the two runs.
     let mut matched_r = vec![false; r_keys.len()];
     let mut matched_a = vec![false; a_keys.len()];
+    let mark_same = |mr: &mut [bool], ma: &mut [bool], ri: usize, ai: usize, len: usize| {
+        if let Some(s) = mr.get_mut(ri..ri + len) {
+            s.fill(true);
+        }
+        if let Some(s) = ma.get_mut(ai..ai + len) {
+            s.fill(true);
+        }
+    };
     let (mut ri, mut ai) = (0usize, 0usize);
     let mut hunks = Vec::new();
     for h in diff.hunks() {
         let (b_start, b_end) = (h.before.start as usize, h.before.end as usize);
         let (a_start, a_end) = (h.after.start as usize, h.after.end as usize);
         let same = b_start.saturating_sub(ri).min(a_start.saturating_sub(ai));
-        for k in 0..same {
-            if let Some(m) = matched_r.get_mut(ri + k) {
-                *m = true;
-            }
-            if let Some(m) = matched_a.get_mut(ai + k) {
-                *m = true;
-            }
-        }
+        mark_same(&mut matched_r, &mut matched_a, ri, ai, same);
         hunks.push((b_start..b_end, a_start..a_end));
-        ri = b_end;
-        ai = a_end;
+        (ri, ai) = (b_end, a_end);
     }
     let tail = r_keys
         .len()
         .saturating_sub(ri)
         .min(a_keys.len().saturating_sub(ai));
-    for k in 0..tail {
-        if let Some(m) = matched_r.get_mut(ri + k) {
-            *m = true;
-        }
-        if let Some(m) = matched_a.get_mut(ai + k) {
-            *m = true;
-        }
-    }
+    mark_same(&mut matched_r, &mut matched_a, ri, ai, tail);
 
     // Trim both spans to the first and last matched non-trivial line.
-    let mut first_r = (0..r_keys.len()).find(|&i| {
-        matched_r.get(i) == Some(&true) && !trivial(r_keys.get(i).copied().unwrap_or(""))
-    })?;
-    let mut last_r = (0..r_keys.len()).rfind(|&i| {
-        matched_r.get(i) == Some(&true) && !trivial(r_keys.get(i).copied().unwrap_or(""))
-    })?;
-    let mut first_a = (0..a_keys.len()).find(|&i| {
-        matched_a.get(i) == Some(&true) && !trivial(a_keys.get(i).copied().unwrap_or(""))
-    })?;
-    let mut last_a = (0..a_keys.len()).rfind(|&i| {
-        matched_a.get(i) == Some(&true) && !trivial(a_keys.get(i).copied().unwrap_or(""))
-    })?;
+    let (mut first_r, mut last_r) = matched_bounds(&r_keys, &matched_r)?;
+    let (mut first_a, mut last_a) = matched_bounds(&a_keys, &matched_a)?;
 
-    let core_r = first_r..last_r + 1;
-    let core_a = first_a..last_a + 1;
-    let matched_lines = core_r
+    let (core_r, core_a) = (first_r..last_r + 1, first_a..last_a + 1);
+    let char_sum = |range: Range<usize>, keys: &[&str]| -> usize {
+        range.map(|i| keys.get(i).map_or(0, |s| s.len())).sum()
+    };
+    let (matched_lines, matched_chars) = core_r
         .clone()
         .filter(|&i| matched_r.get(i) == Some(&true))
-        .count();
-    let matched_chars: usize = core_r
-        .clone()
-        .filter(|&i| matched_r.get(i) == Some(&true))
-        .map(|i| r_keys.get(i).map_or(0, |s| s.len()))
-        .sum();
-    let rem_chars: usize = core_r
-        .clone()
-        .map(|i| r_keys.get(i).map_or(0, |s| s.len()))
-        .sum();
-    let add_chars: usize = core_a
-        .clone()
-        .map(|i| a_keys.get(i).map_or(0, |s| s.len()))
-        .sum();
+        .fold((0usize, 0usize), |(n, c), i| {
+            (n + 1, c + r_keys.get(i).map_or(0, |s| s.len()))
+        });
     let max_lines = core_r.len().max(core_a.len());
-    let max_chars = rem_chars.max(add_chars);
+    let max_chars = char_sum(core_r, &r_keys).max(char_sum(core_a, &a_keys));
 
     if matched_lines < MIN_LINES
         || matched_chars < MIN_CHARS
@@ -397,20 +370,20 @@ fn score_fuzzy(
         return None;
     }
 
+    let pair_diff = |ri: usize, ai: usize| {
+        let (rp, ap) = (r_slice.get(ri)?.shown(), a_slice.get(ai)?.shown());
+        diff_pair(
+            rtext.line(rp),
+            atext.line(ap),
+            rtext.spans(rp),
+            atext.spans(ap),
+        )
+    };
     // Include a paired edited boundary line (e.g. `fn f()` -> `pub fn f()`)
     // and a matching closing delimiter (`}`) if present on both ends.
-    let similar = |ri: usize, ai: usize| -> bool {
-        let (Some(rl), Some(al)) = (r_slice.get(ri), a_slice.get(ai)) else { return false };
-        let (rp, ap) = (rl.shown(), al.shown());
-        !trivial(rtext.line(rp))
-            && !trivial(atext.line(ap))
-            && diff_pair(
-                rtext.line(rp),
-                atext.line(ap),
-                rtext.spans(rp),
-                atext.spans(ap),
-            )
-            .is_some()
+    let similar = |ri: usize, ai: usize| {
+        let non_triv = |keys: &[&str], i| !trivial(keys.get(i).copied().unwrap_or(""));
+        non_triv(&r_keys, ri) && non_triv(&a_keys, ai) && pair_diff(ri, ai).is_some()
     };
     if first_r > 0 && first_a > 0 && similar(first_r - 1, first_a - 1) {
         first_r -= 1;
@@ -426,19 +399,15 @@ fn score_fuzzy(
         }
     }
 
-    let r_local = first_r..last_r + 1;
-    let a_local = first_a..last_a + 1;
-
-    let from_edits: HashSet<u32> = r_local
-        .clone()
-        .filter(|&i| matched_r.get(i) == Some(&false))
-        .map(|i| sat_u32(rrun.range.start + i))
-        .collect();
-    let to_edits: HashSet<u32> = a_local
-        .clone()
-        .filter(|&i| matched_a.get(i) == Some(&false))
-        .map(|i| sat_u32(arun.range.start + i))
-        .collect();
+    let (r_local, a_local) = (first_r..last_r + 1, first_a..last_a + 1);
+    let edits = |range: Range<usize>, matched: &[bool], base: usize| -> HashSet<u32> {
+        range
+            .filter(|&i| matched.get(i) == Some(&false))
+            .map(|i| sat_u32(base + i))
+            .collect()
+    };
+    let from_edits = edits(r_local.clone(), &matched_r, rrun.range.start);
+    let to_edits = edits(a_local.clone(), &matched_a, arun.range.start);
     if from_edits.is_empty() && to_edits.is_empty() {
         return None;
     }
@@ -449,17 +418,9 @@ fn score_fuzzy(
     for (b, a) in hunks {
         let b_in = b.start.max(r_local.start)..b.end.min(r_local.end);
         let a_in = a.start.max(a_local.start)..a.end.min(a_local.end);
-        let pairs = b_in.len().min(a_in.len());
-        for k in 0..pairs {
+        for k in 0..b_in.len().min(a_in.len()) {
             let (bi, ai) = (b_in.start + k, a_in.start + k);
-            let (Some(rl), Some(al)) = (r_slice.get(bi), a_slice.get(ai)) else { continue };
-            let (rp, ap) = (rl.shown(), al.shown());
-            if let Some((rc, ac)) = diff_pair(
-                rtext.line(rp),
-                atext.line(ap),
-                rtext.spans(rp),
-                atext.spans(ap),
-            ) {
+            if let Some((rc, ac)) = pair_diff(bi, ai) {
                 from_intraline.insert(sat_u32(rrun.range.start + bi), rc);
                 to_intraline.insert(sat_u32(arun.range.start + ai), ac);
             }

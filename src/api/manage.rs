@@ -100,6 +100,28 @@ pub struct Hiding {
     pub can_unhide: bool,
 }
 
+/// Shared GraphQL fields for anything that can be minimized (hidden).
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct WireHiding {
+    pub is_minimized: bool,
+    pub minimized_reason: Option<String>,
+    pub viewer_can_minimize: bool,
+    pub viewer_can_unminimize: bool,
+}
+
+impl WireHiding {
+    pub(crate) fn into_hiding(self) -> Hiding {
+        Hiding {
+            reason: self
+                .is_minimized
+                .then(|| self.minimized_reason.unwrap_or_default()),
+            can_hide: self.viewer_can_minimize,
+            can_unhide: self.viewer_can_unminimize,
+        }
+    }
+}
+
 words! {
     /// Why a discussion is closed.
     #[derive(Serialize, Deserialize)]

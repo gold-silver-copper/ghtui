@@ -224,7 +224,8 @@ impl RepositoryPermission {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PrDetail {
-    pub id: NodeId,
+    #[serde(flatten)]
+    pub editable: crate::api::edit::WireEditable,
     #[serde(flatten)]
     pub summary: PrSummary,
     pub body: String,
@@ -239,7 +240,6 @@ pub struct PrDetail {
     pub merge_state_status: MergeState,
     pub viewer_can_close: bool,
     pub viewer_can_reopen: bool,
-    pub viewer_can_update: bool,
     pub viewer_can_merge_as_admin: bool,
     pub viewer_did_author: bool,
     pub maintainer_can_modify: bool,
@@ -251,10 +251,8 @@ pub struct PrDetail {
     pub merge_queue_entry: Option<MergeQueueEntry>,
     pub labels: Option<Counted<Label>>,
     pub milestone: Option<crate::api::model::MilestoneRef>,
-    pub viewer_can_react: bool,
     pub viewer_can_label: bool,
     pub viewer_can_assign: bool,
-    pub reaction_groups: Option<Vec<crate::api::edit::WireReactionGroup>>,
     pub assignees: Counted<Actor>,
     pub head_ref: Option<Id>,
     pub viewer_can_delete_head_ref: bool,
@@ -318,17 +316,14 @@ pub struct ReviewThread {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewComment {
-    pub id: NodeId,
+    #[serde(flatten)]
+    pub editable: crate::api::edit::WireEditable,
     pub author: Option<Actor>,
     pub body: String,
     pub created_at: DateTime,
     pub url: Uri,
     pub original_commit: Option<CommitOid>,
     pub state: ReviewCommentState,
-    pub viewer_can_update: bool,
-    pub viewer_can_delete: bool,
-    pub viewer_can_react: bool,
-    pub reaction_groups: Option<Vec<crate::api::edit::WireReactionGroup>>,
     /// The review that made it.
     pub pull_request_review: Option<ReviewDatabaseId>,
 }

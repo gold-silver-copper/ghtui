@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::api::change::MergeMethod;
-use crate::api::edit::{Editable, SidebarPermits, reactions};
+use crate::api::edit::{Editable, SidebarPermits};
 use crate::api::queries::{self as q, nodes};
 
 /// Some of a list: the items fetched, and how many GitHub has. A list
@@ -635,7 +635,7 @@ impl PrDetail {
         let writes = q::RepositoryPermission::writes(repo.viewer_permission);
         let pr = repo.pull_request?;
         Some(Self {
-            id: pr.id.clone(),
+            id: pr.editable.id.clone(),
             title: pr.summary.title,
             author: author(pr.summary.author),
             state: pr.summary.status.into(),
@@ -669,27 +669,12 @@ impl PrDetail {
             labels: labels(pr.labels),
             milestone: pr.milestone,
             assignees: pr.assignees.into_capped(|u| u.login),
-            editable: Editable {
-                id: pr.id,
-                can_update: pr.viewer_can_update,
-                can_delete: false,
-                can_react: pr.viewer_can_react,
-                reactions: reactions(pr.reaction_groups),
-            },
-            // GitHub doesn't say who may set a pull request's milestone
-            // or ask for reviews: both take triage access, as labelling does.
-            sidebar: SidebarPermits {
-                labels: pr.viewer_can_label,
-                assignees: pr.viewer_can_assign,
-                milestone: pr.viewer_can_label,
-                reviewers: pr.viewer_can_label,
-            },
             may: PrPermits {
                 merge: writes,
                 merge_as_admin: pr.viewer_can_merge_as_admin,
                 close: pr.viewer_can_close,
                 reopen: pr.viewer_can_reopen,
-                edit: pr.viewer_can_update,
+                edit: pr.editable.viewer_can_update,
                 push_head: if pr.is_cross_repository {
                     pr.viewer_did_author || (pr.maintainer_can_modify && writes)
                 } else {
@@ -698,6 +683,15 @@ impl PrDetail {
                 enable_auto_merge: pr.viewer_can_enable_auto_merge,
                 disable_auto_merge: pr.viewer_can_disable_auto_merge,
                 delete_head: pr.viewer_can_delete_head_ref,
+            },
+            editable: pr.editable.into_editable(),
+            // GitHub doesn't say who may set a pull request's milestone
+            // or ask for reviews: both take triage access, as labelling does.
+            sidebar: SidebarPermits {
+                labels: pr.viewer_can_label,
+                assignees: pr.viewer_can_assign,
+                milestone: pr.viewer_can_label,
+                reviewers: pr.viewer_can_label,
             },
             head_gone: pr.head_ref.is_none(),
             locked: (pr.locked).then_some(crate::api::manage::Locked {
@@ -726,22 +720,20 @@ impl ReviewThread {
             can_resolve: t.viewer_can_resolve,
             can_unresolve: t.viewer_can_unresolve,
             comments: {
-                let comment = |c: q::ReviewComment| ReviewComment {
-                    editable: Editable {
-                        id: c.id.clone(),
-                        can_update: c.viewer_can_update,
-                        can_delete: c.viewer_can_delete,
-                        can_react: c.viewer_can_react,
-                        reactions: reactions(c.reaction_groups),
-                    },
-                    id: c.id,
-                    author: author(c.author),
-                    body: c.body,
-                    created_at: c.created_at,
-                    url: c.url,
-                    original_commit: c.original_commit.map(|o| o.oid),
-                    pending: c.state == q::ReviewCommentState::Pending,
-                    review: (c.pull_request_review).and_then(|r| r.full_database_id?.parse().ok()),
+                let comment = |c: q::ReviewComment| {
+                    let id = c.editable.id.clone();
+                    ReviewComment {
+                        editable: c.editable.into_editable(),
+                        id,
+                        author: author(c.author),
+                        body: c.body,
+                        created_at: c.created_at,
+                        url: c.url,
+                        original_commit: c.original_commit.map(|o| o.oid),
+                        pending: c.state == q::ReviewCommentState::Pending,
+                        review: (c.pull_request_review)
+                            .and_then(|r| r.full_database_id?.parse().ok()),
+                    }
                 };
                 let mut items: Vec<ReviewComment> = nodes(t.first_comment.nodes)
                     .map(|first| {

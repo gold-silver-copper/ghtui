@@ -622,25 +622,17 @@ pub(crate) fn highlighted(code: &str, lang: Option<Language>) -> Vec<Vec<Seg>> {
     let code = crate::ui::text::expand_tabs(code);
     let text = Text::new(code.as_bytes());
     let spans = highlight(lang, &text);
-    let plain = |s: &str| Seg::new(s, Role::Syntax(Syntax::Default));
     (0..text.len())
         .map(|i| {
             let line = text.line(i);
-            let mut segs = Vec::new();
-            let mut at = 0usize;
-            for s in spans.get(i).map_or(&[][..], Vec::as_slice) {
-                let (a, b) = (s.start as usize, s.end as usize);
-                if a > at {
-                    segs.extend(line.get(at..a).map(plain));
-                }
-                let role = Role::Syntax(syntax_role(s.kind));
-                segs.extend(line.get(a..b).map(|t| Seg::new(t, role)));
-                at = b;
-            }
-            if at < line.len() {
-                segs.extend(line.get(at..).map(plain));
-            }
-            segs
+            let line_spans = spans.get(i).map_or(&[][..], Vec::as_slice);
+            crate::diff::highlight::split_spans(line.len(), line_spans)
+                .into_iter()
+                .filter_map(|(a, b, kind)| {
+                    let role = Role::Syntax(kind.map_or(Syntax::Default, syntax_role));
+                    Some(Seg::new(line.get(a..b)?, role))
+                })
+                .collect()
         })
         .collect()
 }

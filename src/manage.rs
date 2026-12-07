@@ -623,14 +623,8 @@ pub fn rows(state: &State, pick: &Pick, q: &str) -> Rows {
                     Some(lock(None)),
                 ));
             }
-            for reason in [
-                LockReason::OffTopic,
-                LockReason::TooHeated,
-                LockReason::Resolved,
-                LockReason::Spam,
-            ] {
-                let said = reason.said();
-                let label = format!("Lock as {said}");
+            for reason in LockReason::ALL {
+                let label = format!("Lock as {}", reason.said());
                 if fuzzy_score(q, &label).is_some() {
                     rows.push(crate::picker::entry(label, "", Some(lock(Some(reason)))));
                 }

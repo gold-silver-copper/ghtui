@@ -8,6 +8,18 @@ use super::*;
 /// the density.
 pub(super) type Built = (u64, u64, u64, Option<u64>, u16, bool);
 
+/// Whether a page is still waiting to jump to its anchor/`Page::jump`,
+/// sitting where that jump left it, or left behind after the user moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum JumpState {
+    Pending,
+    At {
+        scroll: usize,
+        selected: Option<usize>,
+    },
+    Left,
+}
+
 /// The screen of one page: where it is, what's selected, and the page as
 /// last built.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,9 +37,8 @@ pub struct PageScreen {
     /// Nothing has been selected or scrolled yet: select the first visible
     /// item once the page has items.
     pub(super) fresh: bool,
-    /// Where its [`Page::jump`] or anchor last left the scroll and the
-    /// selection: followed while both stay put, `Some(None)` once moved.
-    pub(super) jumped: Option<Option<(usize, Option<usize>)>>,
+    /// Tracks whether a page's initial jump/anchor still governs scroll.
+    pub(super) jumped: JumpState,
     /// The `#fragment` of the link that opened it: a comment to scroll to.
     pub anchor: Option<String>,
     /// The search match last gone to, by its index in [`Page::marks`].
@@ -62,7 +73,7 @@ impl PageScreen {
             built: None,
             expires: u64::MAX,
             fresh: list,
-            jumped: None,
+            jumped: JumpState::Pending,
             anchor,
             mark: None,
             find: None,
@@ -110,8 +121,16 @@ impl PageScreen {
             self.scroll = (self.scroll + now.start).saturating_sub(it.start);
         }
         // Following the same content isn't moving away from a jump.
-        if self.jumped == Some(Some(before)) {
-            self.jumped = Some(Some((self.scroll, self.selected)));
+        if self.jumped
+            == (JumpState::At {
+                scroll: before.0,
+                selected: before.1,
+            })
+        {
+            self.jumped = JumpState::At {
+                scroll: self.scroll,
+                selected: self.selected,
+            };
         }
     }
 
@@ -249,8 +268,12 @@ pub(super) fn settle(p: &mut PageScreen, height: usize) {
         .copied();
     let max = p.page.height().saturating_sub(height);
     // Again when a rebuild moves it, until you scroll or select.
-    let here = Some((p.scroll, p.selected));
-    let jump = (p.page.jump.or(anchor)).filter(|_| p.jumped.is_none_or(|at| at == here));
+    let may_jump = match p.jumped {
+        JumpState::Pending => true,
+        JumpState::At { scroll, selected } => (scroll, selected) == (p.scroll, p.selected),
+        JumpState::Left => false,
+    };
+    let jump = p.page.jump.or(anchor).filter(|_| may_jump);
     if let Some(jump) = jump {
         p.scroll = jump.saturating_sub(MARGIN);
     }
@@ -267,9 +290,14 @@ pub(super) fn settle(p: &mut PageScreen, height: usize) {
                 .or_else(|| (0..n).find(shown))
         });
     }
-    if jump.is_some() || p.jumped.is_some() {
-        p.jumped = Some(jump.map(|_| (p.scroll, p.selected)));
-    }
+    p.jumped = match (jump, p.jumped) {
+        (Some(_), _) => JumpState::At {
+            scroll: p.scroll,
+            selected: p.selected,
+        },
+        (None, JumpState::Pending) => JumpState::Pending,
+        (None, _) => JumpState::Left,
+    };
     // The name `gd` went to, once its line is there.
     if let Some(name) = p.land.clone()
         && let Some((_, code, _)) = p.code_line()

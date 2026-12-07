@@ -347,6 +347,28 @@ fn spans(config: &HighlightConfiguration, text: &Text, cancel: &AtomicUsize) -> 
     out
 }
 
+/// Covers `0..len` with non-overlapping `(start, end, kind)` byte ranges,
+/// filling gaps between `spans` with `None`.
+pub fn split_spans(len: usize, spans: &[Span]) -> Vec<(usize, usize, Option<TokenKind>)> {
+    let mut out = Vec::with_capacity(spans.len().saturating_mul(2).saturating_add(1));
+    let mut at = 0usize;
+    for s in spans {
+        let (start, end) = ((s.start as usize).min(len), (s.end as usize).min(len));
+        if start < at || start >= end {
+            continue;
+        }
+        if start > at {
+            out.push((at, start, None));
+        }
+        out.push((start, end, Some(s.kind)));
+        at = end;
+    }
+    if at < len {
+        out.push((at, len, None));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

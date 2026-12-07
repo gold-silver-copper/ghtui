@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::edit::{Editable, SidebarPermits, WireReactionGroup, reactions};
+use crate::api::edit::{Editable, SidebarPermits, WireEditable};
+use crate::api::manage::WireHiding;
 use crate::api::model::{
     Capped, ChecksState, Label, MilestoneRef, NodeId, PrStatus, RepoId, ReviewDecision, author,
     labels,
@@ -239,7 +240,9 @@ pub struct Release {
 pub struct Asset {
     pub name: String,
     pub size: u64,
+    #[serde(alias = "downloadCount")]
     pub downloads: u64,
+    #[serde(alias = "downloadUrl")]
     pub url: String,
 }
 
@@ -612,8 +615,10 @@ pub struct UserStatus {
     pub emoji: Option<String>,
     pub message: Option<String>,
     /// Busy: they may be slow to answer.
+    #[serde(alias = "indicatesLimitedAvailability")]
     pub busy: bool,
     /// When it clears itself.
+    #[serde(alias = "expiresAt")]
     pub expires_at: Option<String>,
 }
 
@@ -971,7 +976,8 @@ pub enum IssueOrPr {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct IssueFull {
-    pub id: NodeId,
+    #[serde(flatten)]
+    pub editable: WireEditable,
     pub number: u64,
     pub title: String,
     pub body: String,
@@ -998,12 +1004,9 @@ pub struct IssueFull {
     pub is_pinned: Option<bool>,
     pub viewer_can_close: bool,
     pub viewer_can_reopen: bool,
-    pub viewer_can_update: bool,
-    pub viewer_can_react: bool,
     pub viewer_can_label: bool,
     pub viewer_can_assign: bool,
     pub viewer_can_set_milestone: bool,
-    pub reaction_groups: Option<Vec<WireReactionGroup>>,
 }
 
 /// A repository's name, and what you may do in it.
@@ -1017,20 +1020,16 @@ pub struct RepoAccess {
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct WireComment {
-    pub id: NodeId,
-    /// `databaseId` overflows GraphQL's `Int` on newer comments.
+    /// `databaseId` overflows GraphQL's `Int` on newer issue comments.
     pub full_database_id: Option<crate::api::queries::BigInt>,
+    pub database_id: Option<u64>,
     pub author: Option<Actor>,
     pub body: String,
     pub created_at: DateTime,
-    pub viewer_can_update: bool,
-    pub viewer_can_delete: bool,
-    pub viewer_can_react: bool,
-    pub reaction_groups: Option<Vec<WireReactionGroup>>,
-    pub is_minimized: bool,
-    pub minimized_reason: Option<String>,
-    pub viewer_can_minimize: bool,
-    pub viewer_can_unminimize: bool,
+    #[serde(flatten)]
+    pub editable: WireEditable,
+    #[serde(flatten)]
+    pub hiding: WireHiding,
 }
 
 // ---- PR activity -----------------------------------------------------------------
@@ -3276,35 +3275,16 @@ pub(crate) mod wire_discussions {
         pub slug: String,
     }
 
-    /// A reply, or what a comment and a reply share.
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    pub struct Reply {
-        pub id: crate::api::model::NodeId,
-        pub database_id: Option<u64>,
-        pub author: Option<Actor>,
-        pub body: String,
-        pub created_at: String,
-        pub viewer_can_update: bool,
-        pub viewer_can_delete: bool,
-        pub viewer_can_react: bool,
-        pub reaction_groups: Option<Vec<crate::api::edit::WireReactionGroup>>,
-        pub is_minimized: bool,
-        pub minimized_reason: Option<String>,
-        pub viewer_can_minimize: bool,
-        pub viewer_can_unminimize: bool,
-    }
-
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct WireComment {
         #[serde(flatten)]
-        pub said: Reply,
+        pub said: super::WireComment,
         pub is_answer: bool,
         pub upvote_count: u64,
         pub viewer_can_mark_as_answer: bool,
         pub viewer_can_unmark_as_answer: bool,
-        pub replies: Option<Counted<Reply>>,
+        pub replies: Option<Counted<super::WireComment>>,
     }
 
     #[derive(Deserialize)]
@@ -3317,7 +3297,8 @@ pub(crate) mod wire_discussions {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct Detail {
-        pub id: crate::api::model::NodeId,
+        #[serde(flatten)]
+        pub editable: crate::api::edit::WireEditable,
         pub number: u64,
         pub title: String,
         pub body: String,
@@ -3333,9 +3314,6 @@ pub(crate) mod wire_discussions {
         pub viewer_can_reopen: bool,
         pub viewer_can_label: bool,
         pub upvote_count: u64,
-        pub viewer_can_update: bool,
-        pub viewer_can_react: bool,
-        pub reaction_groups: Option<Vec<crate::api::edit::WireReactionGroup>>,
         pub answer: Option<WireComment>,
         pub answer_chosen_by: Option<Actor>,
         pub comments: Counted<WireComment>,
@@ -3384,43 +3362,18 @@ impl wire_discussions::Summary {
 
 impl wire_discussions::Detail {
     pub(crate) fn into_detail(self, repo: RepoId) -> DiscussionDetail {
-        let said = |r: wire_discussions::Reply| Comment {
-            id: r.database_id,
-            author: author(r.author),
-            body: r.body,
-            created_at: r.created_at,
-            editable: Some(Editable {
-                id: r.id,
-                can_update: r.viewer_can_update,
-                can_delete: r.viewer_can_delete,
-                can_react: r.viewer_can_react,
-                reactions: reactions(r.reaction_groups),
-            }),
-            hiding: crate::api::manage::Hiding {
-                reason: r
-                    .is_minimized
-                    .then(|| r.minimized_reason.unwrap_or_default()),
-                can_hide: r.viewer_can_minimize,
-                can_unhide: r.viewer_can_unminimize,
-            },
-        };
-        let comment = |c: wire_discussions::WireComment| DiscussionComment {
+        let discussion_comment = |c: wire_discussions::WireComment| DiscussionComment {
             upvotes: c.upvote_count,
             answer: c.is_answer,
             can_mark: c.viewer_can_mark_as_answer,
             can_unmark: c.viewer_can_unmark_as_answer,
-            replies: (c.replies).map_or_else(Capped::default, |r| r.into_capped(&said)),
-            comment: said(c.said),
+            replies: (c.replies).map_or_else(Capped::default, |r| r.into_capped(comment)),
+            comment: comment(c.said),
         };
+        let id = self.editable.id.clone();
         DiscussionDetail {
-            editable: Editable {
-                id: self.id.clone(),
-                can_update: self.viewer_can_update,
-                can_delete: false,
-                can_react: self.viewer_can_react,
-                reactions: reactions(self.reaction_groups),
-            },
-            id: self.id,
+            editable: self.editable.into_editable(),
+            id,
             repo,
             number: self.number,
             title: self.title,
@@ -3441,9 +3394,9 @@ impl wire_discussions::Detail {
             can_reopen: self.viewer_can_reopen,
             can_lock: self.viewer_can_label,
             upvotes: self.upvote_count,
-            answer: self.answer.map(|a| Box::new(comment(a))),
+            answer: self.answer.map(|a| Box::new(discussion_comment(a))),
             answer_by: self.answer_chosen_by.map(|a| a.login),
-            comments: self.comments.into_capped(comment),
+            comments: self.comments.into_capped(discussion_comment),
         }
     }
 }
@@ -3470,15 +3423,6 @@ fragments! { text: Option<String>; ReadmeBlob }
 
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
-pub struct WireStatus {
-    pub emoji: Option<String>,
-    pub message: Option<String>,
-    pub indicates_limited_availability: bool,
-    pub expires_at: Option<DateTime>,
-}
-
-#[derive(serde::Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
 pub struct WireSocial {
     pub display_name: String,
     pub url: Uri,
@@ -3492,9 +3436,9 @@ pub struct WireContributions {
     pub commit_contributions_by_repository: Vec<WireRepoCommits>,
     pub total_repositories_with_contributed_commits: u64,
     // These lists are newest first, so `first` is the newest.
-    pub pull_request_contributions: Counted<WirePrContribution>,
-    pub issue_contributions: Counted<WireIssueContribution>,
-    pub pull_request_review_contributions: Counted<WirePrContribution>,
+    pub pull_request_contributions: Counted<WireItemContribution>,
+    pub issue_contributions: Counted<WireItemContribution>,
+    pub pull_request_review_contributions: Counted<WireItemContribution>,
 }
 
 #[derive(serde::Deserialize, Debug)]
@@ -3543,16 +3487,10 @@ pub struct WireCommitContribution {
 
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
-pub struct WirePrContribution {
+pub struct WireItemContribution {
     pub occurred_at: DateTime,
-    pub pull_request: ContributedItem,
-}
-
-#[derive(serde::Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct WireIssueContribution {
-    pub occurred_at: DateTime,
-    pub issue: ContributedItem,
+    #[serde(alias = "pullRequest", alias = "issue")]
+    pub item: ContributedItem,
 }
 
 #[derive(serde::Deserialize, Debug)]
@@ -3610,42 +3548,34 @@ impl WireContributions {
                 }
             }
         }
-        let item = |repo: RepositoryName, number: u64, title: String| Contributed {
-            repo: repo.name_with_owner,
-            number,
-            title,
-        };
-        let pulls: Vec<_> = nodes(self.pull_request_contributions.nodes).collect();
-        let issues: Vec<_> = nodes(self.issue_contributions.nodes).collect();
-        let reviews: Vec<_> = nodes(self.pull_request_review_contributions.nodes).collect();
-        let total = self.pull_request_contributions.total_count;
-        short.pulls = cut(total, pulls.iter().map(|p| &p.occurred_at));
-        let total = self.issue_contributions.total_count;
-        short.issues = cut(total, issues.iter().map(|i| &i.occurred_at));
-        let total = self.pull_request_review_contributions.total_count;
-        short.reviews = cut(total, reviews.iter().map(|r| &r.occurred_at));
-        for p in pulls {
-            let pr = p.pull_request;
-            let c = item(pr.repository, pr.number, pr.title);
-            month_of(&mut months, &p.occurred_at).pulls.push(c);
-        }
-        for i in issues {
-            let issue = i.issue;
-            let c = item(issue.repository, issue.number, issue.title);
-            month_of(&mut months, &i.occurred_at).issues.push(c);
-        }
-        for r in reviews {
-            let pr = r.pull_request;
-            let c = item(pr.repository, pr.number, pr.title);
-            let m = month_of(&mut months, &r.occurred_at);
-            if !m
-                .reviews
-                .iter()
-                .any(|r| r.repo == c.repo && r.number == c.number)
-            {
-                m.reviews.push(c);
+        let mut file_items = |list: Counted<WireItemContribution>,
+                              dedup: bool,
+                              slot: fn(&mut MonthActivity) -> &mut Vec<Contributed>|
+         -> Option<String> {
+            let items: Vec<_> = nodes(list.nodes).collect();
+            let cut_at = cut(list.total_count, items.iter().map(|i| &i.occurred_at));
+            for entry in items {
+                let c = Contributed {
+                    repo: entry.item.repository.name_with_owner,
+                    number: entry.item.number,
+                    title: entry.item.title,
+                };
+                let bucket = slot(month_of(&mut months, &entry.occurred_at));
+                if !dedup
+                    || !bucket
+                        .iter()
+                        .any(|r| r.repo == c.repo && r.number == c.number)
+                {
+                    bucket.push(c);
+                }
             }
-        }
+            cut_at
+        };
+        short.pulls = file_items(self.pull_request_contributions, false, |m| &mut m.pulls);
+        short.issues = file_items(self.issue_contributions, false, |m| &mut m.issues);
+        short.reviews = file_items(self.pull_request_review_contributions, true, |m| {
+            &mut m.reviews
+        });
         let mut months: Vec<MonthActivity> =
             months.into_values().rev().take(ACTIVITY_MONTHS).collect();
         for m in &mut months {
@@ -3714,7 +3644,7 @@ pub struct UserFull {
     pub pinned_items: Nodes<PinnedItem>,
     pub repositories: Counted<RepoCard>,
     pub starred_repositories: Total,
-    pub status: Option<WireStatus>,
+    pub status: Option<UserStatus>,
     pub pronouns: Option<String>,
     pub social_accounts: Nodes<WireSocial>,
     pub organizations: Counted<Actor>,
@@ -3766,16 +3696,7 @@ pub struct WireReleaseFull {
     #[serde(flatten)]
     pub card: WireRelease,
     pub description: Option<String>,
-    pub release_assets: wire::Counted<WireAsset>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WireAsset {
-    pub name: String,
-    pub size: u64,
-    pub download_count: u64,
-    pub download_url: String,
+    pub release_assets: wire::Counted<Asset>,
 }
 
 #[derive(Deserialize)]
@@ -3831,12 +3752,7 @@ impl WireReleaseFull {
     pub(crate) fn into_release(self) -> Release {
         Release {
             notes: self.description.filter(|d| !d.trim().is_empty()),
-            assets: self.release_assets.into_capped(|a| Asset {
-                name: a.name,
-                size: a.size,
-                downloads: a.download_count,
-                url: a.download_url,
-            }),
+            assets: self.release_assets.into_capped(|a| a),
             ..self.card.into_release()
         }
     }
@@ -4082,14 +3998,8 @@ impl IssueFull {
                 self.repository.viewer_permission,
             ),
             issue_type: self.issue_type.map(|t| t.name),
-            editable: Editable {
-                id: self.id.clone(),
-                can_update: self.viewer_can_update,
-                can_delete: false,
-                can_react: self.viewer_can_react,
-                reactions: reactions(self.reaction_groups),
-            },
-            id: self.id,
+            id: self.editable.id.clone(),
+            editable: self.editable.into_editable(),
             can_close: self.viewer_can_close,
             can_reopen: self.viewer_can_reopen,
             sidebar: SidebarPermits {
@@ -4104,24 +4014,15 @@ impl IssueFull {
 
 pub(crate) fn comment(c: WireComment) -> Comment {
     Comment {
-        id: c.full_database_id.and_then(|id| id.parse().ok()),
+        id: c
+            .full_database_id
+            .and_then(|id| id.parse().ok())
+            .or(c.database_id),
         author: author(c.author),
         body: c.body,
         created_at: c.created_at,
-        editable: Some(Editable {
-            id: c.id,
-            can_update: c.viewer_can_update,
-            can_delete: c.viewer_can_delete,
-            can_react: c.viewer_can_react,
-            reactions: reactions(c.reaction_groups),
-        }),
-        hiding: crate::api::manage::Hiding {
-            reason: c
-                .is_minimized
-                .then(|| c.minimized_reason.unwrap_or_default()),
-            can_hide: c.viewer_can_minimize,
-            can_unhide: c.viewer_can_unminimize,
-        },
+        editable: Some(c.editable.into_editable()),
+        hiding: c.hiding.into_hiding(),
     }
 }
 
@@ -4170,13 +4071,14 @@ fn readme_text(object: Option<ReadmeObject>) -> Option<String> {
 impl ProfileQuery {
     pub(crate) fn into_profile(self) -> Option<Profile> {
         if let Some(u) = self.user {
-            let status = u.status.map(|s| UserStatus {
-                emoji: s.emoji.filter(|e| !e.trim().is_empty()),
-                message: s.message.filter(|m| !m.trim().is_empty()),
-                busy: s.indicates_limited_availability,
-                expires_at: s.expires_at,
-            });
-            let status = status.filter(|s| s.text().is_some() || s.busy);
+            let status = u
+                .status
+                .map(|s| UserStatus {
+                    emoji: s.emoji.filter(|e| !e.trim().is_empty()),
+                    message: s.message.filter(|m| !m.trim().is_empty()),
+                    ..s
+                })
+                .filter(|s| s.text().is_some() || s.busy);
             return Some(Profile {
                 id: Some(u.id),
                 is_viewer: u.is_viewer,
