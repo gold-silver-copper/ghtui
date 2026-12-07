@@ -19,8 +19,16 @@ words! {
     Global   "global"   "everywhere";
     /// Any page (not the diff).
     Page     "page"     "on pages";
+    /// An issue, pull request or discussion.
+    Thread   "thread"   "on issues, pull requests and discussions";
+    /// A repository's pages (code, commits, releases, branches).
+    Repo     "repo"     "in repositories";
+    /// A user or organization profile.
+    Profile  "profile"  "on profiles";
     /// A list with a GitHub filter: issues, pull requests, search results.
     List     "list"     "on lists";
+    /// Your notifications inbox.
+    Inbox    "inbox"    "in notifications";
     /// A file or its blame.
     File     "file"     "in files";
     /// A job's log.
@@ -35,6 +43,10 @@ words! {
 const STACKS: &[&[Context]] = {
     use Context::*;
     &[
+        &[Thread, Page, Global],
+        &[Repo, Page, Global],
+        &[Profile, Page, Global],
+        &[Inbox, List, Page, Global],
         &[List, Page, Global],
         &[File, Page, Global],
         &[Log, Page, Global],
@@ -135,12 +147,12 @@ actions! {
     OpenTab9          "open_tab_9"        ["<A-9>"]                Global "Go to open tab 9";
     GoHome            "go_home"           ["h"]                    Global "Go home";
     Notifications     "notifications"     ["<C-n>"]                Global "Your notifications";
-    ReviewGlance      "review_glance"     []                       Global "The pull request's review at a glance";
+    ReviewGlance      "review_glance"     ["V", "diff:V"]          Thread "The pull request's review at a glance";
     Search            "search"            ["/"]                    Global "Search what's on screen (on a list, filter it)";
     SearchNext        "search_next"       ["n"]                    Global "Next search match";
     SearchPrev        "search_prev"       ["N"]                    Global "Previous search match";
-    SearchWord        "search_word"       []                       Global "Search the word under the cursor";
-    SearchGithub      "search_github"     []                       Global "Search GitHub or go to a page";
+    SearchWord        "search_word"       ["*"]                    Global "Search the word under the cursor";
+    SearchGithub      "search_github"     ["<C-g>"]                Global "Search GitHub or go to a page";
     FindFile          "find_file"         ["f"]                    Global "Go to file";
     Comment           "comment"           ["c"]                    Global "Comment (on a thread, reply)";
     Copy              "copy_link"         ["l"]                    Global "Copy the link (a queued write: its text)";
@@ -149,65 +161,66 @@ actions! {
     Refresh           "refresh"           ["r"]                    Global "Refresh";
     Menu              "actions_menu"      ["<Space>"]              Global "Everything you can do here";
     CommandPalette    "command_palette"   [":", "<C-k>"]           Global "Command palette: go anywhere, search GitHub, run anything";
-    Messages          "messages"          []                       Global "Recent messages and errors";
+    Messages          "messages"          ["!"]                    Global "Recent messages and errors";
     Merge             "merge"             ["M"]                    Global "Merge the pull request";
     Approve           "approve"           ["A"]                    Global "Approve the pull request";
-    ReadyForReview    "ready_for_review"  []                       Global "Mark the draft ready for review, or convert it to a draft";
-    UpdateBranch      "update_branch"     []                       Global "Update the branch from its base";
+    ReadyForReview    "ready_for_review"  ["W"]                    Thread "Mark the draft ready for review, or convert it to a draft";
+    UpdateBranch      "update_branch"     ["U"]                    Thread "Update the branch from its base";
     Close             "close"             ["x"]                    Global "Close (as a duplicate too) or reopen (an alert: dismiss it); on a running run, cancel it";
     Rerun             "rerun"             ["R"]                    Global "Re-run the workflow run or job (a refused write: send it again)";
     EditComment       "edit"              ["e"]                    Global "Edit the comment or description (a wiki page, your gist, a release, a label, a milestone, a file)";
     DeleteComment     "delete_comment"    ["D"]                    Global "Delete the comment (your gist, a release or its asset, a package's version, your list, a label, a milestone, a branch, a tag, a file)";
     React             "react"             ["+"]                    Global "React to the comment, issue or pull request";
-    Checkout          "checkout"          []                       Global "Check out the pull request in your clone (an issue: a new branch for it)";
-    Watch             "watch"             []                       Global "Subscribe to or ignore the thread; watch the repository";
-    SetStatus         "set_status"        []                       Global "Set your status, or clear it";
+    Checkout          "checkout"          ["g"]                    Thread "Check out the pull request in your clone (an issue: a new branch for it)";
+    Watch             "watch"             ["w", "repo:w"]          Thread "Subscribe to or ignore the thread; watch the repository";
+    SetStatus         "set_status"        ["S"]                    Profile "Set your status, or clear it";
     Delete            "delete"            ["<Delete>"]             Global "Delete the selection (a draft comment, a Home section, a write waiting for GitHub)";
     UndoDelete        "undo_delete"       ["<C-z>"]                Global "Bring back what was just deleted";
     Quit              "quit"              ["q"]                    Global "Quit";
 
     NextSection       "next_section"      ["]", "tree:]"]          Page   "Next section (a box, a Home section, a folder)";
     PrevSection       "prev_section"      ["[", "tree:["]          Page   "Previous section";
-    NextCommit        "next_commit"       []                       Page   "Next commit of the pull request";
-    PrevCommit        "prev_commit"       []                       Page   "Previous commit of the pull request";
+    New               "new"               ["C"]                    Page   "Create a new issue, pull request, release, discussion or gist (on Actions: run workflow)";
+    NextCommit        "next_commit"       ["}"]                    Repo   "Next commit of the pull request";
+    PrevCommit        "prev_commit"       ["{"]                    Repo   "Previous commit of the pull request";
     QuoteReply        "quote_reply"       [">"]                    Page   "Reply quoting the comment";
-    Star              "star"              []                       Page   "Star / unstar";
-    EditTitle         "edit_title"        []                       Page   "Edit the title";
-    EditLabels        "edit_labels"       []                       Page   "Edit the labels";
-    EditAssignees     "edit_assignees"    []                       Page   "Edit the assignees";
-    RequestReviews    "request_reviews"   []                       Page   "Ask for reviews";
-    EditMilestone     "edit_milestone"    []                       Page   "Set the milestone";
-    EditIssueType     "edit_issue_type"   []                       Page   "Set the issue's type";
+    Star              "star"              ["s"]                    Repo   "Star / unstar";
+    EditTitle         "edit_title"        ["E"]                    Thread "Edit the title";
+    EditLabels        "edit_labels"       ["L"]                    Thread "Edit the labels";
+    EditAssignees     "edit_assignees"    ["a"]                    Thread "Edit the assignees";
+    RequestReviews    "request_reviews"   ["v"]                    Thread "Ask for reviews";
+    EditMilestone     "edit_milestone"    ["m"]                    Thread "Set the milestone";
+    EditIssueType     "edit_issue_type"   ["y"]                    Thread "Set the issue's type";
     NewIssue          "new_issue"         []                       Page   "New issue";
     NewPr             "new_pull_request"  []                       Page   "New pull request";
     Create            "create"            ["<C-s>"]                Page   "Create or save the form on screen (an issue, a release, a label, a file…)";
-    PushBranch        "push_branch"       []                       Page   "Push the branch to GitHub";
-    MarkAnswer        "mark_answer"       []                       Page   "Mark the comment as the discussion's answer, or unmark it";
+    PushBranch        "push_branch"       ["P"]                    Page   "Push the branch to GitHub";
+    MarkAnswer        "mark_answer"       ["Y"]                    Thread "Mark the comment as the discussion's answer, or unmark it";
     NewRelease        "new_release"       []                       Page   "New release";
-    UploadAsset       "upload_asset"      []                       Page   "Upload an asset to the release";
+    UploadAsset       "upload_asset"      ["U"]                    Repo   "Upload an asset to the release";
     NewGist           "new_gist"          []                       Page   "New gist";
     RunWorkflow       "run_workflow"      []                       Page   "Run the workflow by hand";
-    Follow            "follow"            []                       Page   "Follow the person or organization, or unfollow them";
+    Follow            "follow"            ["F"]                    Profile "Follow the person or organization, or unfollow them";
     Branch            "branch"            ["B"]                    Page   "Switch branches or tags";
-    DeleteBranch      "delete_branch"     []                       Page   "Delete the pull request's branch, or restore it";
-    ChangeBase        "change_base"       []                       Page   "Change the pull request's base branch";
-    Revert            "revert"            []                       Page   "Revert the merged pull request";
-    Lock              "lock"              []                       Page   "Lock the conversation, or unlock it";
-    Pin               "pin"               []                       Page   "Pin the issue, or unpin it";
-    Transfer          "transfer"          []                       Page   "Transfer the issue to another repository";
-    HideComment       "hide_comment"      []                       Page   "Hide the comment, or unhide it";
-    SubIssues         "sub_issues"        []                       Page   "Add or remove sub-issues";
-    BlockedBy         "blocked_by"        []                       Page   "Mark the issue blocked by another, or no longer";
+    DeleteBranch      "delete_branch"     ["X"]                    Thread "Delete the pull request's branch, or restore it";
+    ChangeBase        "change_base"       ["b"]                    Thread "Change the pull request's base branch";
+    Revert            "revert"            ["G"]                    Thread "Revert the merged pull request";
+    Lock              "lock"              ["K"]                    Thread "Lock the conversation, or unlock it";
+    Pin               "pin"               ["P"]                    Thread "Pin the issue, or unpin it";
+    Transfer          "transfer"          ["F"]                    Thread "Transfer the issue to another repository";
+    HideComment       "hide_comment"      ["H"]                    Thread "Hide the comment, or unhide it";
+    SubIssues         "sub_issues"        ["S"]                    Thread "Add or remove sub-issues";
+    BlockedBy         "blocked_by"        ["O"]                    Thread "Mark the issue blocked by another, or no longer";
     NewDiscussion     "new_discussion"    []                       Page   "New discussion";
     Hints             "hints"             ["i", "diff:i"]          Page   "Follow a link by its letters";
-    HintsBrowser      "hints_browser"     []                       Page   "Follow a link, in the browser";
+    HintsBrowser      "hints_browser"     ["I"]                    Page   "Follow a link, in the browser";
     ToggleState       "toggle_state"      ["t"]                    List   "Open / closed / all (in the inbox, unread / read)";
     Sort              "sort"              ["S"]                    List   "Change the sort";
-    MarkRead          "mark_read"         ["m"]                    List   "Mark the notification read";
-    MarkDone          "mark_done"         ["d"]                    List   "Mark the notification done";
-    MarkAllRead       "mark_all_read"     []                       List   "Mark everything shown read";
-    MarkAllDone       "mark_all_done"     []                       List   "Mark everything shown done";
-    SaveSection       "save_to_home"      []                       List   "Save this list as a Home section";
+    MarkRead          "mark_read"         ["m"]                    Inbox  "Mark the notification read";
+    MarkDone          "mark_done"         ["d"]                    Inbox  "Mark the notification done";
+    MarkAllRead       "mark_all_read"     ["M"]                    Inbox  "Mark everything shown read";
+    MarkAllDone       "mark_all_done"     ["D"]                    Inbox  "Mark everything shown done";
+    SaveSection       "save_to_home"      ["H"]                    List   "Save this list as a Home section";
     RenameSection     "rename_section"    []                       Page   "Rename the Home section";
     MoveSectionUp     "move_section_up"   []                       Page   "Move the Home section up";
     MoveSectionDown   "move_section_down" []                       Page   "Move the Home section down";
@@ -224,18 +237,18 @@ actions! {
     OldSide           "old_side"          ["<S-Left>"]             Diff   "Old side of a split row (for comments)";
     NewSide           "new_side"          ["<S-Right>"]            Diff   "New side of a split row (for comments)";
     NextUnviewed      "next_unviewed"     ["U"]                    Diff   "Next unviewed file";
-    NextThread        "next_thread"       []                       Diff   "Next unresolved thread";
-    PrevThread        "prev_thread"       []                       Diff   "Previous unresolved thread";
-    JumpMove          "jump_move"         []                       Diff   "Jump to the other end of moved code";
+    NextThread        "next_thread"       ["}"]                    Diff   "Next unresolved thread";
+    PrevThread        "prev_thread"       ["{"]                    Diff   "Previous unresolved thread";
+    JumpMove          "jump_move"         ["J"]                    Diff   "Jump to the other end of moved code";
     PeekDefinition    "peek_definition"   ["d"]                    Diff   "Peek or jump to the definition of the word under the cursor";
     SwitchPane        "switch_pane"       ["t"]                    Diff   "Switch between the file tree and the diff";
     Fold              "fold"              ["<Left>"]               Tree   "Fold the folder (on a file, go to its folder)";
     Unfold            "unfold"            ["<Right>"]              Tree   "Unfold the folder";
-    TreeNarrower      "tree_narrower"     []                       Tree   "Narrow the file tree";
-    TreeWider         "tree_wider"        []                       Tree   "Widen the file tree";
-    FoldToggle        "fold_toggle"       ["z"]                    Diff   "Fold or unfold the file, thread or review";
+    TreeNarrower      "tree_narrower"     ["<lt>"]                 Tree   "Narrow the file tree";
+    TreeWider         "tree_wider"        [">"]                    Tree   "Widen the file tree";
+    FoldToggle        "fold_toggle"       ["z", "thread:z"]        Diff   "Fold or unfold the file, thread or review";
     FoldAll           "fold_all"          ["Z"]                    Diff   "Fold every file";
-    UnfoldAll         "unfold_all"        []                       Diff   "Unfold every file";
+    UnfoldAll         "unfold_all"        ["O"]                    Diff   "Unfold every file";
     ToggleTree        "toggle_tree"       ["\\"]                   Diff   "Show or hide the file tree";
     ToggleSplit       "toggle_split"      ["|"]                    Diff   "Split or unified view";
     WrapLines         "wrap_lines"        ["w"]                    Diff   "Wrap long lines";
@@ -244,15 +257,15 @@ actions! {
     FullFile          "full_file"         ["F"]                    Diff   "Show the whole file";
     ExpandContext     "expand_context"    ["E"]                    Diff   "Show more context";
     ExpandScope       "expand_scope"      ["S"]                    Diff   "Expand the enclosing function or block";
-    ToggleSinceReview "since_review"      []                       Diff   "Show only changes since your last review";
-    PickCommits       "pick_commits"      []                       Diff   "Choose commits to view";
+    ToggleSinceReview "since_review"      ["G"]                    Diff   "Show only changes since your last review";
+    PickCommits       "pick_commits"      ["P"]                    Diff   "Choose commits to view";
     ToggleViewed      "toggle_viewed"     ["v"]                    Diff   "Mark the file viewed (syncs with GitHub)";
     MarkReviewed      "mark_reviewed"     ["m"]                    Diff   "Mark the change reviewed";
     VisualLines       "select_lines"      ["s", "file:s"]          Diff   "Select lines";
-    Suggest           "suggest"           []                       Diff   "Suggest a change (opens $EDITOR)";
-    CommitSuggestion  "commit_suggestion" []                       Diff   "Commit the suggestion (with a batch, the batch's)";
-    BatchSuggestion   "batch_suggestion"  []                       Diff   "Add the suggestion to a batch to commit, or take it out";
-    FileComment       "file_comment"      []                       Diff   "Comment on the whole file";
+    Suggest           "suggest"           ["g"]                    Diff   "Suggest a change (opens $EDITOR)";
+    CommitSuggestion  "commit_suggestion" ["a"]                    Diff   "Commit the suggestion (with a batch, the batch's)";
+    BatchSuggestion   "batch_suggestion"  ["b"]                    Diff   "Add the suggestion to a batch to commit, or take it out";
+    FileComment       "file_comment"      ["C"]                    Diff   "Comment on the whole file";
     ResolveThread     "resolve"           ["x"]                    Diff   "Resolve or unresolve the thread";
     SubmitReview      "submit_review"     ["<C-s>"]                Diff   "Submit your review";
 }
@@ -737,6 +750,38 @@ mod tests {
         assert_eq!(keymap.resolve(key('2'), PAGE), Some(Action::Tab2));
         assert_eq!(keymap.resolve(key('>'), PAGE), Some(Action::QuoteReply));
         assert!(keymap.keys_in(Action::ScrollLeft, TREE).next().is_none());
+        // Screen-specific contexts shadow outer bindings cleanly.
+        let thread = Context::Thread.stack();
+        let repo = Context::Repo.stack();
+        let profile = Context::Profile.stack();
+        let inbox = Context::Inbox.stack();
+        assert_eq!(keymap.resolve(key('L'), thread), Some(Action::EditLabels));
+        assert_eq!(
+            keymap.resolve(key('a'), thread),
+            Some(Action::EditAssignees)
+        );
+        assert_eq!(
+            keymap.resolve(key('v'), thread),
+            Some(Action::RequestReviews)
+        );
+        assert_eq!(keymap.resolve(key('g'), thread), Some(Action::Checkout));
+        assert_eq!(keymap.resolve(key('P'), thread), Some(Action::Pin));
+        assert_eq!(keymap.resolve(key('P'), repo), Some(Action::PushBranch));
+        assert_eq!(keymap.resolve(key('s'), repo), Some(Action::Star));
+        assert_eq!(keymap.resolve(key('w'), repo), Some(Action::Watch));
+        assert_eq!(keymap.resolve(key('F'), profile), Some(Action::Follow));
+        assert_eq!(keymap.resolve(key('S'), profile), Some(Action::SetStatus));
+        assert_eq!(keymap.resolve(key('M'), inbox), Some(Action::MarkAllRead));
+        assert_eq!(keymap.resolve(key('D'), inbox), Some(Action::MarkAllDone));
+        assert_eq!(keymap.resolve(key('m'), inbox), Some(Action::MarkRead));
+        assert_eq!(keymap.resolve(key('t'), inbox), Some(Action::ToggleState));
+        assert_eq!(keymap.resolve(key('}'), DIFF), Some(Action::NextThread));
+        assert_eq!(keymap.resolve(key('{'), DIFF), Some(Action::PrevThread));
+        assert_eq!(keymap.resolve(key('J'), DIFF), Some(Action::JumpMove));
+        assert_eq!(keymap.resolve(key('C'), DIFF), Some(Action::FileComment));
+        assert_eq!(keymap.resolve(key('C'), PAGE), Some(Action::New));
+        assert_eq!(keymap.resolve(key('<'), TREE), Some(Action::TreeNarrower));
+        assert_eq!(keymap.resolve(key('>'), TREE), Some(Action::TreeWider));
     }
 
     #[test]

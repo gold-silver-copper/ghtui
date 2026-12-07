@@ -543,7 +543,13 @@ pub fn doables(state: &State) -> Vec<Doable> {
                 Action::EditIssueType => "Type".into(),
                 _ => action.description().into(),
             };
-            crate::nav::row("Edit", action, label, "", plan(state, action).err())
+            let short = match action {
+                Action::EditLabels => "labels",
+                Action::EditAssignees => "assignees",
+                Action::RequestReviews => "reviewers",
+                _ => "",
+            };
+            crate::nav::row("Edit", action, label, short, plan(state, action).err())
         })
         .collect()
 }

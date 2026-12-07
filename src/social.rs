@@ -218,7 +218,7 @@ fn offers(state: &State, out: &mut Vec<Doable>) {
     let Some((login, p)) = profile_here(state) else { return };
     if is_you(state, login) {
         let label = "Set your status, or clear it";
-        out.push(row("Change", Action::SetStatus, label, "", None));
+        out.push(row("Change", Action::SetStatus, label, "status", None));
         return;
     }
     let label = match p.and_then(|p| p.followed) {
@@ -226,7 +226,7 @@ fn offers(state: &State, out: &mut Vec<Doable>) {
         _ => format!("Follow @{login}"),
     };
     let why = plan_follow(state).err();
-    out.push(row("Change", Action::Follow, label, "", why));
+    out.push(row("Change", Action::Follow, label, "follow", why));
 }
 
 /// An emoji and a message, as typed: the first word is the emoji when

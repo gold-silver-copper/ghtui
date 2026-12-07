@@ -487,7 +487,7 @@ pub fn doables(state: &State, out: &mut Vec<Doable>) {
         "Change",
         Action::RunWorkflow,
         label,
-        "",
+        "run",
         why,
     ));
 }

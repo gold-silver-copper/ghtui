@@ -147,5 +147,5 @@ fn doable(state: &State) -> Option<Doable> {
     let why = matches!(state.clone_of(&pr.repo), Some(None))
         .then(|| format!("ghtui isn't running in a clone of {}", pr.repo));
     let label = "Check out the pull request here";
-    Some(row("Change", Action::Checkout, label, "", why))
+    Some(row("Change", Action::Checkout, label, "checkout", why))
 }

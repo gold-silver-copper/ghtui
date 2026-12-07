@@ -223,7 +223,7 @@ as on GitHub: what each thread is about, why you got it and when, the
 unread ones marked. `/` filters it as GitHub does (`is:unread`,
 `reason:review-requested`, `repo:owner/name`), `t` shows unread, read or
 all, and `↵` opens the thread at its latest comment. `m` marks a thread
-read and `d` marks it done; `:mark all read` and `D` mark everything shown. A
+read and `d` marks it done; `M` and `D` mark everything shown. A
 thread marked done leaves the inbox until GitHub updates it again (a new
 comment, say), and then it's back, as on github.com. A
 filter GitHub can't apply (a reason, `is:read`) searches further pages
@@ -876,6 +876,8 @@ says where it works.
 | `/`             | Search what's on screen (on a list, filter it) |
 | `n`             | Next search match |
 | `N`             | Previous search match |
+| `*`             | Search the word under the cursor |
+| `ctrl-g`        | Search GitHub or go to a page |
 | `f`             | Go to file |
 | `c`             | Comment (on a thread, reply) |
 | `l`             | Copy the link (a queued write: its text) |
@@ -883,6 +885,7 @@ says where it works.
 | `r`             | Refresh |
 | `space`         | Everything you can do here |
 | `:` `ctrl-k`    | Command palette: go anywhere, search GitHub, run anything |
+| `!`             | Recent messages and errors |
 | `M`             | Merge the pull request |
 | `A`             | Approve the pull request |
 | `x`             | Close (as a duplicate too) or reopen (an alert: dismiss it); on a running run, cancel it |
@@ -900,10 +903,57 @@ says where it works.
 | -------- | ------ |
 | `]`      | Next section (a box, a Home section, a folder) |
 | `[`      | Previous section |
+| `C`      | Create a new issue, pull request, release, discussion or gist (on Actions: run workflow) |
 | `>`      | Reply quoting the comment |
 | `ctrl-s` | Create or save the form on screen (an issue, a release, a label, a file…) |
+| `P`      | Push the branch to GitHub |
 | `B`      | Switch branches or tags |
 | `i`      | Follow a link by its letters |
+| `I`      | Follow a link, in the browser |
+
+**On issues, pull requests and discussions** (`thread:`)
+
+| Keys | Action |
+| ---- | ------ |
+| `V`  | The pull request's review at a glance |
+| `W`  | Mark the draft ready for review, or convert it to a draft |
+| `U`  | Update the branch from its base |
+| `g`  | Check out the pull request in your clone (an issue: a new branch for it) |
+| `w`  | Subscribe to or ignore the thread; watch the repository |
+| `E`  | Edit the title |
+| `L`  | Edit the labels |
+| `a`  | Edit the assignees |
+| `v`  | Ask for reviews |
+| `m`  | Set the milestone |
+| `y`  | Set the issue's type |
+| `Y`  | Mark the comment as the discussion's answer, or unmark it |
+| `X`  | Delete the pull request's branch, or restore it |
+| `b`  | Change the pull request's base branch |
+| `G`  | Revert the merged pull request |
+| `K`  | Lock the conversation, or unlock it |
+| `P`  | Pin the issue, or unpin it |
+| `F`  | Transfer the issue to another repository |
+| `H`  | Hide the comment, or unhide it |
+| `S`  | Add or remove sub-issues |
+| `O`  | Mark the issue blocked by another, or no longer |
+| `z`  | Fold or unfold the file, thread or review |
+
+**In repositories** (`repo:`)
+
+| Keys | Action |
+| ---- | ------ |
+| `w`  | Subscribe to or ignore the thread; watch the repository |
+| `}`  | Next commit of the pull request |
+| `{`  | Previous commit of the pull request |
+| `s`  | Star / unstar |
+| `U`  | Upload an asset to the release |
+
+**On profiles** (`profile:`)
+
+| Keys | Action |
+| ---- | ------ |
+| `S`  | Set your status, or clear it |
+| `F`  | Follow the person or organization, or unfollow them |
 
 **On lists** (`list:`)
 
@@ -911,8 +961,16 @@ says where it works.
 | ---- | ------ |
 | `t`  | Open / closed / all (in the inbox, unread / read) |
 | `S`  | Change the sort |
+| `H`  | Save this list as a Home section |
+
+**In notifications** (`inbox:`)
+
+| Keys | Action |
+| ---- | ------ |
 | `m`  | Mark the notification read |
 | `d`  | Mark the notification done |
+| `M`  | Mark everything shown read |
+| `D`  | Mark everything shown done |
 
 **In files** (`file:`)
 
@@ -938,6 +996,7 @@ says where it works.
 
 | Keys     | Action |
 | -------- | ------ |
+| `V`      | The pull request's review at a glance |
 | `i`      | Follow a link by its letters |
 | `←`      | Scroll left |
 | `→`      | Scroll right |
@@ -950,10 +1009,14 @@ says where it works.
 | `⇧←`     | Old side of a split row (for comments) |
 | `⇧→`     | New side of a split row (for comments) |
 | `U`      | Next unviewed file |
+| `}`      | Next unresolved thread |
+| `{`      | Previous unresolved thread |
+| `J`      | Jump to the other end of moved code |
 | `d`      | Peek or jump to the definition of the word under the cursor |
 | `t`      | Switch between the file tree and the diff |
 | `z`      | Fold or unfold the file, thread or review |
 | `Z`      | Fold every file |
+| `O`      | Unfold every file |
 | `\`      | Show or hide the file tree |
 | `\|`     | Split or unified view |
 | `w`      | Wrap long lines |
@@ -962,9 +1025,15 @@ says where it works.
 | `F`      | Show the whole file |
 | `E`      | Show more context |
 | `S`      | Expand the enclosing function or block |
+| `G`      | Show only changes since your last review |
+| `P`      | Choose commits to view |
 | `v`      | Mark the file viewed (syncs with GitHub) |
 | `m`      | Mark the change reviewed |
 | `s`      | Select lines |
+| `g`      | Suggest a change (opens $EDITOR) |
+| `a`      | Commit the suggestion (with a batch, the batch's) |
+| `b`      | Add the suggestion to a batch to commit, or take it out |
+| `C`      | Comment on the whole file |
 | `x`      | Resolve or unresolve the thread |
 | `ctrl-s` | Submit your review |
 
@@ -976,6 +1045,8 @@ says where it works.
 | `[`  | Previous section |
 | `←`  | Fold the folder (on a file, go to its folder) |
 | `→`  | Unfold the folder |
+| `<`  | Narrow the file tree |
+| `>`  | Widen the file tree |
 
 ## Configuration
 

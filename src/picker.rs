@@ -480,7 +480,7 @@ impl State {
         order.extend((Action::ALL.iter()).filter(|a| {
             contexts.contains(&a.context())
                 && !a.moves()
-                && crate::nav::availability_in(&doables, **a).is_ok()
+                && self.availability_in(&doables, **a).is_ok()
         }));
         let mut actions: Vec<(usize, Action)> = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -513,7 +513,7 @@ impl State {
                 Some(why) => format!("{} ({why})", a.description()),
                 None => a.description().to_owned(),
             };
-            let row = item(label, self.key_here(a).unwrap_or_default());
+            let row = item(label, self.row_key(a).unwrap_or_default());
             (row, Some(Choice::Action(a)))
         };
         out.extend(close.into_iter().map(action));

@@ -876,7 +876,7 @@ fn doables(state: &State, out: &mut Vec<Doable>) {
         "New",
         Action::NewRelease,
         "New release",
-        "",
+        "new release",
         refused(state, repo),
     ));
 }

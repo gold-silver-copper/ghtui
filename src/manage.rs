@@ -406,7 +406,13 @@ pub fn doables(state: &State, out: &mut Vec<Doable>) {
         crate::nav::row("Change", action, label, "", plan(state, action).err())
     };
     if discussions_repo(state).is_some() {
-        out.push(row(Action::NewDiscussion, "Start a new discussion"));
+        out.push(crate::nav::row(
+            "Change",
+            Action::NewDiscussion,
+            "Start a new discussion",
+            "new discussion",
+            plan(state, Action::NewDiscussion).err(),
+        ));
     }
     let Some(about) = here(state) else { return };
     let locked = match &about {

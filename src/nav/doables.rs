@@ -2,7 +2,8 @@
 //! the status bar.
 
 use super::*;
-use crate::route::{code, issues, pulls, runs, search};
+use crate::api::browse::DiscussionsOf;
+use crate::route::{code, discussions, gists, issues, pulls, releases, runs, search};
 use std::borrow::Cow;
 
 /// Something you can do here.
@@ -68,7 +69,7 @@ pub(super) const DIFF_DOABLES: &[(&str, &[(Action, &str)])] = {
                 (A::SearchWord, ""),
                 (A::WordNext, ""),
                 (A::WordPrev, ""),
-                (A::PeekDefinition, "def"),
+                (A::PeekDefinition, ""),
                 (A::FindFile, ""),
                 (A::SwitchPane, ""),
                 (A::Fold, ""),
@@ -273,7 +274,7 @@ impl State {
             }
         }
         if let Route::Code(code::Commit { pr: Some(_), .. }) = route {
-            out.push(here(Action::NextCommit, "Next commit", "next commit"));
+            out.push(here(Action::NextCommit, "Next commit", "commit"));
             out.push(here(Action::PrevCommit, "Previous commit", ""));
         }
         if file {
@@ -356,7 +357,19 @@ impl State {
     /// lists decides, so which-key, the palette and the menu agree; moving
     /// and going places work everywhere.
     pub fn availability(&self, action: Action) -> Result<(), String> {
-        availability_in(&self.doables(), action)
+        self.availability_in(&self.doables(), action)
+    }
+
+    /// [`State::availability`], with the screen's [`State::doables`] already
+    /// built: the palette asks for every action at once.
+    pub fn availability_in(&self, doables: &[Doable], action: Action) -> Result<(), String> {
+        if action == Action::New {
+            return match self.new_target() {
+                Some(target) => availability_in(doables, target),
+                None => Err("not here".to_owned()),
+            };
+        }
+        availability_in(doables, action)
     }
 
     /// The status bar as it is now: what's drawn, and what a click hits.
@@ -447,13 +460,14 @@ impl State {
             self.first_key(Action::Menu),
             "menu".into(),
         );
-        let focused = self.focus_hints();
         // The file tree's keys are all its own.
         let tree = self.contexts().first() == Some(&crate::keymap::Context::Tree);
-        let usual = ((!tree).then(|| self.doables()).into_iter().flatten())
+        let doables = if tree { Vec::new() } else { self.doables() };
+        let focused = self.focus_hints(&doables);
+        let usual = (doables.iter())
             .filter(|d| d.unavailable.is_none() && !d.short.is_empty())
             .filter(|d| !focused.iter().any(|(a, _)| *a == d.action))
-            .map(|d| (d.action, d.short.into()));
+            .map(|d| (d.action, Cow::Borrowed(d.short)));
         let hints = focused
             .iter()
             .cloned()
@@ -465,9 +479,12 @@ impl State {
                     Action::NextTab => pair(Action::NextTab, Action::PrevTab),
                     Action::NextHunk => pair(Action::NextHunk, Action::PrevHunk),
                     Action::NextFile => pair(Action::NextFile, Action::PrevFile),
+                    Action::NextThread => pair(Action::NextThread, Action::PrevThread),
+                    Action::NextCommit => pair(Action::NextCommit, Action::PrevCommit),
+                    Action::TreeNarrower => pair(Action::TreeNarrower, Action::TreeWider),
                     Action::NextSection => pair(Action::NextSection, Action::PrevSection),
                     Action::SearchNext => pair(Action::SearchNext, Action::SearchPrev),
-                    action => self.key_here(action),
+                    action => self.row_key(action),
                 };
                 Some((Some(action), key?, what))
             })
@@ -475,15 +492,41 @@ impl State {
         std::iter::once(menu).chain(hints).collect()
     }
 
-    /// Verbs for what's under the diff's cursor (a thread, a draft), active
-    /// view toggles, and a review in progress, most useful first.
-    pub(super) fn focus_hints(&self) -> Vec<(Action, Cow<'static, str>)> {
-        let Screen::Diff(screen) = self.screen() else { return Vec::new() };
+    /// Verbs for what's under the cursor (a comment on a page; a thread,
+    /// draft, moved block or code line in the diff), active view toggles,
+    /// and a review in progress, most useful first.
+    pub(super) fn focus_hints(&self, doables: &[Doable]) -> Vec<(Action, Cow<'static, str>)> {
+        let hint = |action, what: &'static str| (action, Cow::Borrowed(what));
+        let available = |action| {
+            doables
+                .iter()
+                .any(|d| d.action == action && d.unavailable.is_none())
+        };
+        let screen = match self.screen() {
+            Screen::Page(p) => {
+                // A selected comment on a thread leads with comment verbs.
+                if matches!(p.selected_link(), Some(Link::Quote { .. })) {
+                    return [
+                        (Action::Comment, "reply"),
+                        (Action::QuoteReply, "quote"),
+                        (Action::EditComment, "edit"),
+                        (Action::React, "react"),
+                        (Action::HideComment, "hide"),
+                        (Action::DeleteComment, "delete"),
+                    ]
+                    .into_iter()
+                    .filter(|(a, _)| available(*a))
+                    .map(|(a, w)| hint(a, w))
+                    .collect();
+                }
+                return Vec::new();
+            }
+            Screen::Diff(screen) => screen,
+        };
         let Some(diff) = self.diffs.get(&screen.of) else { return Vec::new() };
         let prefs = screen.prefs;
         // How the view is shown is a key away, and says which way it'd go.
         let toggles = (prefs.toggles(diff.doc.opts().split)).map(|(a, what)| (a, what.into()));
-        let hint = |action, what: &'static str| (action, what.into());
         // The file tree has its own keys, plus the view's and the tabs'.
         if screen.focus == Pane::Tree && prefs.tree_visible {
             let own = [
@@ -493,6 +536,7 @@ impl State {
             let rest = [
                 hint(Action::ToggleViewed, "viewed"),
                 hint(Action::Fold, "fold"),
+                hint(Action::TreeNarrower, "resize"),
                 hint(Action::NextTab, "tabs"),
             ];
             return own.into_iter().chain(toggles).chain(rest).collect();
@@ -504,20 +548,44 @@ impl State {
             .and_then(|i| diff.doc.annotations().get(i as usize));
         match here {
             Some(a) if a.is_draft() => {
-                out.push((Action::Open, "edit".into()));
-                out.push((Action::Delete, "delete".into()));
+                out.push(hint(Action::Open, "edit"));
+                out.push(hint(Action::Delete, "delete"));
             }
             Some(a) => {
                 if a.can_reply {
-                    out.push((Action::Comment, "reply".into()));
+                    out.push(hint(Action::Comment, "reply"));
                 }
                 if a.resolved && a.can_unresolve {
-                    out.push((Action::ResolveThread, "unresolve".into()));
+                    out.push(hint(Action::ResolveThread, "unresolve"));
                 } else if !a.resolved && a.can_resolve {
-                    out.push((Action::ResolveThread, "resolve".into()));
+                    out.push(hint(Action::ResolveThread, "resolve"));
+                }
+                for (a, w) in [
+                    (Action::CommitSuggestion, "commit"),
+                    (Action::BatchSuggestion, "batch"),
+                ] {
+                    if available(a) {
+                        out.push(hint(a, w));
+                    }
                 }
             }
-            None => {}
+            None => {
+                if diff.doc.move_at(screen.cursor, screen.half).is_some() {
+                    out.push(hint(Action::JumpMove, "jump move"));
+                }
+                if matches!(
+                    diff.doc.row(screen.cursor),
+                    Some(Row::Line(_) | Row::Split { .. })
+                ) {
+                    out.push(hint(Action::PeekDefinition, "def"));
+                    if !diff.doc.scope_at(screen.cursor).is_empty() {
+                        out.push(hint(Action::ExpandScope, "scope"));
+                    }
+                    if screen.of.pr().is_some() {
+                        out.push(hint(Action::Suggest, "suggest"));
+                    }
+                }
+            }
         }
         // A removed line beside an added one: the other is a key away.
         if let Some(Row::Split {
@@ -527,8 +595,8 @@ impl State {
             && left != right
         {
             match diff.doc.half_at(screen.cursor, screen.half) {
-                Some(Side::Left) => out.push((Action::NewSide, "new side".into())),
-                Some(Side::Right) => out.push((Action::OldSide, "old side".into())),
+                Some(Side::Left) => out.push(hint(Action::NewSide, "new side")),
+                Some(Side::Right) => out.push(hint(Action::OldSide, "old side")),
                 None => {}
             }
         }
@@ -539,6 +607,14 @@ impl State {
                 format!("submit ({pending} pending)").into(),
             ));
         }
+        if diff
+            .doc
+            .annotations()
+            .iter()
+            .any(|a| !a.is_draft() && !a.resolved)
+        {
+            out.push(hint(Action::NextThread, "thread"));
+        }
         out.extend(toggles);
         if prefs.tree_visible {
             out.push(hint(Action::SwitchPane, "tree"));
@@ -546,10 +622,54 @@ impl State {
         out
     }
 
+    /// What [`Action::New`] creates on this page, if anything.
+    pub fn new_target(&self) -> Option<Action> {
+        match self.route()? {
+            Route::Issues(
+                issues::Issues { .. }
+                | issues::Issue { .. }
+                | issues::Milestones { .. }
+                | issues::Milestone { .. },
+            )
+            | Route::Code(_) => Some(Action::NewIssue),
+            Route::Pulls(pulls::Pulls { .. } | pulls::Pr { .. } | pulls::Queue { .. }) => {
+                Some(Action::NewPr)
+            }
+            Route::Releases(releases::Releases(_) | releases::Release { .. }) => {
+                Some(Action::NewRelease)
+            }
+            Route::Discussions(
+                discussions::Discussions {
+                    of: DiscussionsOf::Repo(_),
+                    ..
+                }
+                | discussions::Discussion {
+                    of: DiscussionsOf::Repo(_),
+                    ..
+                },
+            ) => Some(Action::NewDiscussion),
+            Route::Gists(gists::Gists(_) | gists::Gist { .. }) => Some(Action::NewGist),
+            Route::Runs(
+                runs::Workflow { .. } | runs::WorkflowRun { .. } | runs::Dispatch { .. },
+            ) => Some(Action::RunWorkflow),
+            _ => None,
+        }
+    }
+
     /// The first key that runs `action` on this screen, if any.
     pub fn key_here(&self, action: Action) -> Option<String> {
         let key = self.keymap.keys_in(action, self.contexts()).next()?;
         Some(crate::keymap::pretty(key))
+    }
+
+    /// The key shown for `action` on this screen, including [`Action::New`]
+    /// when `action` is what it creates on this page.
+    pub(crate) fn row_key(&self, action: Action) -> Option<String> {
+        self.key_here(action).or_else(|| {
+            (self.new_target() == Some(action))
+                .then(|| self.key_here(Action::New))
+                .flatten()
+        })
     }
 }
 

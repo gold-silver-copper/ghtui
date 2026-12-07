@@ -1156,6 +1156,8 @@ fn offers(state: &State, out: &mut Vec<crate::nav::Doable>) {
             Action::Rerun => "re-run",
             Action::MarkRead => "read",
             Action::MarkDone => "done",
+            Action::MarkAllRead => "all read",
+            Action::MarkAllDone => "all done",
             _ => "",
         };
         let why = plan_here(state, &subject, action).err();

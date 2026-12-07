@@ -29,7 +29,7 @@ fn merging_asks_first_and_ends_up_as_github_has_it() {
     assert!(
         c.facts
             .iter()
-            .any(|(f, _)| f == "Its branch is 2 commits behind main (:update branch updates it)"),
+            .any(|(f, _)| f == "Its branch is 2 commits behind main (U updates it)"),
         "{:?}",
         c.facts
     );
@@ -178,7 +178,7 @@ fn what_github_forbids_is_refused() {
         d.may.enable_auto_merge = false;
     });
     press(&mut s, "M");
-    says(&s, ":update branch updates it");
+    says(&s, "U updates it");
     // Behind, with auto-merge allowed: it merges once updated.
     let mut s = pr_with(|d| {
         d.merge_state = MergeState::Behind;
@@ -194,9 +194,7 @@ fn what_github_forbids_is_refused() {
         c.choices
     );
     assert!(
-        c.facts
-            .iter()
-            .any(|(f, _)| f.contains(":update branch updates it")),
+        c.facts.iter().any(|(f, _)| f.contains("U updates it")),
         "{:?}",
         c.facts
     );
@@ -423,7 +421,9 @@ fn notifications_are_marked_read_and_done() {
     // Elsewhere, there's no notification to mark.
     let mut s = with_repo();
     press(&mut s, "m");
-    says(&s, "works on lists");
+    says(&s, "does nothing here");
+    act(&mut s, Action::MarkRead);
+    says(&s, "notification in your inbox");
 }
 
 /// `,N` marks everything the inbox shows read, and `,D` done: asked

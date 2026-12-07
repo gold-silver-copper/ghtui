@@ -348,6 +348,10 @@ pub fn apply(state: &mut State, action: Action) -> Cmds {
         Action::Refresh => return state.load_visible(true),
         Action::Copy => return nav::copy_link(state),
         Action::OpenInBrowser => return state.go(Target::External(state.here_url()).into()),
+        Action::New if diff.is_none() => match state.new_target() {
+            Some(target) => return apply(state, target),
+            None => state.info("Nothing to create on this page"),
+        },
         _ if diff.is_some() => return diff_action(state, action),
         _ => return nav::page_action(state, action),
     }
