@@ -485,6 +485,28 @@ impl Repo {
         let repo = self.clone();
         BlobReader::spawn(move || repo.cmd())
     }
+
+    /// Paths in `commit` containing whole word `word`. Always empty on a
+    /// partial clone so it never triggers lazy blob fetches.
+    pub async fn grep_files(&self, commit: &str, word: &str) -> Result<Vec<String>, GitError> {
+        if self.partial || word.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut cmd = self.cmd_here();
+        cmd.args(["grep", "-l", "-w", "-F", "-e", word, commit]);
+        let output = cmd.output().await?;
+        // git grep exits 1 when no files match.
+        if output.status.code() == Some(1) {
+            return Ok(Vec::new());
+        }
+        let out = stdout(&output, "grep")?;
+        let prefix = format!("{commit}:");
+        Ok(out
+            .lines()
+            .filter_map(|l| l.strip_prefix(&prefix))
+            .map(str::to_owned)
+            .collect())
+    }
 }
 
 /// A clone being made: removed when dropped, unless it was moved into

@@ -227,6 +227,7 @@ actions! {
     NextThread        "next_thread"       []                       Diff   "Next unresolved thread";
     PrevThread        "prev_thread"       []                       Diff   "Previous unresolved thread";
     JumpMove          "jump_move"         []                       Diff   "Jump to the other end of moved code";
+    PeekDefinition    "peek_definition"   ["d"]                    Diff   "Peek or jump to the definition of the word under the cursor";
     SwitchPane        "switch_pane"       ["t"]                    Diff   "Switch between the file tree and the diff";
     Fold              "fold"              ["<Left>"]               Tree   "Fold the folder (on a file, go to its folder)";
     Unfold            "unfold"            ["<Right>"]              Tree   "Unfold the folder";

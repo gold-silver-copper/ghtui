@@ -308,6 +308,7 @@ pub fn view(state: &State, frame: &mut Frame, now: u64) {
                 buf,
             );
         }
+        Some(Overlay::Peek(peek)) => crate::peek::render(ctx, peek, area, buf),
         None | Some(Overlay::Hints(_)) => {}
     }
 }

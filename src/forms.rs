@@ -427,7 +427,8 @@ impl Overlay {
             | Overlay::Search(_)
             | Overlay::Hints(_)
             | Overlay::Menu(_)
-            | Overlay::Picker(_) => None,
+            | Overlay::Picker(_)
+            | Overlay::Peek(_) => None,
         }
     }
 }

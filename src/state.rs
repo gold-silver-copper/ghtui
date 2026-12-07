@@ -412,6 +412,8 @@ pub enum Overlay {
     Submit(Box<SubmitDialog>),
     /// Asking before a write: a form's, or an action's change.
     Ask(Box<crate::forms::Ask>),
+    /// Peeking at a symbol's definition from the diff.
+    Peek(Box<crate::peek::Peek>),
 }
 
 pub struct State {

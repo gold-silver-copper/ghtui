@@ -1468,6 +1468,36 @@ impl Doc {
         Some(Pos { file, row })
     }
 
+    /// Ensures `line` of `file` is visible (unfolding the file and opening
+    /// a small context window if it lies inside a gap) and returns its row.
+    pub fn reveal_line(&mut self, file: usize, line: LinePos) -> Option<Pos> {
+        let f = self.files.get_mut(file)?;
+        let mut changed = f.collapsed();
+        if changed {
+            f.open = Some(true);
+        }
+        if let Some(a) = f.alignment()
+            && let Some(entry) = a.lines.iter().position(|l| l.on(line.side) == Some(line))
+        {
+            let e = idx(entry);
+            let len = idx(a.lines.len());
+            let hidden = f
+                .rows
+                .iter()
+                .any(|r| matches!(*r, Row::Gap { start, end } if e >= start && e < end));
+            if hidden {
+                let start = e.saturating_sub(CONTEXT);
+                let end = e.saturating_add(CONTEXT + 1).min(len);
+                f.windows.push(start..end);
+                changed = true;
+            }
+        }
+        if changed {
+            self.rebuild(file);
+        }
+        self.line_row(file, line)
+    }
+
     /// The first and last lines that rows `a` to `b` (either way round)
     /// show, on `half` of split rows.
     pub fn line_range(&self, a: Pos, b: Pos, half: Side) -> Option<(LinePos, LinePos)> {

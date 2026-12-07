@@ -215,6 +215,7 @@ pub(super) fn on_key(state: &mut State, key: KeyEvent) -> Cmds {
         Some(Overlay::Compose(_)) => return crate::compose::on_key(state, key),
         Some(Overlay::Submit(_)) => return on_submit_key(state, key),
         Some(Overlay::Ask(_)) => return crate::forms::on_ask_key(state, key),
+        Some(Overlay::Peek(_)) => return crate::peek::on_key(state, key),
         None => {}
     }
     // Any keypress dismisses the last notice; Esc on an error does only
@@ -313,6 +314,7 @@ pub fn apply(state: &mut State, action: Action) -> Cmds {
         }
         Action::Search => return state.open_search(false),
         Action::SearchWord => return nav::search_word(state),
+        Action::PeekDefinition => return crate::peek::open(state),
         Action::OpenLink => return nav::open_link(state),
         Action::Notifications => {
             let inbox = Route::Search(search::Notifications {

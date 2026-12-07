@@ -64,6 +64,7 @@ mod keymap;
 mod manage;
 mod nav;
 mod notice;
+mod peek;
 mod picker;
 mod release;
 mod review;

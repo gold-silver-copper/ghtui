@@ -68,6 +68,7 @@ pub(super) const DIFF_DOABLES: &[(&str, &[(Action, &str)])] = {
                 (A::SearchWord, ""),
                 (A::WordNext, ""),
                 (A::WordPrev, ""),
+                (A::PeekDefinition, "def"),
                 (A::FindFile, ""),
                 (A::SwitchPane, ""),
                 (A::Fold, ""),

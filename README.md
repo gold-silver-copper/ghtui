@@ -950,6 +950,7 @@ says where it works.
 | `⇧←`     | Old side of a split row (for comments) |
 | `⇧→`     | New side of a split row (for comments) |
 | `U`      | Next unviewed file |
+| `d`      | Peek or jump to the definition of the word under the cursor |
 | `t`      | Switch between the file tree and the diff |
 | `z`      | Fold or unfold the file, thread or review |
 | `Z`      | Fold every file |
