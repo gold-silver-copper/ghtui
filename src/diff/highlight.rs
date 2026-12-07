@@ -52,6 +52,16 @@ pub enum Language {
     JavaScript,
     Python,
     Go,
+    C,
+    Cpp,
+    Java,
+    CSharp,
+    Ruby,
+    Html,
+    Css,
+    Zig,
+    Sql,
+    Swift,
     Json,
     Yaml,
     Toml,
@@ -70,6 +80,16 @@ impl Language {
             (_, Some("js" | "mjs" | "cjs" | "jsx")) => Language::JavaScript,
             (_, Some("py" | "pyi")) => Language::Python,
             (_, Some("go")) => Language::Go,
+            (_, Some("c" | "h")) => Language::C,
+            (_, Some("cc" | "cpp" | "cxx" | "c++" | "hh" | "hpp" | "hxx" | "h++")) => Language::Cpp,
+            (_, Some("java")) => Language::Java,
+            (_, Some("cs")) => Language::CSharp,
+            ("Gemfile" | "Rakefile", _) | (_, Some("rb" | "rake" | "gemspec")) => Language::Ruby,
+            (_, Some("html" | "htm")) => Language::Html,
+            (_, Some("css")) => Language::Css,
+            (_, Some("zig")) => Language::Zig,
+            (_, Some("sql")) => Language::Sql,
+            (_, Some("swift")) => Language::Swift,
             (_, Some("json")) => Language::Json,
             (_, Some("yml" | "yaml")) => Language::Yaml,
             ("Cargo.lock" | "uv.lock" | "poetry.lock", _) | (_, Some("toml")) => Language::Toml,
@@ -149,6 +169,17 @@ pub(crate) fn config(lang: Language) -> Option<&'static HighlightConfiguration> 
         ];
         Python: "lang-python", tree_sitter_python::LANGUAGE, [tree_sitter_python::HIGHLIGHTS_QUERY];
         Go: "lang-go", tree_sitter_go::LANGUAGE, [tree_sitter_go::HIGHLIGHTS_QUERY];
+        C: "lang-c", tree_sitter_c::LANGUAGE, [tree_sitter_c::HIGHLIGHT_QUERY];
+        Cpp: "lang-cpp", tree_sitter_cpp::LANGUAGE,
+            [tree_sitter_cpp::HIGHLIGHT_QUERY, tree_sitter_c::HIGHLIGHT_QUERY];
+        Java: "lang-java", tree_sitter_java::LANGUAGE, [tree_sitter_java::HIGHLIGHTS_QUERY];
+        CSharp: "lang-csharp", tree_sitter_c_sharp::LANGUAGE, [tree_sitter_c_sharp::HIGHLIGHTS_QUERY];
+        Ruby: "lang-ruby", tree_sitter_ruby::LANGUAGE, [tree_sitter_ruby::HIGHLIGHTS_QUERY];
+        Html: "lang-html", tree_sitter_html::LANGUAGE, [tree_sitter_html::HIGHLIGHTS_QUERY];
+        Css: "lang-css", tree_sitter_css::LANGUAGE, [tree_sitter_css::HIGHLIGHTS_QUERY];
+        Zig: "lang-zig", tree_sitter_zig::LANGUAGE, [tree_sitter_zig::HIGHLIGHTS_QUERY];
+        Sql: "lang-sql", tree_sitter_sequel::LANGUAGE, [tree_sitter_sequel::HIGHLIGHTS_QUERY];
+        Swift: "lang-swift", tree_sitter_swift::LANGUAGE, [tree_sitter_swift::HIGHLIGHTS_QUERY];
         Json: "lang-json", tree_sitter_json::LANGUAGE, [tree_sitter_json::HIGHLIGHTS_QUERY];
         Yaml: "lang-yaml", tree_sitter_yaml::LANGUAGE, [tree_sitter_yaml::HIGHLIGHTS_QUERY];
         Toml: "lang-toml", tree_sitter_toml_ng::LANGUAGE, [tree_sitter_toml_ng::HIGHLIGHTS_QUERY];
@@ -390,6 +421,16 @@ mod tests {
             Language::JavaScript,
             Language::Python,
             Language::Go,
+            Language::C,
+            Language::Cpp,
+            Language::Java,
+            Language::CSharp,
+            Language::Ruby,
+            Language::Html,
+            Language::Css,
+            Language::Zig,
+            Language::Sql,
+            Language::Swift,
             Language::Json,
             Language::Yaml,
             Language::Toml,
