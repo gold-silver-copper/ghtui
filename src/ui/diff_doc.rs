@@ -1334,6 +1334,74 @@ impl Doc {
         self.rebuild(pos.file);
     }
 
+    /// Reveals the enclosing named scope (function, impl, class, ...) around
+    /// `pos`. If the innermost scope is already completely visible, steps out
+    /// to the next enclosing parent scope. Returns the expanded scope's name.
+    pub fn expand_scope(&mut self, pos: Pos) -> Option<String> {
+        let row = self.row(pos)?;
+        let file = self.files.get_mut(pos.file)?;
+        if file.full {
+            return None;
+        }
+        let (text, a) = (file.text()?, file.alignment()?);
+        let entry = match row {
+            Row::Gap { start, end } => (end as usize)
+                .min(a.lines.len().saturating_sub(1))
+                .max(start as usize),
+            _ => file
+                .rows
+                .get(pos.row..)
+                .into_iter()
+                .flatten()
+                .find_map(|r| r.entries().next())
+                .or_else(|| {
+                    file.rows
+                        .get(..pos.row)
+                        .into_iter()
+                        .flatten()
+                        .rev()
+                        .find_map(|r| r.entries().next())
+                })? as usize,
+        };
+        let line = new_line_near(&a.lines, entry)?;
+        // Collect gaps currently hiding entries in this file.
+        let gaps: Vec<Range<u32>> = (file.rows.iter())
+            .filter_map(|r| match *r {
+                Row::Gap { start, end } => Some(start..end),
+                _ => None,
+            })
+            .collect();
+        // Innermost enclosing scope first; step outward if already fully shown.
+        let enclosing = text
+            .scopes()
+            .iter()
+            .filter(|s| s.lines.contains(&line))
+            .rev();
+        for scope in enclosing {
+            let (s_start, s_end) = (*scope.lines.start(), *scope.lines.end());
+            let mut entries = a
+                .lines
+                .iter()
+                .enumerate()
+                .filter_map(|(i, l)| l.right().map(|p| (i, p.line)))
+                .filter(|&(_, l)| l >= s_start && l <= s_end)
+                .map(|(i, _)| idx(i));
+            let Some(first) = entries.next() else { continue };
+            let last = entries.next_back().unwrap_or(first);
+            let range = first..last.saturating_add(1);
+            let has_hidden = gaps
+                .iter()
+                .any(|g| g.start < range.end && g.end > range.start);
+            if has_hidden {
+                let name = scope.name.clone();
+                file.windows.push(range);
+                self.rebuild(pos.file);
+                return Some(name);
+            }
+        }
+        None
+    }
+
     /// What the row at `pos` holds (on `half` of a split row).
     pub fn anchor(&self, pos: Pos, half: Side) -> Anchor {
         let pos = self.clamp(pos);
@@ -1420,6 +1488,38 @@ impl Doc {
         new_line_near(&a.lines, e as usize)
             .map(|n| text.scope(n))
             .unwrap_or_default()
+    }
+
+    /// The scope shown in the sticky bar when the viewport starts at `top`.
+    pub fn sticky_scope(&self, top: Pos) -> Vec<&str> {
+        let top = self.clamp(top);
+        if top.row == 0 {
+            return Vec::new();
+        }
+        let scope = self.scope_at(Pos {
+            row: top.row + 2,
+            ..top
+        });
+        if !scope.is_empty() {
+            return scope;
+        }
+        self.scope_at(Pos {
+            row: top.row + 1,
+            ..top
+        })
+    }
+
+    /// How many rows at the top of a viewport of `height` starting at `top`
+    /// are occupied by the sticky file header (and sticky scope bar).
+    pub fn sticky_rows(&self, top: Pos, height: u16) -> usize {
+        let top = self.clamp(top);
+        if top.row == 0 {
+            0
+        } else if height >= 4 && !self.sticky_scope(top).is_empty() {
+            2
+        } else {
+            1
+        }
     }
 
     /// Clamps a position to an existing row.
@@ -2501,6 +2601,57 @@ pub(crate) mod tests {
             // In whitespace-insensitive mode moves don't apply.
             doc.set_options(view(false, Whitespace::Ignore));
             assert!(!kinds(&doc.files[0]).contains('M'));
+        }
+
+        #[test]
+        fn expand_scope_reveals_fn_then_enclosing_impl() {
+            let mut old = String::from("struct S;\nimpl S {\n");
+            for i in 1..=12 {
+                old.push_str(&format!("    fn before_{i}() {{}}\n"));
+            }
+            old.push_str("    fn target() {\n");
+            for i in 1..=12 {
+                old.push_str(&format!("        let x_{i} = {i};\n"));
+            }
+            old.push_str("        let change = 1;\n");
+            for i in 13..=24 {
+                old.push_str(&format!("        let x_{i} = {i};\n"));
+            }
+            old.push_str("    }\n}\n");
+            let new = old.replace("let change = 1;", "let change = 2;");
+            let mut doc = Doc::new(vec![changed("a.rs")], &HashSet::new(), DocInputs::default());
+            doc.set_diff(
+                0,
+                Arc::new(FileDiff::compute(
+                    "a.rs",
+                    Some(old.as_bytes()),
+                    Some(new.as_bytes()),
+                )),
+            );
+            let at = doc.next_hunk(Pos::default()).unwrap();
+            assert_eq!(doc.expand_scope(at).as_deref(), Some("fn target"));
+            // Entire fn target is now visible, so `fn target` header and closing `}` show.
+            let lines_shown = |d: &Doc| {
+                (0..d.files[0].rows().len())
+                    .map(|row| d.row_text(Pos { file: 0, row }))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            let after_fn = lines_shown(&doc);
+            assert!(after_fn.contains("fn target()"), "{after_fn}");
+            assert!(after_fn.contains("let x_1 = 1;"), "{after_fn}");
+            assert!(after_fn.contains("let x_24 = 24;"), "{after_fn}");
+            assert!(!after_fn.contains("fn before_1()"), "{after_fn}");
+
+            // Calling again steps out to the enclosing `impl S`.
+            let at = doc.next_hunk(Pos::default()).unwrap();
+            assert_eq!(doc.expand_scope(at).as_deref(), Some("impl S"));
+            let after_impl = lines_shown(&doc);
+            assert!(after_impl.contains("fn before_1()"), "{after_impl}");
+            // Sticky rows reports 2 when scrolled inside `fn target`.
+            let inside = doc.next_hunk(Pos::default()).unwrap();
+            assert_eq!(doc.sticky_rows(inside, 20), 2);
+            assert_eq!(doc.sticky_rows(Pos::default(), 20), 0);
         }
     }
 }

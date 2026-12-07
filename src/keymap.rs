@@ -242,6 +242,7 @@ actions! {
     BySyntax          "by_syntax"         ["y"]                    Diff   "Compare by syntax or by lines";
     FullFile          "full_file"         ["F"]                    Diff   "Show the whole file";
     ExpandContext     "expand_context"    ["E"]                    Diff   "Show more context";
+    ExpandScope       "expand_scope"      ["S"]                    Diff   "Expand the enclosing function or block";
     ToggleSinceReview "since_review"      []                       Diff   "Show only changes since your last review";
     PickCommits       "pick_commits"      []                       Diff   "Choose commits to view";
     ToggleViewed      "toggle_viewed"     ["v"]                    Diff   "Mark the file viewed (syncs with GitHub)";

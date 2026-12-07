@@ -114,6 +114,11 @@ impl TextDiff {
         scope::path(&self.scopes, line)
     }
 
+    /// Every named scope in the new side of the file, outermost first.
+    pub fn scopes(&self) -> &[Scope] {
+        &self.scopes
+    }
+
     fn side(&self, side: Side) -> (&Text, &[Vec<Span>]) {
         match side {
             Side::Left => (&self.old, &self.old_spans),

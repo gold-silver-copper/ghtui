@@ -88,6 +88,7 @@ pub(super) const DIFF_DOABLES: &[(&str, &[(Action, &str)])] = {
                 (A::IgnoreWhitespace, ""),
                 (A::BySyntax, ""),
                 (A::ExpandContext, ""),
+                (A::ExpandScope, ""),
                 (A::FullFile, ""),
                 (A::ToggleSinceReview, ""),
                 (A::PickCommits, ""),

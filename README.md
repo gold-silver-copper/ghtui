@@ -960,6 +960,7 @@ says where it works.
 | `y`      | Compare by syntax or by lines |
 | `F`      | Show the whole file |
 | `E`      | Show more context |
+| `S`      | Expand the enclosing function or block |
 | `v`      | Mark the file viewed (syncs with GitHub) |
 | `m`      | Mark the change reviewed |
 | `s`      | Select lines |

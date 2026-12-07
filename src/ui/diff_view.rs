@@ -85,16 +85,18 @@ impl Widget for DiffView<'_> {
         for (g, y) in rows.zip(area.top()..area.bottom()) {
             self.render_row(self.doc.to_pos(g), row(area, y), buf);
         }
-        // Sticky header: the file (and function) you're in stays named at
-        // the top.
+        // Sticky header: the file stays named at the top, with a dedicated
+        // second row for the enclosing scope when there is room.
         let top = self.doc.clamp(self.top);
         if top.row > 0 {
             let cursor = self.doc.clamp(self.cursor) == Pos { row: 0, ..top };
-            let scope = self.doc.scope_at(Pos {
-                row: top.row + 1,
-                ..top
-            });
-            self.header(top.file, cursor, &scope, row(area, area.y), buf);
+            let scope = self.doc.sticky_scope(top);
+            if !scope.is_empty() && area.height >= 4 {
+                self.header(top.file, cursor, &[], row(area, area.y), buf);
+                self.sticky_scope(top.file, &scope, row(area, area.y + 1), buf);
+            } else {
+                self.header(top.file, cursor, &scope, row(area, area.y), buf);
+            }
         }
     }
 }
@@ -324,6 +326,23 @@ impl DiffView<'_> {
             ));
         }
         render_split(inset(area, PAD_X, 0), buf, &left, &right, 2);
+    }
+
+    /// Second sticky row naming the enclosing scope while scrolled into a
+    /// file, full width so it doesn't compete with the file header.
+    fn sticky_scope(&self, file_index: usize, scope: &[&str], area: Rect, buf: &mut Buffer) {
+        let Some(file) = self.doc.files.get(file_index) else { return };
+        let theme = self.ctx.theme;
+        let bg = Bg::Container;
+        fill(buf, area, theme, bg);
+        let indent = sign_column(file);
+        let pad = Pad(indent);
+        let room = usize::from(area.width).saturating_sub(indent + 1);
+        Line::from(vec![
+            Span::styled(format!("{pad}"), theme.meta(bg)),
+            Span::styled(scope_label(scope, room), theme.body(bg)),
+        ])
+        .render(area, buf);
     }
 
     fn note(&self, file: &DocFile, note: Note, bg: Bg, area: Rect, buf: &mut Buffer) {
@@ -769,16 +788,22 @@ fn thread_card(file: &DocFile, area: Rect) -> Rect {
 /// draws them, top to bottom: where each starts, and where it leads.
 pub fn link_spots(doc: &Doc, top: Pos, area: Rect) -> Vec<((u16, u16), String)> {
     let mut out = Vec::new();
-    // The sticky header covers the first row once scrolled into a file.
-    let covered = (doc.clamp(top).row > 0).then_some(area.top());
+    // The sticky header (and scope row, if shown) cover the top rows once
+    // scrolled into a file.
+    let covered = area
+        .top()
+        .saturating_add(cols(doc.sticky_rows(top, area.height)));
     let rows = doc.to_global(top)..doc.total_rows();
     let mut seen = Vec::new();
     for (g, y) in rows.zip(area.top()..area.bottom()) {
+        if y < covered {
+            continue;
+        }
         let pos = doc.to_pos(g);
         let (Some(Row::Thread(t)), Some(file)) = (doc.row(pos), doc.files().get(pos.file)) else {
             continue;
         };
-        let Some(row) = file.thread_row(t).filter(|_| covered != Some(y)) else { continue };
+        let Some(row) = file.thread_row(t) else { continue };
         let mut x = thread_card(file, area).x.saturating_add(PAD_X);
         seen.clear();
         for seg in &row.line.segs {

@@ -379,7 +379,8 @@ fn render_diff(
     let mut top = doc.to_global(screen.top);
     let slot = composing.zip(anchor).map(|(c, anchor)| {
         let row = doc.to_global(anchor);
-        let first = row.saturating_sub(usize::from(anchor.row > 0));
+        let sticky = doc.sticky_rows(doc.to_pos(top), area.height).max(1);
+        let first = row.saturating_sub(if anchor.row > 0 { sticky } else { 0 });
         let rows = usize::from(c.rows());
         top = scroll_to(first, row.saturating_add(1), rows, top, area.height);
         Slot {
