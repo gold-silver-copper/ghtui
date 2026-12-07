@@ -1045,6 +1045,24 @@ impl Doc {
         Some((*mv, *from))
     }
 
+    /// How alignment entry `e` of `file` sits inside a move: `None` if not
+    /// moved, `Some(None)` if verbatim moved, `Some(Some(spans))` if edited
+    /// inside a moved-with-edits block (with intra-line changed byte ranges).
+    pub fn move_edit(&self, file: usize, e: u32) -> Option<Option<&[(u32, u32)]>> {
+        let (mv, from) = self.move_at_entry(file, e)?;
+        let m = self.moves.get(mv as usize)?;
+        let (edits, intraline) = if from {
+            (&m.from_edits, &m.from_intraline)
+        } else {
+            (&m.to_edits, &m.to_intraline)
+        };
+        if edits.contains(&e) {
+            Some(Some(intraline.get(&e).map_or(&[], Vec::as_slice)))
+        } else {
+            Some(None)
+        }
+    }
+
     /// The move under the cursor (on `half` of a split row): on a "moved"
     /// row or inside a moved block.
     pub fn move_at(&self, pos: Pos, half: Side) -> Option<(u32, bool)> {

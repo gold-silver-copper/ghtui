@@ -409,7 +409,7 @@ impl DiffView<'_> {
         .render(inner, buf);
     }
 
-    /// "moved from path:line" / "moved to path:line".
+    /// "moved from path:line" / "moved with edits to path:line (2 lines changed)".
     fn move_label(&self, mv: u32, from: bool) -> String {
         let Some(m) = self.doc.moves.get(mv as usize) else { return String::new() };
         let (file, entries) = if from { &m.to } else { &m.from };
@@ -419,9 +419,20 @@ impl DiffView<'_> {
             Some(if from { l.right() } else { l.left() }?.line)
         });
         let way = if from { "to" } else { "from" };
-        match line {
-            Some(n) => format!("moved {way} {}:{n}", f.meta.path()),
-            None => format!("moved {way} {}", f.meta.path()),
+        let kind = if m.is_edited() {
+            "moved with edits"
+        } else {
+            "moved"
+        };
+        let place = match line {
+            Some(n) => format!("{kind} {way} {}:{n}", f.meta.path()),
+            None => format!("{kind} {way} {}", f.meta.path()),
+        };
+        if m.is_edited() {
+            let n = m.edited_lines() as u64;
+            format!("{place} ({n} {} changed)", text::noun(n, "line"))
+        } else {
+            place
         }
     }
 
@@ -504,11 +515,12 @@ impl DiffView<'_> {
         };
         let (Some(text), Some(a)) = (file.text(), file.alignment()) else { return };
         let line = entry.and_then(|e| Some((e, a.lines.get(e as usize)?)));
-        let moved = line.is_some_and(|(e, _)| self.doc.move_at_entry(pos.file, e).is_some());
+        let move_edit = line.and_then(|(e, _)| self.doc.move_edit(pos.file, e));
+        let verbatim_moved = matches!(move_edit, Some(None));
         let diff_bg = match line {
-            Some(_) if moved => DiffBg::Moved,
+            Some(_) if verbatim_moved => DiffBg::Moved,
             // Nothing in it is new or gone: the sign says it's in the diff.
-            Some((e, _)) if a.kept.contains(&e) => DiffBg::Context,
+            Some((e, _)) if move_edit.is_none() && a.kept.contains(&e) => DiffBg::Context,
             Some((_, l)) => diff_bg(l),
             None => DiffBg::Context,
         };
@@ -534,10 +546,12 @@ impl DiffView<'_> {
             ));
         }
         spans.push(Span::styled("  ", theme.body(bg)));
-        // No emphasis on moved lines: the whole block is the change.
-        let emphasis = match a.intraline.get(&e) {
-            Some(ranges) if !moved => ranges.as_slice(),
-            _ => &[],
+        // No emphasis on verbatim moved lines; edited lines inside a move
+        // show the intra-line diff against their moved counterpart.
+        let emphasis: &[(u32, u32)] = match move_edit {
+            Some(Some(ranges)) => ranges,
+            Some(None) => &[],
+            None => a.intraline.get(&e).map_or(&[][..], Vec::as_slice),
         };
         let (sign, sign_fg) = match line {
             DiffLine::Context { .. } => (" ", Fg::OnSurfaceVariant),
