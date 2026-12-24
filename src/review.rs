@@ -230,7 +230,8 @@ impl SubmitOutcome {
 }
 
 pub fn suggestion_body(suggested: &str) -> String {
-    format!("```suggestion\n{}\n```", suggested.trim_end_matches('\n'))
+    let end = if suggested.is_empty() || suggested.ends_with('\n') { "" } else { "\n" };
+    format!("```suggestion\n{suggested}{end}```")
 }
 
 /// Where a new comment goes, from the cursor or a visual selection (on
@@ -524,7 +525,7 @@ pub(crate) fn on_edited(
             if suggested == original {
                 return state.just_say("No change suggested");
             }
-            let body = suggestion_body(&suggested.join("\n"));
+            let body = suggestion_body(&text);
             let target = Target::Review(Comment::Line { path, start, end });
             let mut compose = Compose::new(theme, target, &body);
             compose.preview = Some(Preview {
