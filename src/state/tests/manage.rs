@@ -638,15 +638,19 @@ fn repeated_sub_issue_move_before_refresh_does_not_move_another_child() {
         Change::Manage(Manage::MoveSubIssue { child, .. }) if *child == at(2)
     ));
     let second = press(&mut s, "<A-Down>");
-    let moved_other = !second.is_empty()
-        && matches!(
-            fixtures::sent_change(&second).0,
-            Change::Manage(Manage::MoveSubIssue { child, .. }) if *child != at(2)
-        );
-    assert!(
-        !moved_other,
-        "second alt-down moved a different sub-issue: {second:?}"
+    assert_eq!(
+        fixtures::sent_change(&second).0,
+        fixtures::sent_change(&first).0
     );
+    answer(&mut s, &first, Ok(()));
+    issue_shows(&mut s, |d| {
+        d.sub_issues = vec![linked(3, "Second"), linked(2, "First"), linked(4, "Third")].into();
+    });
+    let next = press(&mut s, "<A-Down>");
+    assert!(matches!(
+        fixtures::sent_change(&next).0,
+        Change::Manage(Manage::MoveSubIssue { child, sibling, .. }) if *child == at(2) && *sibling == at(4)
+    ));
 }
 
 #[test]

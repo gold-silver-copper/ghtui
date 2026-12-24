@@ -1047,13 +1047,6 @@ fn move_sub_issue(
             "It's the last already"
         });
     };
-    if let Some(Overlay::Picker(p)) = &mut state.overlay {
-        p.selected = if up {
-            p.selected.saturating_sub(1)
-        } else {
-            p.selected + 1
-        };
-    }
     let change = Change::Manage(Manage::MoveSubIssue {
         parent: id.clone(),
         child,
