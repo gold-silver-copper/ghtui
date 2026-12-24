@@ -189,6 +189,7 @@ fn a_comment_open_while_the_head_moves_is_not_placed_on_the_new_head() {
     assert_eq!(overlay!(s, Compose).text(), "nit");
     press(&mut s, "<C-s>");
     let pending = &s.diffs[&DiffOf::Pr(pr)].inputs().review.pending;
+    assert_eq!(pending, &[fixtures::draft(1, 3, "nit")]);
     assert!(
         !pending.iter().any(|d| d.line.is_some() && d.commit == made),
         "the old line was taken for the new head's: {pending:?}"

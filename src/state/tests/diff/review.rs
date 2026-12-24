@@ -576,6 +576,7 @@ fn unchanged_lines_ending_in_a_blank_do_not_start_a_suggestion() {
         line,
     };
     let purpose = EditPurpose::Suggest {
+        head: crate::git::Oid::parse(&"e".repeat(40)).unwrap(),
         path: "src/point.rs".into(),
         start: right(14),
         end: right(15),
@@ -761,4 +762,29 @@ fn a_current_draft_is_not_called_older_while_an_earlier_commit_shows() {
     show_range(&mut s, &pr, Some("aaaaaaa"), &"a".repeat(40));
     let ann = &s.diffs[&DiffOf::Pr(pr)].doc.annotations()[0];
     assert_eq!(ann.comments[0].author, "You");
+}
+
+#[test]
+fn confirming_a_draft_uses_the_head_shown_when_editing_began() {
+    let mut draft = fixtures::draft(1, 14, "nit");
+    draft.commit = "a".repeat(40);
+    let (mut s, pr) = on_draft(vec![draft], 1);
+    press(&mut s, "<Enter>!");
+    show_range(&mut s, &pr, None, &"f".repeat(40));
+    press(&mut s, "<C-s>");
+    let pending = &s.diffs[&DiffOf::Pr(pr)].inputs().review.pending;
+    assert_eq!(pending, &[fixtures::draft(1, 14, "nit!")]);
+}
+
+#[test]
+fn an_open_suggestion_editor_keeps_the_head_its_lines_came_from() {
+    let (mut s, pr) = diff_state(120);
+    to_line(&mut s, "origin");
+    let cmds = act(&mut s, Action::Suggest);
+    let Some(Cmd::Edit { purpose, .. }) = cmds.into_iter().next() else { panic!() };
+    show_range(&mut s, &pr, None, &"f".repeat(40));
+    update(&mut s, Msg::Edited(purpose, Ok("edited\n".into())));
+    press(&mut s, "<C-s>");
+    let pending = &s.diffs[&DiffOf::Pr(pr)].inputs().review.pending;
+    assert_eq!(pending, &[fixtures::draft(1, 14, "```suggestion\nedited\n```")]);
 }

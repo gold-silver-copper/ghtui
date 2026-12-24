@@ -193,6 +193,7 @@ pub enum EditPurpose {
     Compose,
     /// A suggested change for these new-side lines.
     Suggest {
+        head: crate::git::Oid,
         path: String,
         start: LinePos,
         end: LinePos,
@@ -521,8 +522,10 @@ pub(crate) fn on_edited(
             if let Some(Overlay::Compose(compose)) = &mut state.overlay {
                 let target = compose.target.clone();
                 let preview = compose.preview.clone();
+                let head = compose.review_head.take();
                 **compose = Compose::new(theme, target, &text);
                 compose.preview = preview;
+                compose.review_head = head;
             }
         }
         EditPurpose::Summary => {
@@ -531,6 +534,7 @@ pub(crate) fn on_edited(
             }
         }
         EditPurpose::Suggest {
+            head,
             path,
             start,
             end,
@@ -543,6 +547,7 @@ pub(crate) fn on_edited(
             let body = suggestion_body(&text);
             let target = Target::Review(Comment::Line { path, start, end });
             let mut compose = Compose::new(theme, target, &body);
+            compose.review_head = Some(head);
             compose.preview = Some(Preview {
                 start_line: start.line,
                 original,
@@ -718,9 +723,11 @@ pub(crate) fn review_action(state: &mut State, action: Action) -> Cmds {
             let original: Vec<String> = (start.line..=end.line)
                 .map(|line| text.line(LinePos { line, ..start }).to_owned())
                 .collect();
+            let Some(head) = diff.head() else { return Cmds::new() };
             Cmd::Edit {
                 text: original.join("\n") + "\n",
                 purpose: EditPurpose::Suggest {
+                    head,
                     path,
                     start,
                     end,
@@ -977,9 +984,28 @@ pub(crate) fn apply_commit_choice(
     .into()
 }
 
+/// Only a line shown on the whole PR can be confirmed by editing its draft.
+pub(crate) fn picked_head(state: &State, comment: &Comment) -> Option<crate::git::Oid> {
+    let diff = state.diff()?;
+    if diff.range().is_some() {
+        return None;
+    }
+    if let Comment::Draft { id } = comment
+        && draft_here(state)?.1 != *id
+    {
+        return None;
+    }
+    diff.head()
+}
+
 /// `ctrl-s` in the composer on a review's comment: drafts join the
 /// pending review (and are saved); replies post right away.
-pub(crate) fn save(state: &mut State, comment: Comment, body: String) -> Cmds {
+pub(crate) fn save(
+    state: &mut State,
+    comment: Comment,
+    body: String,
+    head: Option<crate::git::Oid>,
+) -> Cmds {
     let Some((screen, diff)) = state.diff_parts() else { return Cmds::new() };
     let Some(pr) = screen.of.pr().cloned() else { return Cmds::new() };
     match comment {
@@ -992,7 +1018,6 @@ pub(crate) fn save(state: &mut State, comment: Comment, body: String) -> Cmds {
             crate::act::send(reply, crate::act::By::Reply(pr)).into()
         }
         Comment::Draft { id } => {
-            let head = diff.pr_head().filter(|_| diff.range().is_none()).cloned();
             let save = diff.edit_review(&pr, |i| {
                 if let Some(d) = i.review.pending.iter_mut().find(|d| d.id == id) {
                     if let Some(head) = head
@@ -1008,7 +1033,7 @@ pub(crate) fn save(state: &mut State, comment: Comment, body: String) -> Cmds {
             save
         }
         target @ (Comment::Line { .. } | Comment::File { .. }) => {
-            let Some(head) = diff.head() else { return Cmds::new() };
+            let Some(head) = head else { return Cmds::new() };
             let id = diff.inputs().review.next_draft_id();
             let Some(draft) = draft(&target, &body, id, &head) else { return Cmds::new() };
             let save = diff.edit_review(&pr, |i| i.review.pending.push(draft));

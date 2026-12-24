@@ -73,6 +73,8 @@ pub struct Compose {
     pub target: Target,
     pub input: TextArea<'static>,
     pub preview: Option<Preview>,
+    /// Where the review lines were picked, even if the diff reloads.
+    pub review_head: Option<crate::git::Oid>,
     pub sent: Sent,
     /// The key (esc or ctrl-c) pressed once with text in the editor: only
     /// that key, pressed again, throws the text away.
@@ -93,6 +95,7 @@ impl Compose {
             target,
             input,
             preview: None,
+            review_head: None,
             sent: Sent::default(),
             discard_armed: None,
             completing: crate::typing::Completing::default(),
@@ -204,7 +207,7 @@ pub(crate) fn save(state: &mut State) -> Cmds {
         // A form says itself what it lacks.
         Target::Form(text) => text.save_form(state, body),
         _ if body.trim().is_empty() => say(state, "Write something first".into()),
-        Target::Review(c) => crate::review::save(state, c, body),
+        Target::Review(c) => crate::review::save(state, c, body, compose.review_head.clone()),
         Target::Conversation { subject_id, .. } => {
             let change = Change::Comment {
                 subject: subject_id,
