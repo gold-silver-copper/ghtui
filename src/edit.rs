@@ -769,7 +769,10 @@ pub fn on_picker_key(state: &mut State, key: KeyEvent, rows: Rows) -> Cmds {
                 return Cmds::new();
             };
             if let (Pick::Toggle(name, on), Choosing::Many { chosen, .. }) = (&pick, c) {
-                chosen.insert(name.clone(), *on);
+                // Toggling back leaves the name to GitHub, even across a refresh.
+                if chosen.remove(name).is_none() {
+                    chosen.insert(name.clone(), *on);
+                }
                 return Cmds::new();
             }
             return send_pick(state, pick);

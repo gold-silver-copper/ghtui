@@ -466,6 +466,7 @@ fn a_label_checked_then_unchecked_is_not_removed_when_someone_adds_it() {
     let cmds = press(&mut s, "<C-s>");
     let sent = fixtures::changes(&cmds);
     assert!(sent.is_empty(), "sent {sent:?}");
+    says(&s, "Nothing changed");
 }
 
 #[test]
@@ -481,6 +482,7 @@ fn a_label_unchecked_then_checked_is_not_added_back_when_someone_removes_it() {
     let cmds = press(&mut s, "<C-s>");
     let sent = fixtures::changes(&cmds);
     assert!(sent.is_empty(), "sent {sent:?}");
+    says(&s, "Nothing changed");
 }
 
 #[test]
@@ -501,4 +503,41 @@ fn a_hidden_comment_selected_is_not_taken_for_the_description() {
     {
         assert_ne!(target.id, NodeId::new("I_14"), "it reacts to the issue");
     }
+}
+
+#[test]
+fn toggling_twice_leaves_a_removed_assignee_off() {
+    let mut s = issue_with(|_| {});
+    let cmds = act(&mut s, Action::EditAssignees);
+    fixtures::served(&mut s, &cmds);
+    press(&mut s, "<Enter><Enter><Down><Enter>");
+    let mut sidebar = fixtures::sidebar();
+    sidebar.assignees.items.clear();
+    let defunkt = sidebar.users.items[0].clone();
+    fetched(&mut s, DataKey::Sidebar(ghtui(), 14), Data::from(sidebar));
+    let cmds = press(&mut s, "<C-s>");
+    let Change::Edit(Edit::Assignees { add, remove, .. }) = fixtures::sent_change(&cmds).0 else {
+        panic!("{cmds:?}");
+    };
+    assert_eq!(add, &[defunkt]);
+    assert!(remove.is_empty());
+}
+
+#[test]
+fn toggling_twice_leaves_a_removed_reviewer_off() {
+    let mut s = with_pr();
+    let cmds = act(&mut s, Action::RequestReviews);
+    fixtures::served(&mut s, &cmds);
+    press(&mut s, "<Enter><Enter><Down><Down><Enter>");
+    let mut sidebar = fixtures::sidebar();
+    sidebar.requested.users.clear();
+    let hubot = sidebar.users.items[1].clone();
+    let core = sidebar.requested.teams[0].clone();
+    fetched(&mut s, DataKey::Sidebar(ghtui(), 12), Data::from(sidebar));
+    let cmds = press(&mut s, "<C-s>");
+    let Change::Edit(Edit::Reviewers { users, teams, .. }) = fixtures::sent_change(&cmds).0 else {
+        panic!("{cmds:?}");
+    };
+    assert_eq!(users, &[hubot]);
+    assert_eq!(teams, &[core]);
 }
