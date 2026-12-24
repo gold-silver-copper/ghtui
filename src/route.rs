@@ -1438,6 +1438,16 @@ pub(crate) mod tests {
         assert_eq!(typed, Some(Target::Page(gist)));
     }
 
+    /// Git allows `release/-rc`, and so do the pages of a branch.
+    #[test]
+    fn a_branchs_later_parts_may_start_with_a_dash() {
+        for view in ["find", "queue"] {
+            let url = |branch: &str| format!("https://github.com/o/r/{view}/{branch}");
+            let escaped = Target::Page(page(&url("release%2F-rc")));
+            assert_eq!(Dest::from_url(&url("release/-rc")).target, escaped);
+        }
+    }
+
     #[test]
     fn list_queries_scope_to_the_repo() {
         let route = Route::Pulls(pulls::Pulls {
