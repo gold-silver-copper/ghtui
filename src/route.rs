@@ -508,10 +508,9 @@ pub fn parse_input(input: &str, context: Option<&RepoId>) -> Option<Dest> {
     {
         return issue(context?.clone(), input);
     }
-    if input.contains('/') {
-        return RepoId::parse(input).map(|r| Target::Page(Route::code(r)).into());
-    }
-    None
+    // As its URL is: `stars/octocat` is a user's page, not a repository.
+    let repo = RepoId::parse(input)?;
+    url(&format!("{}/{repo}", crate::host::current().web()))
 }
 
 /// Whether `s` is one of GitHub's own first path segments (settings,
@@ -1594,6 +1593,10 @@ pub(crate) mod tests {
             parse_input("stars/octocat", None),
             Some(Dest::from_url("https://github.com/stars/octocat"))
         );
+        // GitHub's own page, which ghtui doesn't show.
+        let settings = "https://github.com/settings/profile";
+        let typed = parse_input("settings/profile", None).map(|d| d.target);
+        assert_eq!(typed, Some(Target::External(settings.into())));
     }
 
     #[test]
