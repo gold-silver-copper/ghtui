@@ -1366,7 +1366,9 @@ impl GitHub {
                 return Ok(results);
             }
         };
-        let api_query = if query.contains("is:issue") || query.contains("is:pr") {
+        // `-is:pr` and `(is:pr …)` say it too.
+        let says = |w: &str| matches!(w.trim_matches(['-', '(', ')']), "is:issue" | "is:pr");
+        let api_query = if browse::query_words(query).any(says) {
             query.to_owned()
         } else {
             format!("{query}{is}")
