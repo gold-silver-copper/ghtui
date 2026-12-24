@@ -645,4 +645,28 @@ mod tests {
             before.lines().collect::<Vec<_>>()
         );
     }
+
+    /// Its parent is fetched, or it says it can't be: it has one.
+    #[tokio::test]
+    async fn a_shallow_clones_commit_is_not_shown_as_a_root() {
+        use crate::git::fixture::{commit, origin};
+        use crate::git::set_up as git;
+        let tmp = tempfile::tempdir().unwrap();
+        let o = tmp.path().join("origin");
+        origin(&o).await;
+        commit(&o, &[("a.txt", "a\n")], "A").await;
+        let tip = commit(&o, &[("b.txt", "b\n")], "B").await;
+        let url = format!("file://{}", o.display());
+        git(tmp.path(), &["clone", "-q", "--depth=1", &url, "local"]).await;
+
+        let local = tmp.path().join("local");
+        let repo = Repo::open_local(&local, "origin").await.unwrap();
+        let oid = Oid::parse(&tip).unwrap();
+        if let Ok(refs) = repo.commit_refs(&oid, &|_| {}).await {
+            let files = repo.changed_files(&refs.merge_base, &refs.head).await;
+            let files = files.unwrap();
+            let paths: Vec<&str> = files.iter().map(ChangedFile::path).collect();
+            assert_eq!(paths, ["b.txt"]);
+        }
+    }
 }
