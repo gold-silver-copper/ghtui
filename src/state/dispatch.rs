@@ -1,7 +1,7 @@
 //! Messages and keys: what each one does to the state.
 
 use super::*;
-use crate::route::{app, issues, runs, search};
+use crate::route::{app, runs, search};
 
 /// Handles a message and settles the screen.
 #[cfg(test)]
@@ -124,18 +124,6 @@ pub(super) fn handle(state: &mut State, msg: Msg) -> Cmds {
                 && let Some(after) = remote.ask_more()
             {
                 return Cmd::Api(Api::FetchMore { key, after }).into();
-            }
-            // GitHub redirects an issue number that's a pull request.
-            if is_pr
-                && let DataKey::Issue(repo, number) = key
-                && state.route()
-                    == Some(&Route::Issues(issues::Issue {
-                        repo: repo.clone(),
-                        number,
-                    }))
-            {
-                let anchor = state.screen().page().and_then(|p| p.anchor.clone());
-                return state.replace(Route::pr(PrRef { repo, number }), true, anchor);
             }
         }
         Msg::FetchedMore(key, after, result) => {

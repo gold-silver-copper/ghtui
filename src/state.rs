@@ -596,9 +596,24 @@ impl State {
     /// Rebuilds the page if its data changed and keeps the page (or the
     /// diff) in bounds.
     pub fn settle(&mut self) -> Cmds {
-        let cmds = self.settle_ref();
+        let cmds = self.settle_ref().and(self.settle_issue());
         self.sync_page();
         cmds.and(self.settle_diff())
+    }
+
+    /// GitHub redirects an issue number that's a pull request, whenever
+    /// its page comes on screen.
+    fn settle_issue(&mut self) -> Cmds {
+        let Screen::Page(p) = self.screen() else { return Cmds::new() };
+        let Route::Issues(issues::Issue { repo, number }) = &p.route else {
+            return Cmds::new();
+        };
+        let (repo, number) = (repo.clone(), *number);
+        let Some(Data::Issue(None)) = self.get(&DataKey::Issue(repo.clone(), number)) else {
+            return Cmds::new();
+        };
+        let anchor = p.anchor.clone();
+        self.replace(Route::pr(PrRef { repo, number }), true, anchor)
     }
 
     /// Opens the page an unsplit one ([`code::Unsplit`]) is, once where its ref
