@@ -2359,6 +2359,19 @@ pub(crate) mod tests {
         }
 
         #[test]
+        fn thread_navigation_stops_once_on_a_wrapped_line() {
+            let mut doc = one("a.txt", "a\n", &format!("{}\n", "x".repeat(80)));
+            doc.set_options(ViewOptions {
+                wrap_code: Some(40),
+                ..ViewOptions::default()
+            });
+            set_annotations(&mut doc, vec![ann("open", Side::Right, Some(1))]);
+            let first = doc.next_thread(Pos::default()).unwrap();
+            assert_eq!(doc.next_thread(first), None);
+            assert_eq!(doc.prev_thread(doc.last()), Some(first));
+        }
+
+        #[test]
         fn next_thread_skips_resolved_ones() {
             let mut doc = doc();
             let mut resolved = ann("r", Side::Right, Some(5));
