@@ -655,6 +655,14 @@ fn merge_facts(state: &State, d: &PrDetail) -> Vec<(String, bool)> {
             "GitHub is still working out whether it can merge".into(),
             true,
         ),
+        Readiness::Behind => (
+            format!(
+                "Its branch is behind {}, which must be up to date: {} updates it",
+                d.base_ref,
+                state.first_key(Action::UpdateBranch)
+            ),
+            false,
+        ),
         Readiness::Blocked if d.may.merge_as_admin => (
             "A required review or check is missing: you'd merge as an administrator".into(),
             true,
@@ -666,7 +674,7 @@ fn merge_facts(state: &State, d: &PrDetail) -> Vec<(String, bool)> {
         ),
         _ => ("Ready to merge".into(), false),
     });
-    if d.behind_by.is_some_and(|n| n > 0) {
+    if d.readiness() != Readiness::Behind && d.behind_by.is_some_and(|n| n > 0) {
         let update = state.first_key(Action::UpdateBranch);
         facts.push((
             format!("Its branch is {} ({update} updates it)", behind(d)),
