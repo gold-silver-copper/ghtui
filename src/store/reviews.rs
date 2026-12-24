@@ -1,20 +1,44 @@
 //! Review state (draft comments, reviewed marks) kept apart from the cache,
 //! as one JSON file per pull request under the data directory, in the
-//! account's folder (`<host>/<login>/`), the repository's in lowercase
-//! (GitHub's names aren't case sensitive). Clearing or discarding the cache
-//! never touches it. Files are replaced atomically, so a crash mid-write
+//! account's folder (`<host>/<login>/`). A file is found whatever the case of
+//! its repository's name, as GitHub does; a new one's is lowercase. Clearing
+//! or discarding the cache never touches them. Files are replaced atomically, so a crash mid-write
 //! leaves the previous version.
 
-use std::io::Write;
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use crate::store::{Account, ReviewState, StoreError};
+use crate::store::{Account, ReviewState, StoreError, lock};
 
 /// Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Reviews {
     dir: PathBuf,
     account: Account,
+    /// The file each PR's review was read from, by where a new one would
+    /// be: it's saved there, never over one that wasn't read.
+    read: Arc<Mutex<HashMap<PathBuf, PathBuf>>>,
+}
+
+/// What `dirs` have named `name`, in any case.
+fn spelled(dirs: &[PathBuf], name: &OsStr) -> std::io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for dir in dirs {
+        let entries = match std::fs::read_dir(dir) {
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            entries => entries?,
+        };
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_name().eq_ignore_ascii_case(name) {
+                found.push(entry.path());
+            }
+        }
+    }
+    Ok(found)
 }
 
 impl Reviews {
@@ -24,6 +48,7 @@ impl Reviews {
         Ok(Self {
             dir: dir.to_owned(),
             account: Account::default(),
+            read: Arc::default(),
         })
     }
 
@@ -33,7 +58,8 @@ impl Reviews {
         Self { account, ..self }
     }
 
-    fn path(&self, owner: &str, repo: &str, number: u64) -> Result<PathBuf, StoreError> {
+    /// The account's folder, and where in it a new review of the PR goes.
+    fn path(&self, owner: &str, repo: &str, number: u64) -> Result<(PathBuf, PathBuf), StoreError> {
         for part in [owner, repo] {
             if part.is_empty() || part == "." || part == ".." || part.contains(['/', '\\', '\0']) {
                 return Err(StoreError::Io(std::io::Error::other(format!(
@@ -41,38 +67,39 @@ impl Reviews {
                 ))));
             }
         }
-        Ok(self
-            .dir
-            .join(self.account.scope())
-            .join(owner.to_ascii_lowercase())
-            .join(repo.to_ascii_lowercase())
-            .join(format!("{number}.json")))
+        let scope = self.dir.join(self.account.scope());
+        let names = [owner, repo].map(str::to_ascii_lowercase);
+        let new = scope.join(names.join("/")).join(format!("{number}.json"));
+        Ok((scope, new))
     }
 
-    /// The PR's review state; empty if there's none. What older versions
-    /// kept under the name's other spellings is moved into it.
-    pub fn get(&self, owner: &str, repo: &str, number: u64) -> Result<ReviewState, StoreError> {
-        let path = self.path(owner, repo, number)?;
-        let mut state = Self::read(&path)?;
-        let spelled = |dir: &Path, name: &str| -> Vec<PathBuf> {
-            let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
-            let same = entries.filter(|e| e.file_name().eq_ignore_ascii_case(name));
-            same.map(|e| e.path()).collect()
-        };
-        let owners = spelled(&self.dir.join(self.account.scope()), owner);
-        for dir in owners.iter().flat_map(|dir| spelled(dir, repo)) {
-            let old = dir.join(format!("{number}.json"));
-            // Where paths aren't case sensitive either, it's the same file.
-            if !old.exists() || old.canonicalize().ok() == path.canonicalize().ok() {
-                continue;
-            }
-            state.absorb(Self::read(&old)?);
-            self.put(owner, repo, number, &state)?;
-            // One that no longer parsed was moved aside.
-            if old.exists() {
-                std::fs::remove_file(&old)?;
-            }
+    /// Where the PR's review is: in the file there is, whatever the case of
+    /// its folders' names, else in `new`. Of several (older versions kept
+    /// one for each spelling) it's the last written, those with drafts
+    /// first; the rest are left alone, and found once it's gone.
+    fn find(&self, scope: &Path, new: &Path) -> Result<PathBuf, StoreError> {
+        let mut found = vec![scope.to_owned()];
+        for name in new.strip_prefix(scope).into_iter().flatten() {
+            found = spelled(&found, name)?;
         }
+        if found.len() > 1 {
+            tracing::warn!(?found, "a pull request's drafts are in several files");
+        }
+        let last = found.into_iter().max_by_key(|path| {
+            let saved = std::fs::read(path).ok();
+            let saved = saved.and_then(|b| serde_json::from_slice::<ReviewState>(&b).ok());
+            let written = path.metadata().and_then(|m| m.modified()).ok();
+            (saved.is_some_and(|s| !s.pending.is_empty()), written)
+        });
+        Ok(last.unwrap_or_else(|| new.to_owned()))
+    }
+
+    /// The PR's review state; empty if there's none.
+    pub fn get(&self, owner: &str, repo: &str, number: u64) -> Result<ReviewState, StoreError> {
+        let (scope, new) = self.path(owner, repo, number)?;
+        let path = self.find(&scope, &new)?;
+        let state = Self::read(&path)?;
+        lock(&self.read).insert(new, path);
         Ok(state)
     }
 
@@ -105,7 +132,9 @@ impl Reviews {
         number: u64,
         state: &ReviewState,
     ) -> Result<(), StoreError> {
-        let path = self.path(owner, repo, number)?;
+        let (scope, new) = self.path(owner, repo, number)?;
+        let read = lock(&self.read).get(&new).cloned();
+        let path = read.map_or_else(|| self.find(&scope, &new), Ok)?;
         if *state == ReviewState::default() {
             return match std::fs::remove_file(&path) {
                 Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
@@ -204,37 +233,6 @@ mod tests {
         assert_eq!(found.unwrap(), draft("nit"));
     }
 
-    /// Older versions kept a folder for each spelling: all their drafts
-    /// are found, once, and stay deleted.
-    #[test]
-    fn drafts_kept_under_other_spellings_are_joined() {
-        let dir = tempfile::tempdir().unwrap();
-        let reviews = Reviews::open(dir.path()).unwrap();
-        (reviews.put("octocat", "hello", 12, &draft("lower"))).unwrap();
-        // Where paths aren't case sensitive, there's one spelling only.
-        if dir.path().join("OCTOCAT").exists() {
-            return;
-        }
-        for (repo, body) in [("OctoCat/Hello", "upper"), ("octocat/HELLO", "mixed")] {
-            let at = dir.path().join(repo);
-            std::fs::create_dir_all(&at).unwrap();
-            let mut state = draft(body);
-            state.reviewed_hunks = vec![body.into()];
-            std::fs::write(at.join("12.json"), serde_json::to_vec(&state).unwrap()).unwrap();
-        }
-        let found = reviews.get("OctoCat", "Hello", 12).unwrap();
-        let mut bodies: Vec<&str> = found.pending.iter().map(|d| &*d.body).collect();
-        bodies.sort_unstable();
-        assert_eq!(bodies, ["lower", "mixed", "upper"]);
-        let ids: Vec<u64> = found.pending.iter().map(|d| d.id).collect();
-        assert_eq!(ids, [1, 2, 3], "each its own");
-        assert_eq!(found.reviewed_hunks.len(), 2);
-        assert_eq!(reviews.get("octocat", "hello", 12).unwrap(), found);
-        let none = ReviewState::default();
-        reviews.put("octocat", "hello", 12, &none).unwrap();
-        assert_eq!(reviews.get("OctoCat", "Hello", 12).unwrap(), none);
-    }
-
     #[test]
     fn rejects_path_tricks() {
         let dir = tempfile::tempdir().unwrap();
@@ -243,17 +241,57 @@ mod tests {
         assert!(reviews.put("o", "a/b", 1, &draft("x")).is_err());
     }
 
+    /// Older versions kept a file for each spelling. Whatever is read and
+    /// saved, each of their drafts is still on disk, and none is hidden for
+    /// good.
     #[test]
-    fn moving_one_old_review_keeps_each_draft() {
+    fn drafts_under_other_spellings_are_found_and_never_lost() {
         let dir = tempfile::tempdir().unwrap();
+        let write = |repo: &str, body: &str, at: u64| {
+            let folder = dir.path().join(repo);
+            std::fs::create_dir_all(&folder).unwrap();
+            let mut saved = draft(body);
+            // Two alike are two.
+            let second = crate::store::DraftComment {
+                id: 2,
+                ..saved.pending[0].clone()
+            };
+            saved.pending.push(second);
+            let file = folder.join("1.json");
+            std::fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at);
+            let opened = std::fs::File::options().write(true).open(&file).unwrap();
+            opened.set_modified(time).unwrap();
+            (file, saved)
+        };
+        let kept = |(file, saved): &(PathBuf, ReviewState)| {
+            assert_eq!(&Reviews::read(file).unwrap(), saved, "{}", file.display());
+        };
         let reviews = Reviews::open(dir.path()).unwrap();
-        let old = dir.path().join("O/R");
-        std::fs::create_dir_all(&old).unwrap();
-        let mut saved = draft("nit");
-        let mut second = saved.pending[0].clone();
-        second.id = 2;
-        saved.pending.push(second);
-        std::fs::write(old.join("1.json"), serde_json::to_vec(&saved).unwrap()).unwrap();
-        assert_eq!(reviews.get("O", "R", 1).unwrap().pending.len(), 2);
+        let older = write("O/R", "older", 1_000);
+        assert_eq!(reviews.get("o", "r", 1).unwrap(), older.1);
+        // Where paths aren't case sensitive, there's one spelling only.
+        if dir.path().join("o/r").exists() {
+            return;
+        }
+        let newer = write("o/R", "newer", 2_000);
+        assert_eq!(reviews.get("O", "r", 1).unwrap(), newer.1);
+        (kept(&older), kept(&newer));
+
+        // Saved where it was read, emptied and written again: the other
+        // one, not read, is left alone.
+        for state in [draft("more"), ReviewState::default(), draft("again")] {
+            reviews.put("O", "R", 1, &state).unwrap();
+            assert_eq!(Reviews::read(&newer.0).unwrap(), state);
+            kept(&older);
+        }
+        // Without drafts it doesn't hide the other's, which are read next.
+        let reviewed = ReviewState {
+            last_reviewed_head: Some("abc".into()),
+            ..ReviewState::default()
+        };
+        reviews.put("o", "r", 1, &reviewed).unwrap();
+        assert_eq!(reviews.get("o", "r", 1).unwrap(), older.1);
+        assert!(!dir.path().join("o/r").exists(), "no third file");
     }
 }
