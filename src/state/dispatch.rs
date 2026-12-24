@@ -46,7 +46,7 @@ pub fn apply_msg(state: &mut State, msg: Msg) -> Cmds {
         .and_then(|(key, _, _)| picker::before_refresh(state, key));
     let mut cmds = handle(state, msg);
     if let Some(choice) = selected {
-        picker::after_refresh(state, choice);
+        picker::after_refresh(state, &choice);
     }
     if let Some((DataKey::Unread, _, true)) = fetched {
         cmds.extend(state.unread_polled());

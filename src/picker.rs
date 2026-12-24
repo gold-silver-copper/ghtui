@@ -718,10 +718,10 @@ pub(crate) fn before_refresh(state: &State, key: &DataKey) -> Option<Choice> {
     state.picker_rows(p).into_iter().nth(p.selected)?.1
 }
 
-pub(crate) fn after_refresh(state: &mut State, choice: Choice) {
+pub(crate) fn after_refresh(state: &mut State, choice: &Choice) {
     let Some(Overlay::Picker(p)) = &state.overlay else { return };
     let rows = state.picker_rows(p);
-    if let Some(i) = rows.iter().position(|(_, c)| c.as_ref() == Some(&choice))
+    if let Some(i) = rows.iter().position(|(_, c)| c.as_ref() == Some(choice))
         && let Some(Overlay::Picker(p)) = &mut state.overlay
     {
         p.selected = i;
