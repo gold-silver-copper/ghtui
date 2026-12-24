@@ -543,3 +543,16 @@ fn mark_all_read_stops_at_the_inbox_on_screen_during_refresh() {
         }
     }
 }
+
+#[test]
+fn a_late_pull_request_does_not_turn_search_into_a_merge() {
+    let mut s = with_home();
+    s.data.retain(|key, _| !matches!(key, DataKey::Pr(_)));
+    press(&mut s, "<Down><Down>M");
+    press(&mut s, "/theme");
+    assert!(matches!(s.overlay, Some(Overlay::Find(_))));
+    pr_shows(&mut s, |_| {});
+    let cmds = press(&mut s, "<Enter>");
+    let changes = fixtures::changes(&cmds);
+    assert!(changes.is_empty(), "search sent {changes:?}");
+}
