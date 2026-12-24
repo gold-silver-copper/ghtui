@@ -1517,4 +1517,23 @@ pub(crate) mod tests {
             }
         }
     }
+
+    #[test]
+    fn all_issues_round_trip_through_their_url() {
+        let route = Route::Issues(issues::Issues {
+            repo: RepoId::new("o", "r"),
+            query: String::new(),
+        });
+        assert_eq!(page(&route.url()), route);
+    }
+
+    #[test]
+    fn all_security_alerts_round_trip_through_their_url() {
+        let route = Route::Security(security::Alerts {
+            repo: RepoId::new("o", "r"),
+            kind: crate::api::security::AlertKind::Dependabot,
+            query: String::new(),
+        });
+        assert_eq!(page(&route.url()), route);
+    }
 }
