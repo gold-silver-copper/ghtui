@@ -876,6 +876,18 @@ pub fn follow(state: &mut State) -> Cmds {
     if ask.sent.sending() || !ACTIONS.contains(action) {
         return cmds;
     }
+    if let Subject::Pr(pr) = about
+        && let Some((_, Answer::Change(change))) = ask.choices.get(ask.selected)
+        && let Change::Merge { head, .. }
+        | Change::EnableAutoMerge { head, .. }
+        | Change::Enqueue { head, .. }
+        | Change::UpdateBranch { head, .. } = change
+        && state.pr(pr).is_some_and(|d| d.head_oid != *head)
+    {
+        state.overlay = None;
+        state.info("New commits arrived: review them before trying again");
+        return cmds;
+    }
     let planned = plan_here(state, about, *action);
     match (planned, &mut state.overlay) {
         (Err(why), _) => {
@@ -887,6 +899,16 @@ pub fn follow(state: &mut State) -> Cmds {
             state.info("That change no longer applies");
         }
         (Ok(Plan::Ask(title, facts, choices)), Some(Overlay::Ask(ask))) => {
+            // A refresh can advance the cutoff without changing the question.
+            // Keep the original cutoff: only mark what was shown when asked.
+            if let [(_, Answer::Change(Change::MarkAllRead { repo, .. }))] = ask.choices.as_slice()
+                && let [(_, Change::MarkAllRead { repo: new, .. })] = choices.as_slice()
+                && repo == new
+                && ask.title == title
+                && ask.facts == facts
+            {
+                return cmds;
+            }
             let choices = answers(choices);
             let selected = ask
                 .choices
