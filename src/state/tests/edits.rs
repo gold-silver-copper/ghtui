@@ -482,3 +482,23 @@ fn a_label_unchecked_then_checked_is_not_added_back_when_someone_removes_it() {
     let sent = fixtures::changes(&cmds);
     assert!(sent.is_empty(), "sent {sent:?}");
 }
+
+#[test]
+fn a_hidden_comment_selected_is_not_taken_for_the_description() {
+    let mut s = issue_with(|d| {
+        d.first_comment().unwrap().hiding.reason = Some("off-topic".into());
+    });
+    let fold = |l: &crate::ui::page::Link| {
+        matches!(
+            l,
+            crate::ui::page::Link::Review(crate::ui::page::ReviewLink::Fold(_))
+        )
+    };
+    fixtures::select_by(&mut s, fold);
+    act(&mut s, Action::React);
+    if let Some(Overlay::Picker(p)) = &s.overlay
+        && let picker::Kind::Edit(crate::edit::Choosing::React { target, .. }) = &p.kind
+    {
+        assert_ne!(target.id, NodeId::new("I_14"), "it reacts to the issue");
+    }
+}
