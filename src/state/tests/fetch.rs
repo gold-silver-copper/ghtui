@@ -241,3 +241,12 @@ fn ctrl_c_while_posting_keeps_the_comment_in_flight() {
     answer(&mut s, &sent, Ok(()));
     assert!(s.overlay.is_none(), "composer should close once posted");
 }
+
+#[test]
+fn text_from_the_editor_gains_no_blank_line() {
+    let mut s = issue_with(|_| {});
+    press(&mut s, "cLGTM");
+    let edited = Msg::Edited(crate::review::EditPurpose::Compose, Ok("LGTM\n".into()));
+    update(&mut s, edited);
+    assert_eq!(fixtures::composer(&mut s).text(), "LGTM");
+}
