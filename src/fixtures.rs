@@ -309,6 +309,7 @@ pub(crate) fn diff_job(cmds: &[Cmd]) -> crate::diff_job::JobId {
 pub(crate) fn no_files(job: crate::diff_job::JobId, head: &str) -> DiffMsg {
     let base = crate::git::Oid::parse(&"b".repeat(40)).unwrap();
     let refs = crate::git::repo::PrRefs {
+        pr_head: Some(crate::git::Oid::parse(head).unwrap()),
         head: crate::git::Oid::parse(head).unwrap(),
         base: base.clone(),
         merge_base: base,

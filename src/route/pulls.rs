@@ -247,6 +247,9 @@ impl Family for Page {
                 let diff = state.diffs.get(&DiffOf::Pr(pr.clone()));
                 let inputs = diff.map(DiffState::inputs);
                 let glance = pages::Glance {
+                    head: diff
+                        .and_then(DiffState::pr_head)
+                        .map_or(d.head_oid.as_str(), |h| h),
                     threads: Remote::fetched(inputs.map(|i| &i.threads), b.retry),
                     drafts: inputs
                         .filter(|i| i.review_loaded)

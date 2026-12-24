@@ -107,7 +107,10 @@ impl State {
 impl State {
     /// Opens the composer on `target`, starting with `text`.
     pub fn compose(&mut self, target: compose::Target, text: &str) -> Cmds {
-        let compose = Compose::new(&self.theme, target, text);
+        let mut compose = Compose::new(&self.theme, target, text);
+        if let compose::Target::Review(comment) = &compose.target {
+            compose.review_head = crate::review::picked_head(self, comment);
+        }
         self.overlay = Some(Overlay::Compose(Box::new(compose)));
         crate::typing::fetch_mentionable(self)
     }

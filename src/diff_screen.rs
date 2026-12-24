@@ -471,7 +471,7 @@ impl DiffState {
                 &self.mapped,
                 &i.review.pending,
                 &i.fresh,
-                self.head().as_deref(),
+                self.pr_head().map(|h| &**h),
             ))
             .into_iter()
             .chain(crate::workflows::in_diff(&i.checks))
@@ -505,6 +505,11 @@ impl DiffState {
     /// The file list has arrived.
     pub fn listed(&self) -> bool {
         self.refs.is_some()
+    }
+
+    /// The commit to submit reviews against, independent of the displayed range.
+    pub fn pr_head(&self) -> Option<&Oid> {
+        self.refs.as_ref()?.pr_head.as_ref()
     }
 
     /// The head commit the diff was computed at.

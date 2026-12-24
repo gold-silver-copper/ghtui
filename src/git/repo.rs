@@ -46,6 +46,8 @@ pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// Refs fetched for a PR (or a commit and its parent).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrRefs {
+    /// The fetched PR head, even when `head` is a commit picked for display.
+    pub pr_head: Option<Oid>,
     pub head: Oid,
     pub base: Oid,
     /// `merge-base(base, head)`: the diff runs from here to `head`, like
@@ -230,6 +232,7 @@ impl Repo {
         };
         let merge_base = self.merge_base(&base, &head).await?;
         Ok(PrRefs {
+            pr_head: Some(head.clone()),
             head,
             base,
             merge_base,
@@ -304,12 +307,16 @@ impl Repo {
         {
             Some(sha) => {
                 let parent = Oid::parse(sha)?;
-                self.ensure(&parent, progress).await?;
+                if !self.has(&parent).await {
+                    // Read one tree without deepening the clone's branches.
+                    self.fetch(&["--depth=1", &parent], progress).await?;
+                }
                 parent
             }
             None => Oid::parse(EMPTY_TREE)?,
         };
         Ok(PrRefs {
+            pr_head: None,
             head: oid.clone(),
             base: parent.clone(),
             merge_base: parent,
@@ -327,6 +334,7 @@ impl Repo {
         self.ensure(from, progress).await?;
         self.ensure(to, progress).await?;
         Ok(PrRefs {
+            pr_head: None,
             head: to.clone(),
             base: from.clone(),
             merge_base: from.clone(),
@@ -678,7 +686,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let o = tmp.path().join("origin");
         origin(&o).await;
-        commit(&o, &[("a.txt", "a\n")], "A").await;
+        let grandparent = commit(&o, &[("first.txt", "first\n")], "First").await;
+        let parent = commit(&o, &[("a.txt", "a\n")], "A").await;
         let tip = commit(&o, &[("b.txt", "b\n")], "B").await;
         let url = format!("file://{}", o.display());
         git(tmp.path(), &["clone", "-q", "--depth=1", &url, "local"]).await;
@@ -686,13 +695,18 @@ mod tests {
         let local = tmp.path().join("local");
         let repo = Repo::open_local(&local, "origin").await.unwrap();
         let oid = Oid::parse(&tip).unwrap();
-        {
-            let refs = repo.commit_refs(&oid, &|_| {}).await.unwrap();
-            let files = repo.changed_files(&refs.merge_base, &refs.head).await;
-            let files = files.unwrap();
-            let paths: Vec<&str> = files.iter().map(ChangedFile::path).collect();
-            assert_eq!(paths, ["b.txt"]);
-        }
+        let before = git(&local, &["show-ref", "--head"]).await;
+        let refs = repo.commit_refs(&oid, &|_| {}).await.unwrap();
+        let files = repo
+            .changed_files(&refs.merge_base, &refs.head)
+            .await
+            .unwrap();
+        let paths: Vec<&str> = files.iter().map(ChangedFile::path).collect();
+        assert_eq!(paths, ["b.txt"]);
+        assert_eq!(git(&local, &["show-ref", "--head"]).await, before);
+        assert_eq!(git(&local, &["rev-list", "HEAD"]).await.trim(), tip);
+        assert_eq!(git(&local, &["rev-list", &parent]).await.trim(), parent);
+        assert!(!repo.has(&grandparent).await);
     }
 
     #[tokio::test]

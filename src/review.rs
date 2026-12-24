@@ -4,9 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::api::model::{NewThread, ReviewEvent, ReviewThread, Side as ApiSide};
-use crate::api::model::{NodeId, PendingReview, PrDetail, PrRef};
+use crate::api::model::{NodeId, PendingReview, PrRef};
 use crate::api::{ApiError, GitHub};
-use crate::data::{DataKey, Picked};
 use crate::diff::anchor::{AnchorError, LinePos, Side};
 use crate::store::{DraftComment, DraftSide, ReviewState};
 use crate::theme::{Bg, Theme};
@@ -193,6 +192,7 @@ pub enum EditPurpose {
     Compose,
     /// A suggested change for these new-side lines.
     Suggest {
+        head: crate::git::Oid,
         path: String,
         start: LinePos,
         end: LinePos,
@@ -349,7 +349,7 @@ pub fn new_thread(draft: &DraftComment) -> NewThread {
     }
 }
 
-fn older_line(d: &DraftComment, head: &str) -> bool {
+pub(crate) fn older_line(d: &DraftComment, head: &str) -> bool {
     d.line.is_some() && !d.commit.is_empty() && d.commit != head
 }
 
@@ -458,27 +458,23 @@ pub fn outdated_to_map(threads: &[ReviewThread]) -> Vec<OutdatedThread> {
 
 /// Applies the result of submitting a review: accepted drafts leave the
 /// local queue, rejected ones keep their text and GitHub's reason.
-pub(crate) fn on_submitted(state: &mut State, pr: &PrRef, outcome: &SubmitOutcome) -> Cmds {
+fn on_submitted(state: &mut State, pr: &PrRef, head: &str, outcome: &SubmitOutcome) -> Cmds {
     // GitHub couldn't be reached: the review and its drafts move to the
     // queue, to be sent when it's back.
-    let apply = |review: &mut ReviewState, head: Option<String>| {
+    let apply = |review: &mut ReviewState| {
         outcome.keep_refused(&mut review.pending);
         if outcome.submitted {
-            review.last_reviewed_head = head;
+            review.last_reviewed_head = Some(head.to_owned());
         }
     };
     let mut cmds = Cmds::from(Cmd::Api(Api::FetchThreads(pr.clone())));
     if let Some(diff) = state.diffs.get_mut(&DiffOf::Pr(pr.clone())) {
-        let head = diff.head().map(|h| h.to_string());
-        cmds.extend(diff.edit_review(pr, |i| apply(&mut i.review, head)));
+        cmds.extend(diff.edit_review(pr, |i| apply(&mut i.review)));
     } else if let Some(Overlay::Submit(dialog)) = &mut state.overlay
         && let Some(saved) = &mut dialog.saved
     {
         // Without the diff, the dialog holds what's saved: save it back.
-        let key = DataKey::Pr(pr.clone());
-        let detail = (state.data.get(&key)).and_then(|r| r.data.as_ref().and_then(PrDetail::pick));
-        let head = detail.map(|d| d.head_oid.clone());
-        apply(saved, head);
+        apply(saved);
         cmds.push(Cmd::SaveReview(pr.clone(), saved.clone()));
     }
     if outcome.submitted {
@@ -521,8 +517,10 @@ pub(crate) fn on_edited(
             if let Some(Overlay::Compose(compose)) = &mut state.overlay {
                 let target = compose.target.clone();
                 let preview = compose.preview.clone();
+                let head = compose.review_head.take();
                 **compose = Compose::new(theme, target, text.trim_end_matches('\n'));
                 compose.preview = preview;
+                compose.review_head = head;
             }
         }
         EditPurpose::Summary => {
@@ -531,6 +529,7 @@ pub(crate) fn on_edited(
             }
         }
         EditPurpose::Suggest {
+            head,
             path,
             start,
             end,
@@ -543,6 +542,7 @@ pub(crate) fn on_edited(
             let body = suggestion_body(&text);
             let target = Target::Review(Comment::Line { path, start, end });
             let mut compose = Compose::new(theme, target, &body);
+            compose.review_head = Some(head);
             compose.preview = Some(Preview {
                 start_line: start.line,
                 original,
@@ -718,9 +718,11 @@ pub(crate) fn review_action(state: &mut State, action: Action) -> Cmds {
             let original: Vec<String> = (start.line..=end.line)
                 .map(|line| text.line(LinePos { line, ..start }).to_owned())
                 .collect();
+            let Some(head) = diff.head() else { return Cmds::new() };
             Cmd::Edit {
                 text: original.join("\n") + "\n",
                 purpose: EditPurpose::Suggest {
+                    head,
                     path,
                     start,
                     end,
@@ -977,9 +979,28 @@ pub(crate) fn apply_commit_choice(
     .into()
 }
 
+/// Only a line shown on the whole PR can be confirmed by editing its draft.
+pub(crate) fn picked_head(state: &State, comment: &Comment) -> Option<crate::git::Oid> {
+    let diff = state.diff()?;
+    if diff.range().is_some() {
+        return None;
+    }
+    if let Comment::Draft { id } = comment
+        && draft_here(state)?.1 != *id
+    {
+        return None;
+    }
+    diff.head()
+}
+
 /// `ctrl-s` in the composer on a review's comment: drafts join the
 /// pending review (and are saved); replies post right away.
-pub(crate) fn save(state: &mut State, comment: Comment, body: String) -> Cmds {
+pub(crate) fn save(
+    state: &mut State,
+    comment: Comment,
+    body: String,
+    head: Option<crate::git::Oid>,
+) -> Cmds {
     let Some((screen, diff)) = state.diff_parts() else { return Cmds::new() };
     let Some(pr) = screen.of.pr().cloned() else { return Cmds::new() };
     match comment {
@@ -992,7 +1013,15 @@ pub(crate) fn save(state: &mut State, comment: Comment, body: String) -> Cmds {
             crate::act::send(reply, crate::act::By::Reply(pr)).into()
         }
         Comment::Draft { id } => {
-            let head = diff.head();
+            // A reload can replace the diff while the composer stays open.
+            if !diff.inputs().review.pending.iter().any(|d| d.id == id) {
+                let why = if diff.inputs().review_loaded {
+                    "This draft is no longer in your review"
+                } else {
+                    "Still reading your saved drafts; try again in a moment"
+                };
+                return crate::forms::say(state, why.into());
+            }
             let save = diff.edit_review(&pr, |i| {
                 if let Some(d) = i.review.pending.iter_mut().find(|d| d.id == id) {
                     if let Some(head) = head
@@ -1008,7 +1037,7 @@ pub(crate) fn save(state: &mut State, comment: Comment, body: String) -> Cmds {
             save
         }
         target @ (Comment::Line { .. } | Comment::File { .. }) => {
-            let Some(head) = diff.head() else { return Cmds::new() };
+            let Some(head) = head else { return Cmds::new() };
             let id = diff.inputs().review.next_draft_id();
             let Some(draft) = draft(&target, &body, id, &head) else { return Cmds::new() };
             let save = diff.edit_review(&pr, |i| i.review.pending.push(draft));
@@ -1068,7 +1097,7 @@ fn submit(state: &mut State) -> Cmds {
     );
     let drafts = dialog.drafts(state).map(<[DraftComment]>::to_vec);
     let head = match state.diffs.get(&DiffOf::Pr(pr.clone())) {
-        Some(diff) => diff.head(),
+        Some(diff) => diff.pr_head().cloned(),
         None => (state.pr(&pr)).and_then(|d| crate::git::Oid::parse(&d.head_oid).ok()),
     };
     let problem = match (&drafts, &head) {
@@ -1092,7 +1121,7 @@ fn submit(state: &mut State) -> Cmds {
     if n > 0 {
         let noun = crate::ui::text::noun(n as u64, "draft");
         dialog.sent.fail(format!(
-            "Not sent: {n} {noun} from an older commit. Check the lines in Files changed, then edit and save again or delete."
+            "Not sent: {n} {noun} from an older commit. Check the lines in Files changed and save again, or delete from Review."
         ));
         return Cmds::new();
     }
@@ -1216,7 +1245,7 @@ impl Job for Submit {
             error: Some(format!("Couldn't submit: {err}")),
             ..SubmitOutcome::default()
         });
-        on_submitted(state, &self.pr, &outcome)
+        on_submitted(state, &self.pr, &self.head, &outcome)
     }
 }
 
