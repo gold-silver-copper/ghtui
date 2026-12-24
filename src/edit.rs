@@ -8,7 +8,7 @@
 //! GitHub as a [`Change::Edit`], and the page follows GitHub until it
 //! shows it (see [`crate::act`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::api::change::Change;
 use crate::api::edit::{Edit, Editable, Named, ReactionContent, Sidebar, SidebarPermits, Written};
@@ -73,12 +73,11 @@ impl Field {
 /// What a picker is choosing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choosing {
-    /// Labels, assignees or reviewers, by name: what's chosen so far, or
-    /// `None` while it's what GitHub has.
+    /// Only the names checked or unchecked here override a refreshed sidebar.
     Many {
         field: Field,
         about: Subject,
-        chosen: Option<BTreeSet<String>>,
+        chosen: BTreeMap<String, bool>,
     },
     Milestone {
         about: Subject,
@@ -104,7 +103,7 @@ pub enum Choosing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick {
     /// Choose or unchoose this name.
-    Toggle(String),
+    Toggle(String, bool),
     /// Set the milestone to this one (by name), or none.
     Milestone(Option<String>),
     /// Set the issue's type to this one (by name), or none.
@@ -483,7 +482,7 @@ fn plan(state: &State, action: Action) -> Result<Step, String> {
                     choose(Choosing::Many {
                         field,
                         about,
-                        chosen: None,
+                        chosen: BTreeMap::new(),
                     })
                 }
             }
@@ -700,10 +699,6 @@ pub fn rows(state: &State, c: &Choosing, q: &str) -> Rows {
             let s = or_return!(sidebar(state, c));
             let (set, options) = field_names(s, *field);
             let set: Vec<&str> = set.iter().map(|n| n.name.as_str()).collect();
-            let chosen: BTreeSet<&str> = match chosen {
-                Some(chosen) => chosen.iter().map(String::as_str).collect(),
-                None => set.iter().copied().collect(),
-            };
             let mut names: Vec<&str> = set.clone();
             names.extend(
                 options
@@ -715,7 +710,8 @@ pub fn rows(state: &State, c: &Choosing, q: &str) -> Rows {
                 .into_iter()
                 .filter(|n| fits(n))
                 .map(|name| {
-                    let (on, was) = (chosen.contains(name), set.contains(&name));
+                    let was = set.contains(&name);
+                    let on = chosen.get(name).copied().unwrap_or(was);
                     let hint = match (on, was) {
                         (true, false) => "adding",
                         (false, true) => "removing",
@@ -725,7 +721,7 @@ pub fn rows(state: &State, c: &Choosing, q: &str) -> Rows {
                     row(
                         format!("{mark} {name}"),
                         hint,
-                        Some(Pick::Toggle(name.to_owned())),
+                        Some(Pick::Toggle(name.to_owned(), !on)),
                     )
                 })
                 .collect();
@@ -767,22 +763,6 @@ fn more(rows: &mut Rows, left_out: u64, one: &str, many: &str) {
 /// Keys in an edit's picker: up and down are the picker's; ↵ picks (or,
 /// in a list of many, checks or unchecks); ctrl-s applies what's checked.
 pub fn on_picker_key(state: &mut State, key: KeyEvent, rows: Rows) -> Cmds {
-    // What's set now: where checking starts.
-    let set: Option<BTreeSet<String>> = match &state.overlay {
-        Some(Overlay::Picker(p)) => match &p.kind {
-            picker::Kind::Edit(
-                c @ Choosing::Many {
-                    field,
-                    chosen: None,
-                    ..
-                },
-            ) => sidebar(state, c)
-                .ok()
-                .map(|s| names(&field_names(s, *field).0)),
-            _ => None,
-        },
-        _ => None,
-    };
     let Some(Overlay::Picker(p)) = &mut state.overlay else { return Cmds::new() };
     let picker::Kind::Edit(c) = &mut p.kind else { return Cmds::new() };
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -793,11 +773,8 @@ pub fn on_picker_key(state: &mut State, key: KeyEvent, rows: Rows) -> Cmds {
             let Some((_, Some(Choice::Edit(pick)))) = rows.into_iter().nth(p.selected) else {
                 return Cmds::new();
             };
-            if let (Pick::Toggle(name), Choosing::Many { chosen, .. }) = (&pick, c) {
-                let chosen = chosen.get_or_insert_with(|| set.unwrap_or_default());
-                if !chosen.remove(name) {
-                    chosen.insert(name.clone());
-                }
+            if let (Pick::Toggle(name, on), Choosing::Many { chosen, .. }) = (&pick, c) {
+                chosen.insert(name.clone(), *on);
                 return Cmds::new();
             }
             return send_pick(state, pick);
@@ -899,7 +876,14 @@ fn apply(state: &mut State) -> Cmds {
     };
     let (set, options) = field_names(s, *field);
     let was = names(&set);
-    let now = chosen.clone().unwrap_or_else(|| was.clone());
+    let mut now = was.clone();
+    for (name, on) in chosen {
+        if *on {
+            now.insert(name.clone());
+        } else {
+            now.remove(name);
+        }
+    }
     if now == was {
         state.overlay = None;
         return state.just_say("Nothing changed");
