@@ -293,6 +293,8 @@ fn renaming_a_truncated_gist_file_never_writes_its_prefix() {
     press(&mut s, "e");
     fixtures::select_link(&mut s, &Link::Form(Row::Rename(0)));
     press(&mut s, "<Enter><C-u>big.rs<Enter>");
+    let screen = screen_text(&s);
+    assert!(screen.contains("Too big for GitHub's API"), "{screen}");
     let cmds = press(&mut s, "<C-s>");
     for update in fixtures::jobs::<crate::gist::Update>(&cmds) {
         for file in update.change.changed {
