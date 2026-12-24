@@ -1412,6 +1412,15 @@ pub(crate) mod tests {
         assert_eq!(Dest::from_url(url).target, Target::External(url.into()));
     }
 
+    /// A browser never sends what follows a bare `#`.
+    #[test]
+    fn a_raw_link_names_the_whole_file() {
+        let repo = RepoId::new("o", "r");
+        let raw = crate::ui::pages::url::raw(&repo, "main", "docs/a#b.txt");
+        let sent = url::Url::parse(&raw).unwrap();
+        assert_eq!(decode(sent.path()), "/o/r/main/docs/a#b.txt", "{raw}");
+    }
+
     #[test]
     fn list_queries_scope_to_the_repo() {
         let route = Route::Pulls(pulls::Pulls {
