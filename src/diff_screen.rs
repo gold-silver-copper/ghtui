@@ -354,16 +354,22 @@ impl DiffInputs {
         let early = std::mem::replace(&mut self.review, saved);
         let changed = early != ReviewState::default();
         let review = &mut self.review;
+        let early_next = early.next_draft_id();
         for hunk in early.reviewed_hunks {
             if !review.reviewed_hunks.contains(&hunk) {
                 review.reviewed_hunks.push(hunk);
             }
         }
         review.reviewed_hunks.sort();
-        for mut draft in early.pending {
-            draft.id = review.next_draft_id();
-            review.pending.push(draft);
+        // An open composer already refers to the early draft by ID.
+        let mut next = review.next_draft_id().max(early_next);
+        for draft in &mut review.pending {
+            if early.pending.iter().any(|d| d.id == draft.id) {
+                draft.id = next;
+                next += 1;
+            }
         }
+        review.pending.extend(early.pending);
         if early.last_reviewed_head.is_some() {
             review.last_reviewed_head = early.last_reviewed_head;
         }
