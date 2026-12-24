@@ -285,9 +285,15 @@ impl Repo {
     /// fetched by SHA if it isn't here.
     pub async fn commit_refs(&self, oid: &Oid, progress: Progress<'_>) -> Result<PrRefs, GitError> {
         self.ensure(oid, progress).await?;
-        let parent = match self.rev_parse(&format!("{oid}^")).await {
-            Ok(parent) => parent,
-            Err(_) => Oid::parse(EMPTY_TREE)?,
+        // Revision walking hides the parents of a shallow boundary commit.
+        let commit = self.run(&["cat-file", "commit", oid]).await?;
+        let parent = match commit.lines().nth(1).and_then(|l| l.strip_prefix("parent ")) {
+            Some(sha) => {
+                let parent = Oid::parse(sha)?;
+                self.ensure(&parent, progress).await?;
+                parent
+            }
+            None => Oid::parse(EMPTY_TREE)?,
         };
         Ok(PrRefs {
             head: oid.clone(),
@@ -662,7 +668,8 @@ mod tests {
         let local = tmp.path().join("local");
         let repo = Repo::open_local(&local, "origin").await.unwrap();
         let oid = Oid::parse(&tip).unwrap();
-        if let Ok(refs) = repo.commit_refs(&oid, &|_| {}).await {
+        {
+            let refs = repo.commit_refs(&oid, &|_| {}).await.unwrap();
             let files = repo.changed_files(&refs.merge_base, &refs.head).await;
             let files = files.unwrap();
             let paths: Vec<&str> = files.iter().map(ChangedFile::path).collect();
