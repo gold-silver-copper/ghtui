@@ -1620,4 +1620,11 @@ pub(crate) mod tests {
         });
         assert_eq!(reopened(&list), Target::Page(list));
     }
+
+    #[test]
+    fn an_encoded_github_path_opens_as_its_url() {
+        let path = "/%6F/r/issues/1";
+        let url = format!("https://github.com{path}");
+        assert_eq!(parse_input(path, None), Some(Dest::from_url(&url)));
+    }
 }
