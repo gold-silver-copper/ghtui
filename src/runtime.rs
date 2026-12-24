@@ -27,6 +27,8 @@ struct Effects {
     gh: GitHub,
     git: GitContext,
     tx: mpsc::UnboundedSender<Msg>,
+    /// The last request for each piece of data.
+    fetches: HashMap<DataKey, tokio::task::JoinHandle<()>>,
     /// Running diff jobs by PR.
     jobs: HashMap<DiffOf, (Arc<JobControl>, tokio::task::JoinHandle<()>)>,
     /// Where review drafts live, or why they can't be saved.
@@ -51,6 +53,7 @@ pub async fn run(
         gh,
         git,
         tx,
+        fetches: HashMap::new(),
         jobs: HashMap::new(),
         save_review,
         writer,
@@ -201,7 +204,16 @@ impl Effects {
     fn run(&mut self, cmd: Cmd) -> Option<(EditPurpose, String)> {
         let replies = panic_replies(&cmd);
         match cmd {
-            Cmd::Api(api) => spawn(api, replies, &self.gh, &self.git, &self.tx),
+            Cmd::Api(api) => {
+                let key = match &api {
+                    Api::Fetch { key, .. } | Api::FetchMore { key, .. } => Some(key.clone()),
+                    _ => None,
+                };
+                let older = key.as_ref().and_then(|key| self.fetches.remove(key));
+                let older = older.inspect(tokio::task::JoinHandle::abort);
+                let task = spawn(api, replies, older, &self.gh, &self.git, &self.tx);
+                self.fetches.extend(key.map(|key| (key, task)));
+            }
             Cmd::Git(git) => self.git(git, replies),
             Cmd::OpenUrl(url) => {
                 spawn_guarded(&self.tx, replies, |tx| async move {
@@ -367,16 +379,22 @@ impl Effects {
 }
 
 /// Runs a GitHub request and sends its answer, then the rate limits (and
-/// the token's state, when it changed).
+/// the token's state, when it changed), once `older`, a stopped request
+/// for the same data, has ended.
 fn spawn(
     api: Api,
     replies: Vec<Msg>,
+    older: Option<tokio::task::JoinHandle<()>>,
     gh: &GitHub,
     git: &GitContext,
     tx: &mpsc::UnboundedSender<Msg>,
-) {
+) -> tokio::task::JoinHandle<()> {
     let (gh, git) = (gh.clone(), git.clone());
     spawn_guarded(tx, replies, |tx| async move {
+        // All it sent is on its way before anything is asked again.
+        if let Some(older) = older {
+            let _ = older.await;
+        }
         let msg = match api {
             Api::FetchViewer => Msg::Viewer(gh.viewer_login().await),
             Api::Fetch { key, cached } => {
@@ -434,7 +452,7 @@ fn spawn(
         };
         let _ = tx.send(msg);
         told(&gh, &tx);
-    });
+    })
 }
 
 /// After a request: the rate limits, and what GitHub's answers left out,
@@ -826,6 +844,139 @@ mod tests {
             rx.recv().await,
             Some(Msg::Diff(p, DiffMsg::ThreadsLoaded(Err(ApiError::Internal(_))))) if p == DiffOf::Pr(pr.clone())
         ));
+    }
+
+    /// What runs commands, against a local GitHub at `base`.
+    fn effects(base: &str) -> (Effects, mpsc::UnboundedReceiver<Msg>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let reviews = Err("not here".to_owned());
+        let (save_review, writer) = review_writer(reviews.clone(), &tx);
+        let token = crate::api::auth::Token::new("t");
+        let effects = Effects {
+            gh: GitHub::with_base_uri(token, crate::store::Store::disabled(), base),
+            git: GitContext {
+                cache_root: "none".into(),
+                credentials: crate::git::credentials::Credentials::Ambient,
+                cwd: "none".into(),
+            },
+            tx,
+            fetches: HashMap::new(),
+            jobs: HashMap::new(),
+            reviews,
+            save_review,
+            writer,
+        };
+        (effects, rx)
+    }
+
+    /// A pull request comes twice from one fetch, and a list's next page
+    /// apart from it: once a refresh is asked for, neither lands on its
+    /// answer, however late GitHub sends it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_refresh_ends_the_requests_before_it() {
+        use crate::common::{PR_RESPONSE, Reply, answer_on};
+        use crate::data::Data;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::sync::Semaphore;
+
+        let threads = |id: usize| {
+            serde_json::json!([{
+                "id": id.to_string(), "unread": true, "reason": "mention",
+                "updated_at": "2026-10-03T12:00:00Z", "repository": {"full_name": "o/r"},
+                "subject": {"title": "T", "type": "PullRequest"}
+            }])
+        };
+        let pr = PrRef::parse("o/r#7").unwrap();
+        for key in [
+            DataKey::Pr(pr.clone()),
+            DataKey::Notifications(String::new()),
+        ] {
+            // The old request's end waits: `asked` once it's here, and
+            // answered once `late` has a permit.
+            let (asked, late) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+            let (here, wait) = (asked.clone(), late.clone());
+            let fetches = AtomicUsize::new(0);
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = answer_on(listener, move |request| {
+                let behind = request.body.contains("behindBy");
+                if behind || request.request_line.contains("page=2") {
+                    here.add_permits(1);
+                    tokio::task::block_in_place(|| {
+                        let waited = tokio::runtime::Handle::current().block_on(wait.acquire());
+                        waited.unwrap().forget();
+                    });
+                    return if behind {
+                        let count = r#"{"data":{"repository":{"ref":{"compare":{"behindBy":3}}}}}"#;
+                        Reply::new(200, count)
+                    } else {
+                        Reply::new(200, threads(100).to_string())
+                    };
+                }
+                let n = fetches.fetch_add(1, Ordering::SeqCst);
+                if request.request_line.starts_with("POST") {
+                    let state = if n == 0 { "OPEN" } else { "CLOSED" };
+                    let pr = PR_RESPONSE
+                        .replace(r#""state": "OPEN""#, &format!(r#""state": "{state}""#));
+                    return Reply::new(200, pr);
+                }
+                let link = r#"<https://api.github.com/notifications?page=2>; rel="next""#;
+                Reply::new(200, threads(n).to_string()).header("link", link)
+            });
+            let (mut effects, mut rx) = effects(&base);
+            let mut state = crate::state::tests::state();
+            let more = |state: &mut State| {
+                let after = state
+                    .data
+                    .get_mut(&key)
+                    .and_then(crate::state::Remote::ask_more);
+                Cmd::Api(Api::FetchMore {
+                    key: key.clone(),
+                    after: after.unwrap(),
+                })
+            };
+
+            // Fetched, and the old request for more of it is on its way.
+            state
+                .ensure(key.clone(), false)
+                .into_iter()
+                .for_each(|cmd| {
+                    effects.run(cmd);
+                });
+            while state.get(&key).is_none() || state.data[&key].loading {
+                let _ = apply_msg(&mut state, rx.recv().await.unwrap());
+            }
+            let is_list = matches!(key, DataKey::Notifications(_));
+            if is_list {
+                effects.run(more(&mut state));
+            }
+            asked.acquire().await.unwrap().forget();
+
+            // Refreshed, and the list's next page wanted again.
+            state.ensure(key.clone(), true).into_iter().for_each(|cmd| {
+                effects.run(cmd);
+            });
+            while state.data[&key].loading {
+                let _ = apply_msg(&mut state, rx.recv().await.unwrap());
+            }
+            if is_list {
+                let _ = more(&mut state);
+            }
+
+            // The old request's answer: all that's sent is read.
+            late.add_permits(1);
+            drop(effects);
+            while let Some(msg) = rx.recv().await {
+                let _ = apply_msg(&mut state, msg);
+            }
+            match state.get(&key) {
+                Some(Data::Pr(d)) => assert_eq!(d.state, crate::api::browse::PrState::Closed),
+                Some(Data::Notifications(inbox)) => {
+                    let ids: Vec<&str> = inbox.list.items.iter().map(|n| &*n.id).collect();
+                    assert_eq!(ids, ["1"]);
+                }
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     #[cfg(unix)]

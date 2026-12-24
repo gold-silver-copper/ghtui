@@ -412,13 +412,30 @@ fn a_next_page_from_before_a_refresh_is_not_the_one_after() {
     fetched(&mut state, key.clone(), list(&[14, 11, 8], Some("c2")));
     assert_eq!(press(&mut state, "<End><Enter>"), [more(&key, "c2")]);
     press(&mut state, "r");
+    // Refreshing stops that request: what it still sent comes first.
+    update(&mut state, next(list(&[7], None)));
     // A new issue pushed 8 to the second page.
     fetched(&mut state, key.clone(), list(&[20, 14, 11], Some("c2")));
     assert_eq!(press(&mut state, "<End><Enter>"), [more(&key, "c2")]);
-    update(&mut state, next(list(&[7], None)));
     update(&mut state, next(list(&[8, 7], None)));
     let Some(Data::Search(results)) = state.get(&key) else { panic!() };
     let SearchResults::Issues(r) = &**results else { panic!() };
     let shown: Vec<u64> = r.items.iter().map(|i| i.number).collect();
     assert_eq!(shown, [20, 14, 11, 8, 7]);
+}
+
+/// A refresh stops the next page's request, so if it then fails, the page
+/// can be asked for again.
+#[test]
+fn a_next_page_can_be_asked_again_after_a_failed_refresh() {
+    let mut state = with_search(SearchKind::Issues, "bug");
+    let (kind, query) = route(&state).search().unwrap();
+    let key = DataKey::Search(kind, query);
+    let results = fixtures::issue_results(Some("c2"));
+    fetched(&mut state, key.clone(), Data::from(results));
+    assert_eq!(press(&mut state, "<End><Enter>"), [more(&key, "c2")]);
+    assert!(!fixtures::asked(&press(&mut state, "r")).is_empty());
+    let failed = Err(ApiError::Network("down".into()));
+    update(&mut state, Msg::fetched(key.clone(), failed));
+    assert_eq!(press(&mut state, "<End><Enter>"), [more(&key, "c2")]);
 }

@@ -136,35 +136,6 @@ async fn tracks_rate_limit_headers() {
     assert_eq!(gh.rate_limits().rest.unwrap().remaining, 4321);
 }
 
-const PR_RESPONSE: &str = r#"{"data":{"repository":{
-  "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": false,
-  "viewerDefaultMergeMethod": "SQUASH", "viewerPermission": "WRITE",
-  "autoMergeAllowed": true,
-  "pullRequest":{
-  "id": "PR_7", "mergeStateStatus": "BEHIND",
-  "viewerCanClose": true, "viewerCanReopen": true, "viewerCanUpdate": true,
-  "viewerCanMergeAsAdmin": false, "viewerDidAuthor": false,
-  "maintainerCanModify": true, "isCrossRepository": true,
-  "viewerCanEnableAutoMerge": false, "viewerCanDisableAutoMerge": true,
-  "autoMergeRequest": {"enabledBy": {"login": "alice"}, "mergeMethod": "SQUASH"},
-  "isMergeQueueEnabled": true, "mergeQueueEntry": {"position": 2, "state": "AWAITING_CHECKS"},
-  "number": 7, "title": "Add thing", "body": "Body text", "url": "https://github.com/o/r/pull/7",
-  "isDraft": false, "state": "OPEN", "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-02T00:00:00Z",
-  "author": {"login": "alice"}, "repository": {"nameWithOwner": "o/r"},
-  "baseRefName": "main", "headRefName": "feature", "baseRefOid": "aaa", "headRefOid": "bbb",
-  "headRepository": {"nameWithOwner": "alice/r"},
-  "additions": 10, "deletions": 2, "changedFiles": 3, "mergeable": "MERGEABLE",
-  "reviewDecision": "APPROVED",
-  "labels": {"totalCount": 3, "nodes": [{"name": "bug", "color": "d73a4a"}]},
-  "milestone": {"number": 3, "title": "v1"},
-  "viewerCanReact": true, "viewerCanLabel": false, "viewerCanAssign": true,
-  "headRef": null, "viewerCanDeleteHeadRef": false, "locked": true, "activeLockReason": "TOO_HEATED",
-  "reactionGroups": [{"content": "THUMBS_UP", "viewerHasReacted": false, "reactors": {"totalCount": 5}}],
-  "assignees": {"totalCount": 1, "nodes": [{"login": "bob"}]},
-  "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]},
-  "comments": {"totalCount": 4}
-}}, "rateLimit": {"cost": 1, "limit": 5000, "remaining": 4999, "resetAt": "2026-01-01T01:00:00Z"}}}"#;
-
 #[tokio::test]
 async fn fetches_a_pull_request() {
     use ghtui::api::browse::PrState;
@@ -172,7 +143,11 @@ async fn fetches_a_pull_request() {
     use ghtui::api::model::{ChecksState, MergeState, Mergeable, ReviewDecision};
 
     let behind = r#"{"data":{"repository":{"ref":{"compare":{"behindBy":3}}}}}"#;
-    let (base, seen) = serve(vec![Reply::new(200, PR_RESPONSE), Reply::new(200, behind)]).await;
+    let (base, seen) = serve(vec![
+        Reply::new(200, common::PR_RESPONSE),
+        Reply::new(200, behind),
+    ])
+    .await;
     let gh = client(&base, Store::disabled());
     let pr = PrRef::parse("o/r#7").unwrap();
 

@@ -89,6 +89,8 @@ impl<T> Remote<T> {
         }
         self.loading = true;
         self.stale = false;
+        // A next page asked for before this belongs to the old list.
+        self.more = None;
         // What failed shows as loading again; what's there stays shown.
         if self.data.is_none() && self.error.is_some() {
             self.changed();
@@ -104,8 +106,6 @@ impl<T> Remote<T> {
                 self.data = Some(data);
                 self.error = None;
                 self.cached_at = None;
-                // A next page asked for before this belongs to the old list.
-                self.more = None;
                 self.extended = false;
             }
             Err(err) => self.error = Some(err.to_string()),

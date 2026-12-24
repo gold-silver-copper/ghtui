@@ -210,17 +210,16 @@ fn a_failed_refresh_keeps_the_view() {
 }
 
 /// A pull request comes twice from one fetch, the second time with how
-/// far behind it is: a refresh asked and answered in between is newer.
+/// far behind it is. A refresh stops that fetch, so what it still sent
+/// comes before the refresh's answer (see the runtime's
+/// `a_refresh_ends_the_requests_before_it`), which is what stays.
 #[test]
 fn a_refresh_is_not_undone_by_the_fetch_before_it() {
     let mut s = pr_with(|d| d.behind_by = None);
     let cmds = press(&mut s, "r");
     assert!(fixtures::asks_pr(&cmds, &pr()), "{cmds:?}");
-    pr_shows(&mut s, |d| d.state = PrState::Closed);
-    press(&mut s, "x");
-    assert_eq!(ask_labels(&s), ["Reopen"]);
-    press(&mut s, "<Esc>");
     pr_shows(&mut s, |d| d.behind_by = Some(2));
+    pr_shows(&mut s, |d| d.state = PrState::Closed);
     press(&mut s, "x");
     assert_eq!(ask_labels(&s), ["Reopen"]);
 }
