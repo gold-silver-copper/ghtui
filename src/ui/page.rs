@@ -296,13 +296,12 @@ impl PageLine {
                 continue;
             }
             let mut rest = String::new();
-            for c in seg.text.chars() {
-                let w = text::width(c.encode_utf8(&mut [0; 4]));
+            for (g, w) in text::graphemes(&seg.text) {
                 if skip >= w && rest.is_empty() {
                     skip = skip.saturating_sub(w);
                 } else {
                     skip = 0;
-                    rest.push(c);
+                    rest.push_str(g);
                 }
             }
             if !rest.is_empty() {
