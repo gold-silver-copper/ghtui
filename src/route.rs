@@ -1544,4 +1544,12 @@ pub(crate) mod tests {
             Some(Dest::from_url("https://github.com/stars/octocat"))
         );
     }
+
+    #[test]
+    fn the_palette_accepts_a_repository_path_with_a_leading_slash() {
+        assert_eq!(
+            parse_input("/o/r", None).map(|d| d.target),
+            Some(Target::Page(Route::code(RepoId::new("o", "r"))))
+        );
+    }
 }
