@@ -102,6 +102,8 @@ pub struct GitHub {
     doubts: Arc<Mutex<Vec<String>>>,
     /// Where responses are recorded, for the corpus (never by the app).
     recorder: Option<Arc<crate::api::corpus::Recorder>>,
+    /// Held while the threads marked done change.
+    marking: Arc<tokio::sync::Mutex<()>>,
     /// Doubled before each retry: the first waits twice this.
     backoff: Duration,
 }
@@ -231,6 +233,7 @@ impl GitHub {
             limits: Arc::default(),
             rejected: Arc::default(),
             left_out: Arc::default(),
+            marking: Arc::default(),
             doubts: Arc::default(),
             recorder: None,
             backoff: Duration::from_millis(250),
@@ -2446,7 +2449,7 @@ impl GitHub {
         };
         let mut done = self.done_threads().await;
         let (mut items, mut searched, mut page, mut more) = (Vec::new(), 0, first, false);
-        let (mut forgot, mut filtered) = (false, filter.after_fetching());
+        let mut filtered = filter.after_fetching();
         for _ in 0..INBOX_PAGES {
             let fetched = self
                 .rest_fetch(&filter.path(page, REST_PAGE), &what)
@@ -2457,7 +2460,10 @@ impl GitHub {
                 .filter_map(notifications::rest::Thread::into_notification)
                 .collect();
             // A thread marked done that GitHub updated since is back.
-            forgot |= done.forget_updated(&threads);
+            if done.forget_updated(&threads) {
+                let forget = |d: &mut notifications::Done| _ = d.forget_updated(&threads);
+                done = self.change_done(forget).await;
+            }
             filtered |= threads.iter().any(|n| done.hides(n));
             items.extend((threads.into_iter()).filter(|n| filter.keeps(n) && !done.hides(n)));
             more = fetched.link.as_deref().is_some_and(has_next);
@@ -2466,9 +2472,6 @@ impl GitHub {
             if !more || full || !filtered {
                 break;
             }
-        }
-        if forgot {
-            self.remember(notifications::Done::KEY, &done);
         }
         let cut = more && filtered && (items.len() as u64) < REST_PAGE;
         let inbox = notifications::Inbox {
@@ -2498,9 +2501,20 @@ impl GitHub {
         if threads.is_empty() {
             return;
         }
+        self.change_done(|d| d.mark(threads)).await;
+    }
+
+    /// Changes which threads are marked done, from what's kept now and one
+    /// change at a time, so none is lost; what's kept after.
+    async fn change_done(
+        &self,
+        change: impl FnOnce(&mut notifications::Done),
+    ) -> notifications::Done {
+        let _one = self.marking.lock().await;
         let mut done = self.done_threads().await;
-        done.mark(threads);
+        change(&mut done);
         self.remember(notifications::Done::KEY, &done);
+        done
     }
 
     /// How many of your notifications are unread, up to a page of them.
@@ -3214,7 +3228,7 @@ mod tests {
         let base = answer_on(listener, move |_| {
             if first.swap(false, Ordering::SeqCst) {
                 tokio::task::block_in_place(|| {
-                    tokio::runtime::Handle::current().block_on(writer.remember_done(&[done("2")]))
+                    tokio::runtime::Handle::current().block_on(writer.remember_done(&[done("2")]));
                 });
             }
             Reply::new(
