@@ -498,11 +498,15 @@ fn a_hidden_comment_selected_is_not_taken_for_the_description() {
     };
     fixtures::select_by(&mut s, fold);
     act(&mut s, Action::React);
+    says(&s, "Select a comment first");
     if let Some(Overlay::Picker(p)) = &s.overlay
         && let picker::Kind::Edit(crate::edit::Choosing::React { target, .. }) = &p.kind
     {
         assert_ne!(target.id, NodeId::new("I_14"), "it reacts to the issue");
     }
+    act(&mut s, Action::EditComment);
+    assert!(s.overlay.is_none());
+    says(&s, "Select a comment first");
 }
 
 #[test]
@@ -540,4 +544,33 @@ fn toggling_twice_leaves_a_removed_reviewer_off() {
     };
     assert_eq!(users, &[hubot]);
     assert_eq!(teams, &[core]);
+}
+
+#[test]
+fn a_selected_non_comment_never_edits_or_reacts_to_the_post() {
+    use crate::ui::page::Link;
+    for mut s in [with_issue(), with_pr(), with_pr_review(), with_discussion()] {
+        let height = s.page_height();
+        let mut checked = 0;
+        for i in 0..page(&s).page().items.len() {
+            s.screen_mut().page_mut().unwrap().select(i, height);
+            if matches!(page(&s).selected_link(), Some(Link::Quote { .. })) {
+                continue;
+            }
+            for action in [Action::React, Action::EditComment] {
+                if crate::review::takes(&s, action) {
+                    continue; // A draft has its own editor.
+                }
+                act(&mut s, action);
+                assert!(
+                    s.overlay.is_none(),
+                    "{action:?} on {:?}",
+                    page(&s).selected_link()
+                );
+                says(&s, "Select a comment first");
+            }
+            checked += 1;
+        }
+        assert!(checked > 0, "{:?}", s.route());
+    }
 }
