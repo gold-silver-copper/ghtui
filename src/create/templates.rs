@@ -324,4 +324,13 @@ mod tests {
         );
         assert_eq!(split("Title only"), ("Title only".into(), String::new()));
     }
+
+    #[test]
+    fn apostrophes_in_plain_labels_leave_the_next_label_separate() {
+        let c = chooser(&[file(
+            "bug.md",
+            "---\nname: Bug\nlabels: [won't fix, bug]\n---\nDetails",
+        )]);
+        assert_eq!(c.templates[0].labels, ["won't fix", "bug"]);
+    }
 }

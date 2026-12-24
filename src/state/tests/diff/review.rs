@@ -566,3 +566,21 @@ fn a_saved_review_read_while_a_draft_is_edited_keeps_both() {
     drafts.sort_unstable();
     assert_eq!(drafts, [(Some(5), "prior"), (Some(14), "new!")]);
 }
+
+#[test]
+fn unchanged_lines_ending_in_a_blank_do_not_start_a_suggestion() {
+    use crate::diff::anchor::{LinePos, Side};
+    let (mut s, _) = diff_state(120);
+    let right = |line| LinePos {
+        side: Side::Right,
+        line,
+    };
+    let purpose = EditPurpose::Suggest {
+        path: "src/point.rs".into(),
+        start: right(14),
+        end: right(15),
+        original: vec!["a".into(), "".into()],
+    };
+    update(&mut s, Msg::Edited(purpose, Ok("a\n\n".into())));
+    assert!(s.overlay.is_none(), "unchanged text opened a composer");
+}

@@ -3134,4 +3134,96 @@ mod tests {
         assert!(!error(None, serde_json::json!(["c"])).explains_null(&data));
         assert!(!error(Some("FORBIDDEN"), serde_json::json!(["c"])).explains_null(&data));
     }
+
+    #[tokio::test]
+    async fn private_search_keeps_the_pull_request_qualifier() {
+        use crate::common::{Reply, serve};
+        let data = json!({"data": {"search": {
+            "issueCount": 0, "repositoryCount": 0, "userCount": 0,
+            "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": []
+        }}});
+        let (base, seen) = serve(vec![
+            Reply::new(200, data.to_string()),
+            Reply::new(200, "{}"),
+        ])
+        .await;
+        let gh = GitHub::with_base_uri(Token::new("t"), Store::disabled(), &base);
+        gh.search(browse::SearchKind::Pulls, "is:private is:open", None)
+            .await
+            .unwrap();
+        let sent = seen.lock().unwrap()[0].json();
+        let query = sent["variables"]["query"].as_str().unwrap();
+        assert!(
+            query.split_whitespace().any(|q| q == "is:pr"),
+            "query: {query}"
+        );
+    }
+
+    fn thread(id: u32, updated_at: &str) -> Value {
+        json!({
+            "id": id.to_string(), "unread": false, "reason": "mention", "updated_at": updated_at,
+            "subject": {"title": "T", "type": "PullRequest"}, "repository": {"full_name": "o/r"}
+        })
+    }
+
+    #[tokio::test]
+    async fn the_inbox_skips_a_page_of_done_threads() {
+        use crate::common::{Reply, serve};
+        let old = "2026-10-03T12:00:00Z";
+        let page: Vec<_> = (1..=30).map(|i| thread(i, old)).collect();
+        let first = Reply::new(200, json!(page).to_string()).header(
+            "link",
+            r#"<https://api.github.com/notifications?page=2>; rel="next""#,
+        );
+        let second = Reply::new(200, json!([thread(31, old)]).to_string());
+        let (base, _) = serve(vec![first, second]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let gh = GitHub::with_base_uri(
+            Token::new("t"),
+            Store::open(&dir.path().join("cache.redb")),
+            &base,
+        );
+        let done: Vec<_> = (1..=30)
+            .map(|i| notifications::ThreadAt {
+                id: i.to_string(),
+                updated_at: old.into(),
+            })
+            .collect();
+        gh.remember_done(&done).await;
+        let inbox = gh.notifications("", None).await.unwrap();
+        let ids: Vec<_> = inbox.list.items.into_iter().map(|n| n.id).collect();
+        assert_eq!(ids, ["31"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refresh_preserves_threads_marked_done_while_it_was_loading() {
+        use crate::common::{Reply, answer_on};
+        let old = "2026-10-03T12:00:00Z";
+        let done = move |id: &str| notifications::ThreadAt {
+            id: id.into(),
+            updated_at: old.into(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("cache.redb"));
+        let writer = GitHub::new(Token::new("t"), store.clone(), Host::GITHUB_COM);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let first = AtomicBool::new(true);
+        let base = answer_on(listener, move |_| {
+            if first.swap(false, Ordering::SeqCst) {
+                tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(writer.remember_done(&[done("2")]))
+                });
+            }
+            Reply::new(
+                200,
+                json!([thread(1, "2026-10-04T12:00:00Z"), thread(2, old)]).to_string(),
+            )
+        });
+        let gh = GitHub::with_base_uri(Token::new("t"), store, &base);
+        gh.remember_done(&[done("1")]).await;
+        gh.notifications("", None).await.unwrap();
+        let inbox = gh.notifications("", None).await.unwrap();
+        let ids: Vec<_> = inbox.list.items.into_iter().map(|n| n.id).collect();
+        assert_eq!(ids, ["1"]);
+    }
 }

@@ -948,4 +948,10 @@ mod tests {
         assert!(matches!(access, Some(Refusal::Denied(w)) if w.contains("write access")));
         assert_eq!(refusal(AlertKind::Dependabot, 500, "x", None, None), None);
     }
+
+    #[test]
+    fn a_quoted_tool_name_is_one_code_scanning_parameter() {
+        let f = filter(AlertKind::CodeScanning, r#"tool:"Semgrep OSS""#);
+        assert_eq!(f.params, [("tool_name", "Semgrep OSS".to_owned())]);
+    }
 }
