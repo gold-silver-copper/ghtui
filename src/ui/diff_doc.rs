@@ -1906,6 +1906,18 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn revealing_a_line_in_a_collapsed_file_opens_its_gap() {
+        let mut doc = doc();
+        doc.set_open(0, false);
+        let line = LinePos {
+            side: Side::Right,
+            line: 25,
+        };
+        let at = doc.reveal_line(0, line);
+        assert_eq!(at.and_then(|p| doc.line_at(p, Side::Right)), Some(line));
+    }
+
+    #[test]
     fn rows_with_gaps_between_hunks() {
         let doc = doc();
         let a = &doc.files[0];
