@@ -1421,6 +1421,14 @@ pub(crate) mod tests {
         assert_eq!(decode(sent.path()), "/o/r/main/docs/a#b.txt", "{raw}");
     }
 
+    /// `:443` is no port at all in an `https://` link.
+    #[test]
+    fn a_host_with_https_own_port_owns_its_links() {
+        let _host = crate::host::set_for_test("ghe.example.com:443");
+        let repo = Route::code(RepoId::new("o", "r"));
+        assert_eq!(reopened(&repo), Target::Page(repo));
+    }
+
     #[test]
     fn list_queries_scope_to_the_repo() {
         let route = Route::Pulls(pulls::Pulls {
