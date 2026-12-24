@@ -501,7 +501,7 @@ pub(crate) fn on_edited(
             if let Some(Overlay::Compose(compose)) = &mut state.overlay {
                 let target = compose.target.clone();
                 let preview = compose.preview.clone();
-                **compose = Compose::new(theme, target, &text);
+                **compose = Compose::new(theme, target, text.trim_end_matches('\n'));
                 compose.preview = preview;
             }
         }
