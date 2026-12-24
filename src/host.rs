@@ -253,4 +253,10 @@ mod tests {
         );
         assert_eq!(Host::resolve(env(&[]), None), Ok(Host::GITHUB_COM));
     }
+
+    #[test]
+    fn github_com_with_https_port_uses_github_com_api() {
+        let host = Host::parse("github.com:443").unwrap();
+        assert_eq!(host.rest_api(), Host::GITHUB_COM.rest_api());
+    }
 }
