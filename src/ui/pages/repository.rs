@@ -637,4 +637,28 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn a_direct_diff_does_not_report_the_merge_base_file_count() {
+        use crate::api::browse::rest_compare::Compare;
+        let wire: Compare = serde_json::from_value(serde_json::json!({
+            "ahead_by": 0, "behind_by": 1, "total_commits": 0,
+            "base_commit": { "sha": "v2" }, "merge_base_commit": { "sha": "v1" },
+            "commits": [], "files": []
+        }))
+        .unwrap();
+        let mut page = Page::new(100);
+        compare(
+            &mut page,
+            &RepoId::new("o", "r"),
+            "v2..v1",
+            &wire.into_comparison(true),
+            0,
+        );
+        let text: Vec<_> = page.lines.iter().map(PageLine::text).collect();
+        assert!(
+            !text.iter().any(|l| l.contains("± 0 files changed")),
+            "{text:?}"
+        );
+    }
 }
