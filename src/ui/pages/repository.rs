@@ -503,17 +503,20 @@ pub fn compare(page: &mut Page, repo: &RepoId, spec: &str, c: &Comparison, now: 
     say(page, status, Role::Meta);
     let files = format!("{}#files", url::compare(repo, &c.from, &c.to));
     let changed = match c.files {
-        1 => "1 file changed".to_owned(),
+        None => "Files changed".to_owned(),
+        Some(1) => "1 file changed".to_owned(),
         // GitHub lists the first 300; the diff has them all.
-        n if c.files_capped => format!("{n}+ files changed"),
-        n => format!("{n} files changed"),
+        Some(n) if c.files_capped => format!("{n}+ files changed"),
+        Some(n) => format!("{n} files changed"),
     };
     let mut segs = vec![link_seg(page, format!("± {changed}"), files, Role::Link)];
-    segs.push(meta("  "));
-    segs.extend(changes(c.additions, c.deletions));
-    if c.files_capped {
-        // The lines counted are those of the files GitHub listed.
-        segs.push(meta(format!(" in the first {}", c.files)));
+    if let Some(files) = c.files {
+        segs.push(meta("  "));
+        segs.extend(changes(c.additions, c.deletions));
+        if c.files_capped {
+            // The lines counted are those of the files GitHub listed.
+            segs.push(meta(format!(" in the first {files}")));
+        }
     }
     page.wrapped(segs, 0, Frame::None);
     page.blank();
@@ -536,7 +539,7 @@ mod tests {
             ahead: 1,
             from: "a".into(),
             to: "b".into(),
-            files: 300,
+            files: Some(300),
             files_capped: true,
             additions: 10,
             deletions: 2,
@@ -660,5 +663,6 @@ mod tests {
             !text.iter().any(|l| l.contains("± 0 files changed")),
             "{text:?}"
         );
+        assert!(text.iter().any(|l| l == "± Files changed"), "{text:?}");
     }
 }

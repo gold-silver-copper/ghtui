@@ -2538,7 +2538,9 @@ pub struct Comparison {
     /// head, as full commit IDs.
     pub from: String,
     pub to: String,
-    pub files: u64,
+    /// How many files the diff changes. `None` for `a..b` when `a` has
+    /// commits `b` doesn't: GitHub lists those since the merge base.
+    pub files: Option<u64>,
     /// GitHub lists at most 300 files, so the counts may be short.
     pub files_capped: bool,
     pub additions: u64,
@@ -2595,6 +2597,7 @@ impl rest_compare::Compare {
             .commits
             .last()
             .map_or_else(|| self.merge_base_commit.sha.clone(), |c| c.sha.clone());
+        let counted = !direct || self.base_commit.sha == self.merge_base_commit.sha;
         let from = if direct {
             self.base_commit.sha
         } else {
@@ -2605,7 +2608,7 @@ impl rest_compare::Compare {
             behind: self.behind_by,
             to,
             from,
-            files: self.files.len() as u64,
+            files: counted.then_some(self.files.len() as u64),
             files_capped: self.files.len() >= COMPARE_FILES,
             additions: self.files.iter().map(|f| f.additions).sum(),
             deletions: self.files.iter().map(|f| f.deletions).sum(),

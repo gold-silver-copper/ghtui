@@ -1860,7 +1860,7 @@ pub fn comparison() -> Comparison {
         ),
         from: "1".repeat(40),
         to: "c".repeat(40),
-        files: 14,
+        files: Some(14),
         additions: 812,
         deletions: 40,
         ..Default::default()
