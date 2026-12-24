@@ -3358,6 +3358,29 @@ async fn a_jobs_annotations_come_with_it() {
     );
 }
 
+/// A commit may be named by a branch, whose name may hold a `#`.
+#[tokio::test]
+async fn a_commits_comments_are_read_and_written_at_a_ref_with_a_hash() {
+    use ghtui::api::change::Change;
+    let (gh, seen) = github(vec![Reply::new(200, "[]"), Reply::new(201, "{}")]).await;
+    let repo = RepoId::new("o", "r");
+    let _ = gh.commit_comments(&repo, "fix#1").await;
+    let change = Change::CommitComment {
+        repo,
+        oid: "fix#1".into(),
+        body: "Why this?".into(),
+    };
+    let _ = gh.change(&change).await;
+    let lines: Vec<String> = (seen.lock().unwrap().iter())
+        .map(|s| s.request_line.clone())
+        .collect();
+    assert!(
+        lines[0].starts_with("GET /repos/o/r/commits/fix%231/comments")
+            && lines[1].starts_with("POST /repos/o/r/commits/fix%231/comments"),
+        "{lines:?}"
+    );
+}
+
 /// A review's summary is edited, and your pending review deleted, with
 /// their own mutations; a commit is commented on, and its comments read,
 /// through REST.
