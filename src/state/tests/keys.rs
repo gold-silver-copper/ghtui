@@ -693,3 +693,17 @@ fn vim_keys_work_in_the_menu() {
     press(&mut s, "<Space><Right>");
     assert!(!matches!(s.overlay, Some(Overlay::Menu(_))));
 }
+
+/// A quote reply's own words are a paragraph below the quote.
+#[test]
+fn what_is_typed_after_a_quote_is_outside_it() {
+    let mut s = super::sized(super::with_issue(), 100, 40);
+    select_comment(&mut s, "hubot", "");
+    press(&mut s, ">");
+    press(&mut s, "Yes");
+    let cmds = press(&mut s, "<C-s>");
+    let (Change::Comment { body, .. }, _) = fixtures::sent_change(&cmds) else {
+        panic!("{cmds:?}")
+    };
+    assert!(body.ends_with("centered?\n\nYes"), "{body:?}");
+}
