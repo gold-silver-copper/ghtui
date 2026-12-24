@@ -531,7 +531,11 @@ impl Job for Commit {
                     )));
                 }
                 let blob = format!("{}:{path}", self.seen);
-                let output = repo.cmd().args(["cat-file", "blob", &blob]).output().await?;
+                let output = repo
+                    .cmd()
+                    .args(["cat-file", "blob", &blob])
+                    .output()
+                    .await?;
                 let bytes = crate::git::checked(&output, "cat-file blob")?;
                 let text = std::str::from_utf8(bytes).map_err(|_| {
                     Failure::msg(format!("{path} isn't UTF-8: no suggestions committed"))
