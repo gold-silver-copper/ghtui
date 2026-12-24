@@ -1536,4 +1536,12 @@ pub(crate) mod tests {
         });
         assert_eq!(page(&route.url()), route);
     }
+
+    #[test]
+    fn the_palette_opens_stars_as_a_user_page() {
+        assert_eq!(
+            parse_input("stars/octocat", None),
+            Some(Dest::from_url("https://github.com/stars/octocat"))
+        );
+    }
 }
