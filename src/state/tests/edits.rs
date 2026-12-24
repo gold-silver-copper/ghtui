@@ -451,3 +451,34 @@ fn an_unidentified_comment_does_not_edit_the_description() {
         says(&s, "GitHub didn't");
     }
 }
+
+#[test]
+fn a_label_checked_then_unchecked_is_not_removed_when_someone_adds_it() {
+    let mut s = issue_with(|_| {});
+    let cmds = act(&mut s, Action::EditLabels);
+    fixtures::served(&mut s, &cmds);
+    press(&mut s, "<Down><Down><Enter><Enter>");
+    let mut sidebar = fixtures::sidebar();
+    let added = sidebar.all_labels.items[1].clone();
+    sidebar.labels.items.push(added);
+    let key = DataKey::Sidebar(ghtui(), 14);
+    fetched(&mut s, key, Data::from(sidebar));
+    let cmds = press(&mut s, "<C-s>");
+    let sent = fixtures::changes(&cmds);
+    assert!(sent.is_empty(), "sent {sent:?}");
+}
+
+#[test]
+fn a_label_unchecked_then_checked_is_not_added_back_when_someone_removes_it() {
+    let mut s = issue_with(|_| {});
+    let cmds = act(&mut s, Action::EditLabels);
+    fixtures::served(&mut s, &cmds);
+    press(&mut s, "<Enter><Enter>");
+    let mut sidebar = fixtures::sidebar();
+    sidebar.labels.items.remove(0);
+    let key = DataKey::Sidebar(ghtui(), 14);
+    fetched(&mut s, key, Data::from(sidebar));
+    let cmds = press(&mut s, "<C-s>");
+    let sent = fixtures::changes(&cmds);
+    assert!(sent.is_empty(), "sent {sent:?}");
+}
