@@ -208,3 +208,19 @@ fn a_failed_refresh_keeps_the_view() {
     );
     assert_eq!(top(&state), before);
 }
+
+/// A pull request comes twice from one fetch, the second time with how
+/// far behind it is: a refresh asked and answered in between is newer.
+#[test]
+fn a_refresh_is_not_undone_by_the_fetch_before_it() {
+    let mut s = pr_with(|d| d.behind_by = None);
+    let cmds = press(&mut s, "r");
+    assert!(fixtures::asks_pr(&cmds, &pr()), "{cmds:?}");
+    pr_shows(&mut s, |d| d.state = PrState::Closed);
+    press(&mut s, "x");
+    assert_eq!(ask_labels(&s), ["Reopen"]);
+    press(&mut s, "<Esc>");
+    pr_shows(&mut s, |d| d.behind_by = Some(2));
+    press(&mut s, "x");
+    assert_eq!(ask_labels(&s), ["Reopen"]);
+}
