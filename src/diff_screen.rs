@@ -1449,6 +1449,12 @@ pub(crate) fn update(state: &mut State, of: &DiffOf, msg: DiffMsg) -> Cmds {
         }
         DiffMsg::CommitsListed(Ok(commits)) => {
             edit(state, of, |i| i.commits = commits);
+            if !state.may_prompt() || state.screen().diff().is_none_or(|s| s.of != *of) {
+                let key = state.first_key(Action::PickCommits);
+                return state.just_say(format!(
+                    "Listed commits for {pr}: {key} in its diff chooses one"
+                ));
+            }
             state.notices.dismiss();
             return state.open_picker(picker::Kind::Commits { mark: None });
         }

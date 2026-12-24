@@ -622,6 +622,7 @@ fn late_commit_listing_keeps_an_open_comment() {
         matches!(&s.overlay, Some(Overlay::Compose(c)) if c.text() == "nit"),
         "late commit list replaced the composer"
     );
+    fixtures::says(&s, "P in its diff");
 }
 
 #[test]

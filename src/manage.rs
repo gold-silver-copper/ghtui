@@ -1115,6 +1115,11 @@ pub fn after(state: &mut State, change: &Change) -> Cmds {
             "Made {name}; ghtui isn't running in a clone of {repo} to check it out"
         ));
     }
+    if !state.may_prompt() {
+        return state.just_say(format!(
+            "Made {name}: use git switch in your clone to check it out"
+        ));
+    }
     let pick = Pick::Checkout {
         repo: repo.clone(),
         branch: name.clone(),

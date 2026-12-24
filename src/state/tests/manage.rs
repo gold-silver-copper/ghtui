@@ -593,6 +593,7 @@ fn branch_creation_reply_keeps_an_open_comment() {
         matches!(&s.overlay, Some(Overlay::Compose(c)) if c.text() == "On it"),
         "checkout offer replaced the composer"
     );
+    says(&s, "git switch in your clone");
 }
 
 #[test]
