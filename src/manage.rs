@@ -103,8 +103,11 @@ fn selected_comment(state: &State, about: &Subject) -> Result<Said, String> {
     let p = (state.screen().page()).ok_or("Hiding works on a comment in a conversation")?;
     let next = state.first_key(Action::Down);
     // A comment's box, or a hidden one's fold, which its anchor names.
-    let (by, number) = match p.selected_link() {
-        Some(Link::Quote { author, at, .. }) => (Some((author, at)), None),
+    let (id, number) = match p.selected_link() {
+        Some(Link::Quote { id: None, .. }) => {
+            return Err("GitHub didn't identify that comment".into());
+        }
+        Some(Link::Quote { id, .. }) => (id.as_ref(), None),
         Some(Link::Review(crate::ui::page::ReviewLink::Fold(anchor))) => {
             let n = (anchor.strip_prefix("issuecomment-"))
                 .or_else(|| anchor.strip_prefix("discussioncomment-"))
@@ -113,13 +116,13 @@ fn selected_comment(state: &State, about: &Subject) -> Result<Said, String> {
         }
         _ => (None, None),
     };
-    if by.is_none() && number.is_none() {
+    if id.is_none() && number.is_none() {
         return Err(format!(
             "Select a comment first: {next} goes comment by comment"
         ));
     }
-    let is = |c: &crate::api::browse::Comment| match by {
-        Some((author, at)) => c.author == *author && c.created_at == *at,
+    let is = |c: &crate::api::browse::Comment| match id {
+        Some(id) => c.editable.as_ref().is_some_and(|e| e.id == *id),
         None => c.id.is_some() && c.id == number,
     };
     let found = match about {

@@ -103,13 +103,13 @@ pub fn view(state: &State, frame: &mut Frame, now: u64) {
                     Target::Conversation {
                         quoting: Some(at), ..
                     } => (Some(at), true),
-                    Target::Edit(e) => (Some(&e.at), false),
+                    Target::Edit(e) => (Some(&e.id), false),
                     Target::Discussion(w) => w.place(),
                     _ => (None, false),
                 };
                 let comment = at.and_then(|at| {
                     page.items.iter().find(|it| {
-                        matches!(page.target(it.link), Some(Link::Quote { at: was, .. }) if was == at)
+                        matches!(page.target(it.link), Some(Link::Quote { id: Some(was), .. }) if was == at)
                     })
                 });
                 // A form's text box, or the conversation's comment box.

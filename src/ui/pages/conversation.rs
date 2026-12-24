@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::api::browse::DiscussionComment;
-use crate::api::edit::Reaction;
+use crate::api::edit::{Editable, Reaction};
 use crate::ui::page::ReviewLink;
 use std::collections::HashSet;
 
@@ -42,10 +42,10 @@ impl<'a> Conversation<'a> {
         verb: &str,
         when: &str,
         body: &str,
-        reactions: &[Reaction],
+        editable: &Editable,
     ) {
         let badge = self.badge(false, self.op);
-        self.said_at(page, None, self.op, verb, when, body, badge, reactions);
+        self.said_at(page, None, self.op, verb, when, body, badge, Some(editable));
     }
 
     /// A comment's badge: New when it came in since you started looking,
@@ -70,7 +70,7 @@ impl<'a> Conversation<'a> {
         when: &str,
         body: &str,
         chip: Option<Seg>,
-        reactions: &[Reaction],
+        editable: Option<&Editable>,
     ) {
         if let Some(anchor) = anchor {
             page.anchor(anchor);
@@ -85,12 +85,16 @@ impl<'a> Conversation<'a> {
             } else {
                 markdown::render(page, body, Some(&self.base), Frame::Body);
             }
-            reaction_chips(page, reactions);
+            if let Some(e) = editable {
+                reaction_chips(page, &e.reactions);
+            }
         });
         // The whole comment is a row: Enter quote-replies, as GitHub's `r` does.
         let quote = page.link(Link::Quote {
             author: author.to_owned(),
-            at: when.to_owned(),
+            id: editable
+                .map(|e| e.id.clone())
+                .filter(|id| !id.as_str().is_empty()),
             body: body.to_owned(),
         });
         page.item(start, quote);
@@ -119,15 +123,15 @@ impl<'a> Conversation<'a> {
             "" => "Hidden".to_owned(),
             r => format!("Hidden as {}", r.replace('_', "-").to_lowercase()),
         });
-        let reactions = c.editable.as_ref().map_or(&[][..], |e| &e.reactions);
+        let editable = c.editable.as_ref();
         let (author, at, text) = (&c.author, &c.created_at, &c.body);
         let (Some(hidden), Some(anchor)) = (hidden, anchor.clone()) else {
-            self.said_at(page, anchor, author, verb, at, text, badge, reactions);
+            self.said_at(page, anchor, author, verb, at, text, badge, editable);
             return;
         };
         let fold = Link::Review(ReviewLink::Fold(anchor.clone()));
         if self.unfolded.contains(&anchor) {
-            self.said_at(page, Some(anchor), author, verb, at, text, badge, reactions);
+            self.said_at(page, Some(anchor), author, verb, at, text, badge, editable);
             item(page, fold, |page, link| {
                 let segs = vec![
                     Seg::linked(format!("▾ {hidden}"), Role::Link, link),
@@ -385,8 +389,7 @@ pub fn issue(page: &mut Page, d: &IssueDetail, marks: Marks<'_>, cx: PageCtx<'_>
         );
     }
     let talk = Conversation::new(&d.repo, "HEAD", &d.author, now, marks.unfolded);
-    let reactions = &d.editable.reactions;
-    talk.opened(page, "opened", &d.created_at, &d.body, reactions);
+    talk.opened(page, "opened", &d.created_at, &d.body, &d.editable);
     earlier_here(page, &d.timeline, "comment or event", "comments and events");
     let place = timeline::Place {
         repo: &d.repo,
@@ -464,8 +467,7 @@ pub fn discussion(
     page.wrapped(segs, 0, Frame::None);
     page.rule(0, Frame::None);
     let talk = Conversation::new(&d.repo, "HEAD", &d.author, cx.now, unfolded);
-    let reactions = &d.editable.reactions;
-    talk.opened(page, "started", &d.created_at, &d.body, reactions);
+    talk.opened(page, "started", &d.created_at, &d.body, &d.editable);
     let anchor = |c: &Comment| c.id.map(|id| format!("discussioncomment-{id}"));
     let new = |c: &Comment| c.id.is_some_and(|id| fresh.contains(&id));
     let comment = |page: &mut Page, c: &DiscussionComment, anchored: bool| {

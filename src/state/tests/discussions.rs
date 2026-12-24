@@ -150,3 +150,20 @@ fn comments_are_reacted_to_edited_and_deleted() {
         (&delete, &By::Confirm(about()))
     );
 }
+
+#[test]
+fn reactions_name_the_selected_discussion_comment_even_with_matching_times() {
+    let mut s = with_discussion();
+    deliver(&mut s, |d| {
+        let first = &d.answer.as_ref().unwrap().comment;
+        let second = &mut d.comments.items.last_mut().unwrap().comment;
+        second.author.clone_from(&first.author);
+        second.created_at.clone_from(&first.created_at);
+    });
+    select_comment(&mut s, "hubot", "Drafts");
+    press(&mut s, "+");
+    let cmds = press(&mut s, "<Enter>");
+    assert!(
+        matches!(fixtures::sent_change(&cmds).0, Change::Edit(Edit::React { subject, .. }) if *subject == NodeId::new("DC_18765100"))
+    );
+}

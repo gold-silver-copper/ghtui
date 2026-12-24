@@ -431,3 +431,23 @@ fn editing_targets_the_selected_comment_when_timestamps_match() {
     };
     assert_eq!(fixtures::sent_change(&cmds).0, &Change::Edit(edit));
 }
+
+#[test]
+fn an_unidentified_comment_does_not_edit_the_description() {
+    let mut s = issue_with(|d| {
+        let mut c = d.first_comment().unwrap().clone();
+        c.editable = None;
+        d.timeline = vec![crate::api::timeline::Item::Comment(c)].into();
+    });
+    select_comment(&mut s, "hubot", "");
+    for action in [
+        Action::EditComment,
+        Action::DeleteComment,
+        Action::React,
+        Action::HideComment,
+    ] {
+        assert!(act(&mut s, action).is_empty());
+        assert!(s.overlay.is_none());
+        says(&s, "GitHub didn't");
+    }
+}

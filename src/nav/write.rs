@@ -1,6 +1,7 @@
 //! Writing: star and comment.
 
 use super::*;
+use crate::api::model::NodeId;
 use crate::route::{code, discussions, issues, pulls};
 
 pub fn star(state: &mut State) -> Cmds {
@@ -37,9 +38,9 @@ pub fn set_starred(state: &mut State, repo: &RepoId, starred: bool) {
 pub(super) fn quote_reply(state: &mut State) -> Cmds {
     let Screen::Page(p) = state.screen() else { return Cmds::new() };
     match p.selected_link().cloned() {
-        Some(Link::Quote { author, body, at }) => {
+        Some(Link::Quote { author, body, id }) => {
             let quoted: String = body.trim().lines().map(|l| format!("> {l}\n")).collect();
-            comment_with(state, &format!("> @{author} wrote:\n{quoted}\n"), Some(at))
+            comment_with(state, &format!("> @{author} wrote:\n{quoted}\n"), id)
         }
         _ => {
             let down = state.first_key(Action::Down);
@@ -51,8 +52,8 @@ pub(super) fn quote_reply(state: &mut State) -> Cmds {
 }
 
 /// Opens the composer on the issue or pull request on screen, starting
-/// with `text` (quoting the comment made `quoting`).
-pub(super) fn comment_with(state: &mut State, text: &str, quoting: Option<String>) -> Cmds {
+/// with `text` (quoting the comment `quoting`).
+pub(super) fn comment_with(state: &mut State, text: &str, quoting: Option<NodeId>) -> Cmds {
     let target = match state.route() {
         Some(Route::Issues(issues::Issue { repo, number })) => {
             let key = DataKey::Issue(repo.clone(), *number);

@@ -23,11 +23,11 @@ pub enum Target {
     /// A review's comment, reply or draft.
     Review(Comment),
     /// A comment on an issue or pull request's conversation, posted right
-    /// away; quoting the comment made `quoting` (its time, as links name it).
+    /// away; quoting the comment with ID `quoting`.
     Conversation {
         subject_id: NodeId,
         name: String,
-        quoting: Option<String>,
+        quoting: Option<NodeId>,
     },
     /// A comment on a commit as a whole, posted right away.
     Commit { repo: RepoId, oid: String },

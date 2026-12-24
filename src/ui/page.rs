@@ -46,10 +46,10 @@ pub enum Link {
     FindFile,
     /// A Home section, by its place: its whole list, or what's wrong.
     Section(usize),
-    /// Reply quoting the comment `author` wrote `at` a time, its id.
+    /// A comment and its identity for actions on it, when GitHub supplied one.
     Quote {
         author: String,
-        at: String,
+        id: Option<crate::api::model::NodeId>,
         body: String,
     },
     /// One of a form's rows.
@@ -425,7 +425,7 @@ impl Page {
     pub fn find(&self, link: &Link, near: usize) -> Option<usize> {
         let same = |l: &Link| match (l, link) {
             // An edited comment is still the same comment.
-            (Link::Quote { at, .. }, Link::Quote { at: was, .. }) => at == was,
+            (Link::Quote { id: Some(id), .. }, Link::Quote { id: Some(was), .. }) => id == was,
             _ => l == link || *link == Link::More,
         };
         let items = self.items.iter().enumerate();

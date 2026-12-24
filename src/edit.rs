@@ -46,8 +46,6 @@ pub struct Editing {
     pub id: NodeId,
     /// The issue or pull request it's on, which follows GitHub after.
     pub about: Subject,
-    /// When it was written: on a page, the composer takes its box's place.
-    pub at: String,
     /// "the description", "hubot's comment".
     pub name: String,
 }
@@ -168,7 +166,6 @@ struct Spot<'a> {
     editable: &'a Editable,
     body: &'a str,
     author: &'a str,
-    at: &'a str,
 }
 
 impl Spot<'_> {
@@ -206,7 +203,6 @@ fn detail<'a>(state: &'a State, about: &Subject) -> Option<Detail<'a>> {
                     editable: &$d.editable,
                     body: &$d.body,
                     author: &$d.author,
-                    at: &$d.created_at,
                 },
                 title: &$d.title,
                 sidebar: $d.sidebar,
@@ -245,7 +241,7 @@ fn description<'a>(state: &'a State, about: &Subject) -> Result<Spot<'a>, String
 /// `fallback`, the description when no comment is.
 fn page_spot<'a>(state: &'a State, about: &Subject, fallback: bool) -> Result<Spot<'a>, String> {
     let p = state.screen().page().ok_or_else(String::new)?;
-    let Some(crate::ui::page::Link::Quote { author, at, .. }) = p.selected_link() else {
+    let Some(crate::ui::page::Link::Quote { id, .. }) = p.selected_link() else {
         if fallback {
             return description(state, about);
         }
@@ -254,14 +250,17 @@ fn page_spot<'a>(state: &'a State, about: &Subject, fallback: bool) -> Result<Sp
             "Select a comment first: {next} goes comment by comment"
         ));
     };
+    let id = id
+        .as_ref()
+        .ok_or("GitHub didn't say what you may do with it")?;
     let said = description(state, about)?;
-    if said.at == at && said.author == author {
+    if said.editable.id == *id {
         return Ok(said);
     }
     let timeline = timeline(state, about).unwrap_or_default();
     // A review's summary is written like a comment.
     let review = timeline.iter().find_map(|i| match i {
-        crate::api::timeline::Item::Review(r) if r.at == *at && r.author == *author => Some(r),
+        crate::api::timeline::Item::Review(r) if r.editable.id == *id => Some(r),
         _ => None,
     });
     if let Some(r) = review {
@@ -270,13 +269,12 @@ fn page_spot<'a>(state: &'a State, about: &Subject, fallback: bool) -> Result<Sp
             editable: &r.editable,
             body: &r.body,
             author: &r.author,
-            at: &r.at,
         });
     }
     let found = (timeline.iter())
         .find_map(|i| match i {
             crate::api::timeline::Item::Comment(c)
-                if c.created_at == *at && c.author == *author =>
+                if c.editable.as_ref().is_some_and(|e| e.id == *id) =>
             {
                 Some(c)
             }
@@ -289,9 +287,8 @@ fn page_spot<'a>(state: &'a State, about: &Subject, fallback: bool) -> Result<Sp
             editable,
             body: &c.body,
             author: &c.author,
-            at: &c.created_at,
         }),
-        None => Err("That's a review's summary: ghtui edits comments and descriptions".into()),
+        None => Err("That comment is no longer here".into()),
     }
 }
 
@@ -337,7 +334,6 @@ fn diff_spot(state: &State) -> Result<Spot<'_>, String> {
         editable: c.editable.as_ref().ok_or(move_to)?,
         body: &c.body,
         author: &c.author,
-        at: "",
     })
 }
 
@@ -375,7 +371,6 @@ fn plan(state: &State, action: Action) -> Result<Step, String> {
                 of: spot.of,
                 id: spot.editable.id.clone(),
                 about,
-                at: spot.at.to_owned(),
                 name: spot.name(),
             };
             Ok(Step::Compose(

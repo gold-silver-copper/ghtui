@@ -683,7 +683,7 @@ pub(super) fn review(
             // edits it.
             let quote = page.link(Link::Quote {
                 author: r.author.clone(),
-                at: r.at.clone(),
+                id: (!r.editable.id.as_str().is_empty()).then(|| r.editable.id.clone()),
                 body: r.body.clone(),
             });
             page.item(start, quote);
@@ -1034,7 +1034,7 @@ pub fn commit_comments(
             None => "commented".to_owned(),
         };
         let (anchor, when) = (Some(c.anchor()), &c.created_at);
-        talk.said_at(page, anchor, &c.author, &verb, when, &c.body, None, &[]);
+        talk.said_at(page, anchor, &c.author, &verb, when, &c.body, None, None);
         if let Some((place, target)) = at {
             let text = format!("Open {place} in the diff");
             item(page, target, |page, link| {
