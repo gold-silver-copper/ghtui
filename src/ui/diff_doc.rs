@@ -1231,7 +1231,7 @@ impl Doc {
                 let next_is_thread = matches!(
                     self.row(Pos {
                         file: pos.file,
-                        row: pos.row + 1
+                        row: self.line_end(pos).row + 1
                     }),
                     Some(Row::Thread(_))
                 );
