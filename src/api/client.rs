@@ -3194,4 +3194,36 @@ mod tests {
         let ids: Vec<_> = inbox.list.items.into_iter().map(|n| n.id).collect();
         assert_eq!(ids, ["31"]);
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refresh_preserves_threads_marked_done_while_it_was_loading() {
+        use crate::common::{Reply, answer_on};
+        let old = "2026-10-03T12:00:00Z";
+        let done = move |id: &str| notifications::ThreadAt {
+            id: id.into(),
+            updated_at: old.into(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("cache.redb"));
+        let writer = GitHub::new(Token::new("t"), store.clone(), Host::GITHUB_COM);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let first = AtomicBool::new(true);
+        let base = answer_on(listener, move |_| {
+            if first.swap(false, Ordering::SeqCst) {
+                tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(writer.remember_done(&[done("2")]))
+                });
+            }
+            Reply::new(
+                200,
+                json!([thread(1, "2026-10-04T12:00:00Z"), thread(2, old)]).to_string(),
+            )
+        });
+        let gh = GitHub::with_base_uri(Token::new("t"), store, &base);
+        gh.remember_done(&[done("1")]).await;
+        gh.notifications("", None).await.unwrap();
+        let inbox = gh.notifications("", None).await.unwrap();
+        let ids: Vec<_> = inbox.list.items.into_iter().map(|n| n.id).collect();
+        assert_eq!(ids, ["1"]);
+    }
 }
