@@ -1233,14 +1233,8 @@ impl Doc {
             }),
             Some(Row::Line(_) | Row::Split { .. }) => {
                 // Collapsed threads only show as a gutter marker.
-                let next_is_thread = matches!(
-                    self.row(Pos {
-                        file: pos.file,
-                        row: self.line_end(pos).row + 1
-                    }),
-                    Some(Row::Thread(_))
-                );
-                !next_is_thread && self.annotation_at(pos).is_some_and(unresolved)
+                self.annotation_at(pos)
+                    .is_some_and(|i| unresolved(i) && !self.thread_open(i))
             }
             _ => false,
         }
@@ -2396,6 +2390,20 @@ pub(crate) mod tests {
         }
 
         #[test]
+        fn thread_navigation_stops_once_under_a_move_marker() {
+            let mut doc = super::better::moved("fn main() {}\n");
+            let mut thread = ann("open", Side::Left, Some(2));
+            thread.path = "a.rs".into();
+            set_annotations(&mut doc, vec![thread]);
+            let first = doc.next_thread(Pos::default()).unwrap();
+            assert!(matches!(doc.row(first), Some(Row::Thread(_))));
+            assert_eq!(doc.next_thread(first), None);
+            doc.toggle_thread(0);
+            let collapsed = doc.next_thread(Pos::default()).unwrap();
+            assert!(matches!(doc.row(collapsed), Some(Row::Line(_))));
+        }
+
+        #[test]
         fn next_thread_skips_resolved_ones() {
             let mut doc = doc();
             let mut resolved = ann("r", Side::Right, Some(5));
@@ -2637,7 +2645,7 @@ pub(crate) mod tests {
         }
 
         /// A function moved from a.rs, where `rest` is left, to b.rs.
-        fn moved(rest: &str) -> Doc {
+        pub(super) fn moved(rest: &str) -> Doc {
             let block = "fn helper(x: u32) -> u32 {\n    let y = x * 2;\n    y + 1\n}\n";
             let mut doc = Doc::new(
                 vec![changed("a.rs"), changed("b.rs")],
