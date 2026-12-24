@@ -493,7 +493,7 @@ impl Repo {
             return Ok(Vec::new());
         }
         let mut cmd = self.cmd_here();
-        cmd.args(["grep", "-l", "-w", "-F", "-e", word, commit]);
+        cmd.args(["grep", "-z", "-l", "-w", "-F", "-e", word, commit]);
         let output = cmd.output().await?;
         // git grep exits 1 when no files match.
         if output.status.code() == Some(1) {
@@ -502,7 +502,7 @@ impl Repo {
         let out = stdout(&output, "grep")?;
         let prefix = format!("{commit}:");
         Ok(out
-            .lines()
+            .split('\0')
             .filter_map(|l| l.strip_prefix(&prefix))
             .map(str::to_owned)
             .collect())
