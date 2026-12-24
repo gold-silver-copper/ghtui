@@ -211,8 +211,13 @@ impl Repo {
         let base_ref = Self::ref_name(number, "base");
         progress(format!("Fetching #{number}"));
         let head_spec = format!("+refs/pull/{number}/head:{head_ref}");
-        let base_spec = format!("+refs/heads/{base_branch}:{base_ref}");
-        self.fetch(&[&head_spec, &base_spec], progress).await?;
+        // A closed PR's base branch may no longer exist.
+        if base_oid.is_some() {
+            self.fetch(&[&head_spec], progress).await?;
+        } else {
+            let base_spec = format!("+refs/heads/{base_branch}:{base_ref}");
+            self.fetch(&[&head_spec, &base_spec], progress).await?;
+        }
         let head = self.rev_parse(&head_ref).await?;
         let base = match base_oid {
             Some(oid) => {
