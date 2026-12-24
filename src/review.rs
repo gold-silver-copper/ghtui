@@ -1013,6 +1013,15 @@ pub(crate) fn save(
             crate::act::send(reply, crate::act::By::Reply(pr)).into()
         }
         Comment::Draft { id } => {
+            // A reload can replace the diff while the composer stays open.
+            if !diff.inputs().review.pending.iter().any(|d| d.id == id) {
+                let why = if diff.inputs().review_loaded {
+                    "This draft is no longer in your review"
+                } else {
+                    "Still reading your saved drafts; try again in a moment"
+                };
+                return crate::forms::say(state, why.into());
+            }
             let save = diff.edit_review(&pr, |i| {
                 if let Some(d) = i.review.pending.iter_mut().find(|d| d.id == id) {
                     if let Some(head) = head

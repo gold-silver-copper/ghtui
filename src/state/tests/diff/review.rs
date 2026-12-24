@@ -810,3 +810,31 @@ fn a_review_records_the_submitted_head_even_if_the_diff_reloads() {
         if review.last_reviewed_head.as_ref() == Some(&submitted)))
     );
 }
+
+#[test]
+fn editing_a_draft_survives_the_wait_for_saved_drafts_after_a_reload() {
+    let draft = fixtures::draft(1, 14, "nit");
+    let (mut s, pr) = on_draft(vec![draft.clone()], 1);
+    press(&mut s, "<Enter>!");
+    let diff = DiffState::fresh();
+    let job = diff.job;
+    s.diffs.insert(DiffOf::Pr(pr.clone()), diff);
+    diff_msg(&mut s, &pr, fixtures::no_files(job, &"f".repeat(40)));
+    press(&mut s, "<C-s>");
+    assert_eq!(overlay!(s, Compose).text(), "nit!");
+    assert!(
+        overlay!(s, Compose)
+            .sent
+            .error()
+            .unwrap()
+            .contains("Still reading your saved drafts")
+    );
+    let saved = ReviewState {
+        pending: vec![draft],
+        ..Default::default()
+    };
+    diff_msg(&mut s, &pr, DiffMsg::ReviewLoaded(Ok(saved)));
+    let cmds = press(&mut s, "<C-s>");
+    assert!(matches!(cmds.as_slice(), [Cmd::SaveReview(_, review)]
+        if review.pending == [fixtures::draft(1, 14, "nit!")]));
+}
