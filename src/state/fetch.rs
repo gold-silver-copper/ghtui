@@ -14,6 +14,8 @@ pub struct Remote<T> {
     pub cached_at: Option<u64>,
     /// When it was last asked for (Unix seconds), to know when it's old.
     pub asked_at: Option<u64>,
+    /// When the successful request for the data on screen started.
+    pub fetched_at: Option<u64>,
     /// The cursor a next page was asked after, while that page is on its way.
     pub(super) more: Option<String>,
     /// A write was made since the last fetch was asked for.
@@ -35,6 +37,7 @@ impl<T> Default for Remote<T> {
             error: None,
             cached_at: None,
             asked_at: None,
+            fetched_at: None,
             more: None,
             stale: false,
             extended: false,
@@ -104,6 +107,7 @@ impl<T> Remote<T> {
                 self.data = Some(data);
                 self.error = None;
                 self.cached_at = None;
+                self.fetched_at = self.asked_at;
                 // A next page asked for before this belongs to the old list.
                 self.more = None;
                 self.extended = false;

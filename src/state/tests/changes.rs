@@ -551,11 +551,10 @@ fn mark_all_read_stops_at_the_inbox_on_screen_during_refresh() {
     press(&mut s, "r");
     act(&mut s, Action::MarkAllRead);
     let cmds = press(&mut s, "<Enter>");
-    for (change, _) in fixtures::changes(&cmds) {
-        if let Change::MarkAllRead { last_read_at, .. } = change {
-            assert_eq!(last_read_at, "2026-10-03T12:00:00Z");
-        }
-    }
+    let (Change::MarkAllRead { last_read_at, .. }, _) = fixtures::sent_change(&cmds) else {
+        panic!("{cmds:?}");
+    };
+    assert_eq!(last_read_at, "2026-10-03T12:00:00Z");
 }
 
 #[test]

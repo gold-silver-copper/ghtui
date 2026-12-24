@@ -515,7 +515,7 @@ fn plan_here(state: &State, subject: &Subject, action: Action) -> Result<Plan, S
             let Some(list) = loaded_as::<Inbox>(state, &key, &name)? else {
                 return Ok(Plan::Load);
             };
-            let fetched = (state.remote(&key)).and_then(|r| r.cached_at.or(r.asked_at));
+            let fetched = (state.remote(&key)).and_then(|r| r.cached_at.or(r.fetched_at));
             inbox::plan(query, list, fetched, action)
         }
         Subject::Alert(a) => crate::security::plan(state, a),
