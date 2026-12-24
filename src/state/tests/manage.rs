@@ -472,3 +472,28 @@ fn a_new_discussion_starts_from_its_categorys_form() {
         }))
     );
 }
+
+/// A transfer's question closed while it's sent: its refusal isn't the
+/// next question's.
+#[test]
+fn a_refused_transfer_leaves_another_question_alone() {
+    let mut s = issue_with(|_| {});
+    from_menu(&mut s, "transfer");
+    let targets = vec![Target {
+        repo: RepoId::new("gold-silver-copper", "elsewhere"),
+        id: NodeId::new("R_2"),
+    }];
+    let key = DataKey::MoveTargets("gold-silver-copper".into());
+    fixtures::fetched(&mut s, key, Data::from(Capped::from(targets)));
+    press(&mut s, "<Enter>");
+    let transfer = fixtures::sent::<Transfer>(&press(&mut s, "<Enter>"));
+    press(&mut s, "<Esc>x<Enter>");
+    assert!(overlay!(s, Ask).title.starts_with("Close"));
+    assert!(overlay!(s, Ask).sent.sending());
+    fixtures::done(&mut s, transfer, Err(fixtures::failure("denied")));
+    assert_eq!(overlay!(s, Ask).sent.error(), None);
+    assert!(
+        overlay!(s, Ask).sent.sending(),
+        "closing is still on its way"
+    );
+}
