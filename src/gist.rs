@@ -292,6 +292,12 @@ pub fn description_rows(route: &Route, q: &str) -> crate::picker::Rows {
 
 /// Why `name` can't name file `i` of the form, if it can't.
 fn name_problem(form: &Form, i: Option<usize>, name: &str) -> Option<String> {
+    if let Some(f) = i.and_then(|i| form.files.get(i))
+        && f.was.as_ref().is_some_and(|(was, _)| was != name)
+        && let Some(why) = &f.locked
+    {
+        return Some(why.clone());
+    }
     if name.is_empty() {
         return Some("Type the file's name".into());
     }

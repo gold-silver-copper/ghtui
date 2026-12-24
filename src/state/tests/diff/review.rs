@@ -622,6 +622,7 @@ fn late_commit_listing_keeps_an_open_comment() {
         matches!(&s.overlay, Some(Overlay::Compose(c)) if c.text() == "nit"),
         "late commit list replaced the composer"
     );
+    fixtures::says(&s, "P in its diff");
 }
 
 #[test]
@@ -645,4 +646,15 @@ fn a_suggestion_containing_a_code_fence_keeps_all_its_lines() {
     update(&mut s, Msg::Edited(purpose, Ok(replacement.into())));
     let body = overlay!(s, Compose).text();
     assert_eq!(crate::suggest::suggested(&body).unwrap(), replacement);
+}
+
+#[test]
+fn ctrl_c_while_submitting_keeps_the_review_in_flight() {
+    let (mut s, _) = diff_state(120);
+    press(&mut s, "<C-s>Thanks");
+    fixtures::sent::<crate::review::Submit>(&press(&mut s, "<C-s>"));
+    press(&mut s, "<C-c>");
+    assert!(!s.quit);
+    says(&s, "Press ctrl-c again");
+    assert!(press(&mut s, "<C-s>").is_empty());
 }

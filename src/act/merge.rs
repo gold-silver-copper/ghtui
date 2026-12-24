@@ -118,16 +118,6 @@ pub(super) fn plan(state: &State, pr: &PrRef, d: &PrDetail) -> Result<Plan, Stri
         });
     }
     let mut facts = merge_facts(state, d);
-    if behind {
-        facts.push((
-            format!(
-                "Its branch is behind {}, which must be up to date: {} updates it",
-                d.base_ref,
-                key(Action::UpdateBranch)
-            ),
-            false,
-        ));
-    }
     if d.merge_queue {
         facts.push((
             format!("{} merges through a merge queue", d.base_ref),

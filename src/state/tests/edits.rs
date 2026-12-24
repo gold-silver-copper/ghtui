@@ -392,11 +392,17 @@ fn applying_labels_preserves_a_label_added_during_the_edit() {
         .push(sidebar.all_labels.items[1].clone());
     fetched(&mut s, key, Data::from(sidebar));
     let cmds = press(&mut s, "<C-s>");
-    for (change, _) in fixtures::changes(&cmds) {
-        if let Change::Edit(Edit::Labels { remove, .. }) = change {
-            assert!(remove.is_empty(), "removed {remove:?}");
-        }
-    }
+    let (Change::Edit(Edit::Labels { add, remove, .. }), _) = fixtures::sent_change(&cmds) else {
+        panic!("{cmds:?}");
+    };
+    assert_eq!(
+        add,
+        &[Named {
+            id: NodeId::new("L_good"),
+            name: "good first issue".into()
+        }]
+    );
+    assert!(remove.is_empty(), "removed {remove:?}");
 }
 
 #[test]
@@ -424,4 +430,24 @@ fn editing_targets_the_selected_comment_when_timestamps_match() {
         body: "Second!".into(),
     };
     assert_eq!(fixtures::sent_change(&cmds).0, &Change::Edit(edit));
+}
+
+#[test]
+fn an_unidentified_comment_does_not_edit_the_description() {
+    let mut s = issue_with(|d| {
+        let mut c = d.first_comment().unwrap().clone();
+        c.editable = None;
+        d.timeline = vec![crate::api::timeline::Item::Comment(c)].into();
+    });
+    select_comment(&mut s, "hubot", "");
+    for action in [
+        Action::EditComment,
+        Action::DeleteComment,
+        Action::React,
+        Action::HideComment,
+    ] {
+        assert!(act(&mut s, action).is_empty());
+        assert!(s.overlay.is_none());
+        says(&s, "GitHub didn't");
+    }
 }

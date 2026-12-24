@@ -549,6 +549,11 @@ impl State {
         self.notices.error(text);
     }
 
+    /// A late answer may ask a new question only if nothing else has the keys.
+    pub(crate) fn may_prompt(&self) -> bool {
+        self.overlay.is_none()
+    }
+
     pub fn screen(&self) -> &Screen {
         self.screens.last()
     }

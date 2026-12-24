@@ -705,6 +705,29 @@ pub fn move_in_list(key: KeyEvent, selected: &mut usize, count: usize) -> bool {
     true
 }
 
+/// Keep the selected child when a refresh reorders the sub-issues. Until
+/// then the list still has its old order, even after a move was sent.
+pub(crate) fn before_refresh(state: &State, key: &DataKey) -> Option<Choice> {
+    let Some(Overlay::Picker(p)) = &state.overlay else { return None };
+    let Kind::Manage(crate::manage::Pick::SubIssues { issue, .. }) = &p.kind else {
+        return None;
+    };
+    if !matches!(key, DataKey::Issue(repo, n) if *repo == issue.repo && *n == issue.number) {
+        return None;
+    }
+    state.picker_rows(p).into_iter().nth(p.selected)?.1
+}
+
+pub(crate) fn after_refresh(state: &mut State, choice: &Choice) {
+    let Some(Overlay::Picker(p)) = &state.overlay else { return };
+    let rows = state.picker_rows(p);
+    if let Some(i) = rows.iter().position(|(_, c)| c.as_ref() == Some(choice))
+        && let Some(Overlay::Picker(p)) = &mut state.overlay
+    {
+        p.selected = i;
+    }
+}
+
 pub fn on_key(state: &mut State, key: KeyEvent) -> Cmds {
     let Some(Overlay::Picker(p)) = &state.overlay else { return Cmds::new() };
     let mut rows = state.picker_rows(p);

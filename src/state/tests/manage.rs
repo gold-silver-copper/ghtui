@@ -177,6 +177,7 @@ fn a_revert_opens_the_pull_request_github_makes() {
     assert_eq!(overlay!(s, Ask).title, "Revert #12?");
     let cmds = press(&mut s, "<Enter>");
     let revert = Revert {
+        ask: overlay!(s, Ask).id,
         pr: pr(),
         id: NodeId::new("PR_12"),
     };
@@ -473,10 +474,7 @@ fn a_new_discussion_starts_from_its_categorys_form() {
     );
 }
 
-/// A transfer's question closed while it's sent: its refusal isn't the
-/// next question's.
-#[test]
-fn a_refused_transfer_leaves_another_question_alone() {
+fn transfer_then_close() -> (State, Transfer) {
     let mut s = issue_with(|_| {});
     from_menu(&mut s, "transfer");
     let targets = vec![Target {
@@ -490,6 +488,12 @@ fn a_refused_transfer_leaves_another_question_alone() {
     press(&mut s, "<Esc>x<Enter>");
     assert!(overlay!(s, Ask).title.starts_with("Close"));
     assert!(overlay!(s, Ask).sent.sending());
+    (s, transfer)
+}
+
+#[test]
+fn a_refused_transfer_leaves_another_question_alone() {
+    let (mut s, transfer) = transfer_then_close();
     fixtures::done(&mut s, transfer, Err(fixtures::failure("denied")));
     assert_eq!(overlay!(s, Ask).sent.error(), None);
     assert!(
@@ -539,6 +543,45 @@ fn not_now_closes_the_offer_to_check_out() {
 }
 
 #[test]
+fn a_successful_transfer_leaves_another_question_alone() {
+    let (mut s, transfer) = transfer_then_close();
+    let moved = IssueAt {
+        repo: RepoId::new("gold-silver-copper", "elsewhere"),
+        number: 1,
+    };
+    fixtures::done(&mut s, transfer, Ok(moved));
+    assert!(overlay!(s, Ask).title.starts_with("Close"));
+    assert!(overlay!(s, Ask).sent.sending());
+}
+
+fn revert_twice() -> (State, Revert) {
+    let mut s = pr_with(|d| d.state = PrState::Merged);
+    from_menu(&mut s, "revert");
+    let first = fixtures::sent::<Revert>(&press(&mut s, "<Enter>"));
+    press(&mut s, "<Esc>");
+    from_menu(&mut s, "revert");
+    press(&mut s, "<Enter>");
+    assert!(overlay!(s, Ask).sent.sending());
+    (s, first)
+}
+
+#[test]
+fn a_refused_revert_leaves_another_question_alone() {
+    let (mut s, first) = revert_twice();
+    fixtures::done(&mut s, first, Err(fixtures::failure("denied")));
+    assert!(overlay!(s, Ask).sent.sending());
+    assert_eq!(overlay!(s, Ask).sent.error(), None);
+}
+
+#[test]
+fn a_successful_revert_leaves_another_question_alone() {
+    let (mut s, first) = revert_twice();
+    fixtures::done(&mut s, first, Ok(20));
+    assert!(overlay!(s, Ask).sent.sending());
+    assert_eq!(s.route(), Some(&Route::pr(pr())));
+}
+
+#[test]
 fn branch_creation_reply_keeps_an_open_comment() {
     let mut s = issue_with(|_| {});
     act(&mut s, Action::Checkout);
@@ -550,6 +593,7 @@ fn branch_creation_reply_keeps_an_open_comment() {
         matches!(&s.overlay, Some(Overlay::Compose(c)) if c.text() == "On it"),
         "checkout offer replaced the composer"
     );
+    says(&s, "git switch in your clone");
 }
 
 #[test]
@@ -594,15 +638,19 @@ fn repeated_sub_issue_move_before_refresh_does_not_move_another_child() {
         Change::Manage(Manage::MoveSubIssue { child, .. }) if *child == at(2)
     ));
     let second = press(&mut s, "<A-Down>");
-    let moved_other = !second.is_empty()
-        && matches!(
-            fixtures::sent_change(&second).0,
-            Change::Manage(Manage::MoveSubIssue { child, .. }) if *child != at(2)
-        );
-    assert!(
-        !moved_other,
-        "second alt-down moved a different sub-issue: {second:?}"
+    assert_eq!(
+        fixtures::sent_change(&second).0,
+        fixtures::sent_change(&first).0
     );
+    answer(&mut s, &first, Ok(()));
+    issue_shows(&mut s, |d| {
+        d.sub_issues = vec![linked(3, "Second"), linked(2, "First"), linked(4, "Third")].into();
+    });
+    let next = press(&mut s, "<A-Down>");
+    assert!(matches!(
+        fixtures::sent_change(&next).0,
+        Change::Manage(Manage::MoveSubIssue { child, sibling, .. }) if *child == at(2) && *sibling == at(4)
+    ));
 }
 
 #[test]

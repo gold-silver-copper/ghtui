@@ -222,7 +222,18 @@ fn passing_checks_do_not_switch_auto_merge_to_an_admin_merge() {
         d.checks = Some(ChecksState::Passing);
     });
     let cmds = press(&mut s, "<Enter>");
-    for (change, _) in fixtures::changes(&cmds) {
-        assert_eq!(change, &chosen);
-    }
+    assert_eq!(fixtures::sent_change(&cmds).0, &chosen);
+}
+
+#[test]
+fn losing_auto_merge_does_not_select_an_immediate_merge() {
+    let mut s = pr_with(|d| {
+        d.checks = Some(ChecksState::Pending);
+        d.may.enable_auto_merge = true;
+    });
+    press(&mut s, "M");
+    assert!(matches!(choices(&s)[0].1, Change::EnableAutoMerge { .. }));
+    pr_shows(&mut s, |d| d.may.enable_auto_merge = false);
+    assert!(s.overlay.is_none());
+    says(&s, "choice no longer applies");
 }
