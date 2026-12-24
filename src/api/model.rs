@@ -112,28 +112,11 @@ impl std::fmt::Display for NodeId {
 }
 
 /// A repository: its owner and its name, each shared, so the keys,
-/// routes and pages that name it copy no text. GitHub's names aren't case
-/// sensitive, so neither is whether two are the same.
-#[derive(Debug, Clone, Default, Eq, Serialize, Deserialize)]
+/// routes and pages that name it copy no text.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RepoId {
     pub owner: Arc<str>,
     pub name: Arc<str>,
-}
-
-impl PartialEq for RepoId {
-    fn eq(&self, other: &Self) -> bool {
-        self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
-    }
-}
-
-impl std::hash::Hash for RepoId {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        for part in [&self.owner, &self.name] {
-            part.bytes()
-                .for_each(|b| state.write_u8(b.to_ascii_lowercase()));
-            state.write_u8(b'/');
-        }
-    }
 }
 
 impl RepoId {
@@ -775,14 +758,6 @@ impl ReviewThread {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Else a pull request open under two spellings has two sets of drafts,
-    /// each saved over the other.
-    #[test]
-    fn a_repositorys_name_is_the_same_in_any_case() {
-        let prs = ["OctoCat/Hello#1", "octocat/hello#1", "octocat/hell#1"].map(PrRef::parse);
-        assert_eq!(std::collections::HashSet::from(prs).len(), 2);
-    }
 
     /// Every query's pull request state comes through one fragment, and
     /// an open draft is a draft.
