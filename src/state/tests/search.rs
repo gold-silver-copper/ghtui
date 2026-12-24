@@ -381,6 +381,26 @@ fn a_link_typed_after_a_scope_or_a_filter_opens() {
     assert_eq!(query, "repo:gold-silver-copper/ghtui bug label:bug");
 }
 
+/// A filter's value may have slashes (a branch, a path): it's no link.
+#[test]
+fn a_filter_with_slashes_filters_the_list() {
+    use crate::route::runs;
+    let mut state = with_repo();
+    let _ = state.push(Route::Runs(runs::Actions {
+        repo: ghtui(),
+        query: String::new(),
+    }));
+    let cmds = press(&mut state, "/branch:dependabot/cargo/serde-1.0<Enter>");
+    assert!(
+        !cmds.iter().any(|c| matches!(c, Cmd::OpenUrl(_))),
+        "{cmds:?}"
+    );
+    let Route::Runs(runs::Actions { query, .. }) = route(&state) else {
+        panic!("not the runs")
+    };
+    assert_eq!(query, "branch:dependabot/cargo/serde-1.0");
+}
+
 /// People aren't open or closed: `t` says so on a search for them,
 /// rather than adding `is:open` to it.
 #[test]

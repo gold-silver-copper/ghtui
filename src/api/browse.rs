@@ -1533,6 +1533,24 @@ mod tests {
         assert_eq!(lines.next(), Some("2026-10-05T17:42:01.1Z"));
     }
 
+    /// Wherever the cut falls in a line, a character's middle too.
+    #[test]
+    fn a_long_log_of_wide_characters_keeps_its_end() {
+        use super::log;
+        let line = format!("2026-10-05T17:42:01.1Z {}\n", "✓".repeat(30));
+        for pad in 0..3 {
+            let full = format!("{}{}", line.repeat(18_400), "x".repeat(pad));
+            let (_, kept) = log::cut(&full);
+            assert!(
+                kept.len() <= log::KEEP && kept.len() + line.len() >= log::KEEP,
+                "kept {} bytes of {}",
+                kept.len(),
+                full.len()
+            );
+            assert!(kept.starts_with("2026-") && full.ends_with(kept));
+        }
+    }
+
     use super::*;
 
     /// A branch's pull request is one in its own repository from that
