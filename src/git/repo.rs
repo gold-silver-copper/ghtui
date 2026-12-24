@@ -618,4 +618,19 @@ mod tests {
             assert_eq!(env("GIT_HTTP_LOW_SPEED_LIMIT"), Some("1".as_ref()));
         }
     }
+
+    #[tokio::test]
+    async fn grep_files_returns_unquoted_non_ascii_paths() {
+        use crate::git::fixture::{commit, origin};
+        use crate::git::set_up as git;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        origin(dir).await;
+        git(dir, &["config", "core.quotePath", "true"]).await;
+        let head = commit(dir, &[("café.rs", "fn helper() {}\n")], "add unicode").await;
+        let repo = Repo::open_local(dir, "origin").await.unwrap();
+        let files = repo.grep_files(&head, "helper").await.unwrap();
+        assert_eq!(files, ["café.rs"]);
+    }
 }
