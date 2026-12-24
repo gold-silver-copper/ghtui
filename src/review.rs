@@ -519,11 +519,7 @@ pub(crate) fn on_edited(
             end,
             original,
         } => {
-            let suggested: Vec<String> = text
-                .trim_end_matches('\n')
-                .lines()
-                .map(str::to_owned)
-                .collect();
+            let suggested: Vec<String> = text.lines().map(str::to_owned).collect();
             if suggested == original {
                 return state.just_say("No change suggested");
             }
