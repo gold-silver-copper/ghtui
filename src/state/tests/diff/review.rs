@@ -585,3 +585,14 @@ fn late_commit_listing_keeps_an_open_comment() {
         "late commit list replaced the composer"
     );
 }
+
+#[test]
+fn emptying_the_suggestion_editor_deletes_the_lines() {
+    let (mut s, _) = diff_state(120);
+    to_line(&mut s, "origin");
+    let cmds = act(&mut s, Action::Suggest);
+    let Some(Cmd::Edit { purpose, .. }) = cmds.into_iter().next() else { panic!() };
+    update(&mut s, Msg::Edited(purpose, Ok(String::new())));
+    let body = overlay!(s, Compose).text();
+    assert_eq!(crate::suggest::suggested(&body).unwrap(), "");
+}
