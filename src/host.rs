@@ -42,7 +42,7 @@ impl Host {
         if !valid {
             return Err(format!("`{s}` is not a GitHub hostname"));
         }
-        Ok(match name.as_str() {
+        Ok(match portless(&name) {
             DOTCOM | "www.github.com" | "api.github.com" => Self::GITHUB_COM,
             // Once per process: hosts live as long as ghtui does.
             _ => Host(Box::leak(name.into_boxed_str())),
@@ -258,5 +258,6 @@ mod tests {
     fn github_com_with_https_port_uses_github_com_api() {
         let host = Host::parse("github.com:443").unwrap();
         assert_eq!(host.rest_api(), Host::GITHUB_COM.rest_api());
+        assert_eq!(host, Host::GITHUB_COM, "for every endpoint");
     }
 }
