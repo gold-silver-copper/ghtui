@@ -5,6 +5,23 @@ use super::*;
 use crate::api::model::Capped;
 use crate::route::{issues, people, pulls};
 
+#[test]
+fn scrolling_a_file_right_skips_a_joined_emoji_as_one_character() {
+    let mut s = with_repo();
+    let route = Route::blob(ghtui(), "main".into(), "notes.txt".into());
+    let text = format!("abcdef👨‍🍳hello{}", "x".repeat(100));
+    open(
+        &mut s,
+        route,
+        Data::from(fixtures::file("notes.txt", &text)),
+    );
+    let mut s = sized(s, 80, 20);
+    press(&mut s, "<Right>");
+    let shown = screen_text(&s);
+    let line = shown.lines().find(|l| l.contains("hello")).unwrap();
+    assert!(!line.contains('🍳') && !line.contains("abcdef"), "{line}");
+}
+
 /// A conversation longer than what's fetched (its newest comments,
 /// reviews and commits) says how much is left out, and its tabs count it
 /// all.
