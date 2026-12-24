@@ -306,3 +306,37 @@ fn renaming_a_truncated_gist_file_never_writes_its_prefix() {
         }
     }
 }
+
+#[test]
+fn release_notes_finish_while_the_form_is_away() {
+    let mut s = with_repo();
+    act(&mut s, Action::NewRelease);
+    fetched(&mut s, DataKey::Tags(ghtui()), Data::from(fixtures::tags()));
+    press(&mut s, "v9.0<Enter>");
+    fetched(
+        &mut s,
+        DataKey::TagLook(ghtui(), "v9.0".into()),
+        Data::from(TagLook {
+            exists: false,
+            release: None,
+        }),
+    );
+    press(&mut s, "<Esc>");
+    let cmds = crate::forms::row(&mut s, &crate::ui::form::Row::Notes);
+    let job = fixtures::sent::<crate::release::Generate>(&cmds);
+    s.push(Route::code(ghtui()));
+    fixtures::done(
+        &mut s,
+        job,
+        Ok(crate::api::release::Notes {
+            name: "v9.0".into(),
+            body: "* A".into(),
+        }),
+    );
+    act(&mut s, Action::Back);
+    assert!(
+        !page_text(&s).contains("GitHub is writing them"),
+        "{}",
+        page_text(&s)
+    );
+}
