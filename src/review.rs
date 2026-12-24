@@ -230,8 +230,16 @@ impl SubmitOutcome {
 }
 
 pub fn suggestion_body(suggested: &str) -> String {
-    let end = if suggested.is_empty() || suggested.ends_with('\n') { "" } else { "\n" };
-    let longest = suggested.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let end = if suggested.is_empty() || suggested.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    let longest = suggested
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
     let fence = "`".repeat(3.max(longest + 1));
     format!("{fence}suggestion\n{suggested}{end}{fence}")
 }
@@ -341,6 +349,10 @@ pub fn new_thread(draft: &DraftComment) -> NewThread {
     }
 }
 
+fn older_line(d: &DraftComment, head: &str) -> bool {
+    d.line.is_some() && !d.commit.is_empty() && d.commit != head
+}
+
 /// GitHub threads and local drafts as annotations. Outdated threads whose
 /// line was mapped forward sit on their new line; unmapped ones go under the
 /// file header.
@@ -350,6 +362,7 @@ pub fn annotations(
     mapped: &HashMap<NodeId, Option<u32>>,
     drafts: &[DraftComment],
     fresh: &HashSet<NodeId>,
+    head: Option<&str>,
 ) -> Vec<Annotation> {
     let mut out: Vec<Annotation> = threads
         .iter()
@@ -406,7 +419,11 @@ pub fn annotations(
         },
         resolved: false,
         comments: vec![AnnotationComment {
-            author: "You".into(),
+            author: if head.is_some_and(|h| older_line(d, h)) {
+                "You · older commit".into()
+            } else {
+                "You".into()
+            },
             body: d.body.clone(),
             created_at: String::new(),
             pending: false,
@@ -975,8 +992,14 @@ pub(crate) fn save(state: &mut State, comment: Comment, body: String) -> Cmds {
             crate::act::send(reply, crate::act::By::Reply(pr)).into()
         }
         Comment::Draft { id } => {
+            let head = diff.head();
             let save = diff.edit_review(&pr, |i| {
                 if let Some(d) = i.review.pending.iter_mut().find(|d| d.id == id) {
+                    if let Some(head) = head
+                        && older_line(d, &head)
+                    {
+                        d.commit = head.to_string();
+                    }
                     d.body = body;
                     d.error = None;
                 }
@@ -1065,6 +1088,14 @@ fn submit(state: &mut State) -> Cmds {
         }
         return Cmds::new();
     };
+    let n = drafts.iter().filter(|d| older_line(d, &head)).count();
+    if n > 0 {
+        let noun = crate::ui::text::noun(n as u64, "draft");
+        dialog.sent.fail(format!(
+            "Not sent: {n} {noun} from an older commit. Check the lines in Files changed, then edit and save again or delete."
+        ));
+        return Cmds::new();
+    }
     dialog.sent.start();
     crate::work::start(Submit {
         pr,
@@ -1302,7 +1333,7 @@ mod tests {
             (NodeId::new("mapped"), Some(12)),
             (NodeId::new("lost"), None),
         ]);
-        let anns = annotations(&threads, &mapped, &[], &HashSet::new());
+        let anns = annotations(&threads, &mapped, &[], &HashSet::new(), None);
         assert!(matches!(anns[0].place, Place::Line { at, .. } if at.line == 3));
         assert!(matches!(anns[1].place, Place::Moved(at) if at.line == 12));
         assert_eq!(anns[2].place, Place::Outdated(Some(3)));
@@ -1357,7 +1388,13 @@ mod tests {
             .is_none()
         );
 
-        let anns = annotations(&[], &HashMap::new(), &[d_with_error()], &HashSet::new());
+        let anns = annotations(
+            &[],
+            &HashMap::new(),
+            &[d_with_error()],
+            &HashSet::new(),
+            None,
+        );
         assert!(anns[0].is_draft());
         assert_eq!(anns[0].error.as_deref(), Some("nope"));
     }

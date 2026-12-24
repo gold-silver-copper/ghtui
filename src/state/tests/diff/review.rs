@@ -589,7 +589,9 @@ fn unchanged_lines_ending_in_a_blank_do_not_start_a_suggestion() {
 fn a_draft_from_another_commit_is_not_submitted_on_the_new_head() {
     let mut draft = fixtures::draft(1, 14, "nit");
     draft.commit = "a".repeat(40);
-    let (mut s, _) = on_draft(vec![draft], 1);
+    let (mut s, pr) = on_draft(vec![draft], 1);
+    let ann = &s.diffs[&DiffOf::Pr(pr)].doc.annotations()[0];
+    assert!(ann.comments[0].author.contains("older commit"));
     press(&mut s, "<C-s>");
     let cmds = press(&mut s, "<C-s>");
     let stale_line_on_new_head = cmds.iter().any(|cmd| {
@@ -603,6 +605,14 @@ fn a_draft_from_another_commit_is_not_submitted_on_the_new_head() {
         !stale_line_on_new_head,
         "submitted a line draft from another commit against the new head: {cmds:?}"
     );
+    assert!(cmds.is_empty());
+    let why = overlay!(s, Submit).sent.error().unwrap();
+    assert!(why.contains("1 draft from an older commit") && why.contains("Files changed"));
+    press(&mut s, "<Esc><Enter>");
+    assert_eq!(overlay!(s, Compose).text(), "nit");
+    press(&mut s, "<C-s><C-s>");
+    let submit = fixtures::sent::<crate::review::Submit>(&press(&mut s, "<C-s>"));
+    assert_eq!(submit.drafts, [fixtures::draft(1, 14, "nit")]);
 }
 
 #[test]

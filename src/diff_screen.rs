@@ -466,10 +466,16 @@ impl DiffState {
             },
             viewed: (i.viewed.as_ref()).map_or_else(HashMap::new, |v| v.states.clone()),
             reviewed: i.review.reviewed_hunks.iter().cloned().collect(),
-            annotations: (annotations(i.thread_list(), &self.mapped, &i.review.pending, &i.fresh))
-                .into_iter()
-                .chain(crate::workflows::in_diff(&i.checks))
-                .collect(),
+            annotations: (annotations(
+                i.thread_list(),
+                &self.mapped,
+                &i.review.pending,
+                &i.fresh,
+                self.head().as_deref(),
+            ))
+            .into_iter()
+            .chain(crate::workflows::in_diff(&i.checks))
+            .collect(),
         }
     }
 

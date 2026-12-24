@@ -345,6 +345,33 @@ fn approving_from_the_page_takes_your_saved_drafts() {
     assert!(cmds.contains(&Cmd::SaveReview(pr(), left)), "{cmds:?}");
 }
 
+#[test]
+fn approving_from_the_page_keeps_drafts_on_an_older_commit() {
+    let mut s = with_pr();
+    s.viewer = Some("me".into());
+    press(&mut s, "A");
+    let mut draft = fixtures::draft(1, 14, "nit");
+    draft.commit = "f".repeat(40);
+    let saved = ReviewState {
+        pending: vec![draft],
+        ..Default::default()
+    };
+    update(
+        &mut s,
+        Msg::Diff(pr().into(), DiffMsg::ReviewLoaded(Ok(saved.clone()))),
+    );
+    assert!(press(&mut s, "<Enter>").is_empty());
+    let dialog = overlay!(s, Submit);
+    assert!(
+        dialog
+            .sent
+            .error()
+            .unwrap()
+            .contains("1 draft from an older commit")
+    );
+    assert_eq!(dialog.saved.as_ref(), Some(&saved));
+}
+
 /// A finished run offers its failed jobs or all of them; a job adds
 /// itself; a finished run has nothing to cancel.
 #[test]
