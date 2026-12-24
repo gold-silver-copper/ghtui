@@ -670,9 +670,7 @@ impl Job for Generate {
 
     async fn run(&self, cx: &Cx) -> Result<Notes, Failure> {
         let repo = form_repo(&self.route).ok_or_else(|| Failure::msg("Not a release form"))?;
-        let notes = cx
-            .gh
-            .release_notes(repo, &self.tag, self.target.as_deref());
+        let notes = cx.gh.release_notes(repo, &self.tag, self.target.as_deref());
         Ok(notes.await?)
     }
 

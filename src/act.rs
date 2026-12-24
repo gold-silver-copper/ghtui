@@ -887,8 +887,18 @@ pub fn follow(state: &mut State) -> Cmds {
             state.info("That change no longer applies");
         }
         (Ok(Plan::Ask(title, facts, choices)), Some(Overlay::Ask(ask))) => {
-            ask.selected = ask.selected.min(choices.len().saturating_sub(1));
-            (ask.title, ask.facts, ask.choices) = (title, facts, answers(choices));
+            let choices = answers(choices);
+            let selected = ask
+                .choices
+                .get(ask.selected)
+                .and_then(|(_, chosen)| choices.iter().position(|(_, answer)| answer == chosen));
+            let Some(selected) = selected else {
+                state.overlay = None;
+                state.info("That choice no longer applies");
+                return cmds;
+            };
+            ask.selected = selected;
+            (ask.title, ask.facts, ask.choices) = (title, facts, choices);
         }
         _ => {}
     }

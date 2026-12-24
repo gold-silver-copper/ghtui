@@ -360,7 +360,11 @@ impl Widget for ConfirmSheet<'_> {
             && let Some(label) = self.choices.get(self.selected)
         {
             line = buttons(ctx, [(label, true)]);
-            let place = format!("{} of {}", self.selected.saturating_add(1), self.choices.len());
+            let place = format!(
+                "{} of {}",
+                self.selected.saturating_add(1),
+                self.choices.len()
+            );
             line.push_span(Span::styled(place, theme.meta(SHEET)));
         }
         line.render(row(y), buf);
