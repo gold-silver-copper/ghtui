@@ -2,8 +2,8 @@
 //! as one JSON file per pull request under the data directory, in the
 //! account's folder (`<host>/<login>/`). A file is found whatever the case of
 //! its repository's name, as GitHub does; a new one's is lowercase. Clearing
-//! or discarding the cache never touches them. Files are replaced atomically, so a crash mid-write
-//! leaves the previous version.
+//! or discarding the cache never touches them. Files are replaced
+//! atomically, so a crash mid-write leaves the previous version.
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -77,7 +77,7 @@ impl Reviews {
     /// its folders' names, else in `new`. Of several (older versions kept
     /// one for each spelling) it's the last written, those with drafts
     /// first; the rest are left alone, and found once it's gone.
-    fn find(&self, scope: &Path, new: &Path) -> Result<PathBuf, StoreError> {
+    fn find(scope: &Path, new: &Path) -> Result<PathBuf, StoreError> {
         let mut found = vec![scope.to_owned()];
         for name in new.strip_prefix(scope).into_iter().flatten() {
             found = spelled(&found, name)?;
@@ -97,7 +97,7 @@ impl Reviews {
     /// The PR's review state; empty if there's none.
     pub fn get(&self, owner: &str, repo: &str, number: u64) -> Result<ReviewState, StoreError> {
         let (scope, new) = self.path(owner, repo, number)?;
-        let path = self.find(&scope, &new)?;
+        let path = Self::find(&scope, &new)?;
         let state = Self::read(&path)?;
         lock(&self.read).insert(new, path);
         Ok(state)
@@ -108,7 +108,7 @@ impl Reviews {
     fn read(path: &Path) -> Result<ReviewState, StoreError> {
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            Err(err) if err.kind() == ErrorKind::NotFound => {
                 return Ok(ReviewState::default());
             }
             Err(err) => return Err(err.into()),
@@ -134,10 +134,10 @@ impl Reviews {
     ) -> Result<(), StoreError> {
         let (scope, new) = self.path(owner, repo, number)?;
         let read = lock(&self.read).get(&new).cloned();
-        let path = read.map_or_else(|| self.find(&scope, &new), Ok)?;
+        let path = read.map_or_else(|| Self::find(&scope, &new), Ok)?;
         if *state == ReviewState::default() {
             return match std::fs::remove_file(&path) {
-                Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
+                Err(err) if err.kind() != ErrorKind::NotFound => Err(err.into()),
                 _ => Ok(()),
             };
         }
@@ -276,7 +276,8 @@ mod tests {
         }
         let newer = write("o/R", "newer", 2_000);
         assert_eq!(reviews.get("O", "r", 1).unwrap(), newer.1);
-        (kept(&older), kept(&newer));
+        kept(&older);
+        kept(&newer);
 
         // Saved where it was read, emptied and written again: the other
         // one, not read, is left alone.
