@@ -479,6 +479,11 @@ impl DocFile {
             CONTEXT,
             &windows,
             self.full,
+            self.blocks
+                .iter()
+                .zip(&fold_of)
+                .filter(|(_, f)| f.is_some())
+                .map(|(b, _)| b.entries.clone()),
         );
         let mut next_hidden = 0u32;
         for ((s, seg), hunk) in segs.iter().enumerate().zip(hunks(lines, &segs)) {
