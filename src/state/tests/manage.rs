@@ -497,3 +497,14 @@ fn a_refused_transfer_leaves_another_question_alone() {
         "closing is still on its way"
     );
 }
+
+/// Someone else converts it while the question is open.
+#[test]
+fn a_draft_already_is_not_converted_to_one() {
+    let mut s = pr_with(|_| {});
+    act(&mut s, Action::ReadyForReview);
+    assert!(overlay!(s, Ask).title.ends_with("to a draft?"));
+    pr_shows(&mut s, |d| d.state = PrState::Draft);
+    let cmds = press(&mut s, "<Enter>");
+    assert_eq!(fixtures::changes(&cmds), []);
+}
