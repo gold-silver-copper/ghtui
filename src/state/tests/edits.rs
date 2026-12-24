@@ -372,3 +372,29 @@ fn milestone_and_title() {
         (&Change::Edit(title), &By::Edit(issue()))
     );
 }
+
+#[test]
+fn applying_labels_preserves_a_label_added_during_the_edit() {
+    let mut s = issue_with(|_| {});
+    let cmds = act(&mut s, Action::EditLabels);
+    fixtures::served(&mut s, &cmds);
+    press(&mut s, "<Down><Down><Enter>");
+    let sent = press(&mut s, "<C-s>");
+    answer(&mut s, &sent, Ok(()));
+    let cmds = act(&mut s, Action::EditLabels);
+    let key = DataKey::Sidebar(ghtui(), 14);
+    assert!(fixtures::asks(&cmds, &key));
+    press(&mut s, "<Down><Down><Down><Enter>");
+    let mut sidebar = fixtures::sidebar();
+    sidebar
+        .labels
+        .items
+        .push(sidebar.all_labels.items[1].clone());
+    fetched(&mut s, key, Data::from(sidebar));
+    let cmds = press(&mut s, "<C-s>");
+    for (change, _) in fixtures::changes(&cmds) {
+        if let Change::Edit(Edit::Labels { remove, .. }) = change {
+            assert!(remove.is_empty(), "removed {remove:?}");
+        }
+    }
+}
