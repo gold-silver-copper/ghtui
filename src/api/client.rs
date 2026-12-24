@@ -2430,7 +2430,7 @@ impl GitHub {
     /// [`notifications::InboxFilter`]), most recently updated first, a page
     /// at a time; `after` is the page number (REST pages by number). GitHub
     /// doesn't count them: a page says only whether another follows. A
-    /// filter applied here can leave a page nearly empty, so pages are
+    /// filter applied here (threads marked done too) can leave a page nearly empty, so pages are
     /// fetched until one fills or the inbox ends, [`INBOX_PAGES`] at most.
     /// The first page is cached.
     pub async fn notifications(
@@ -2446,7 +2446,7 @@ impl GitHub {
         };
         let mut done = self.done_threads().await;
         let (mut items, mut searched, mut page, mut more) = (Vec::new(), 0, first, false);
-        let mut forgot = false;
+        let (mut forgot, mut filtered) = (false, filter.after_fetching());
         for _ in 0..INBOX_PAGES {
             let fetched = self
                 .rest_fetch(&filter.path(page, REST_PAGE), &what)
@@ -2458,18 +2458,19 @@ impl GitHub {
                 .collect();
             // A thread marked done that GitHub updated since is back.
             forgot |= done.forget_updated(&threads);
+            filtered |= threads.iter().any(|n| done.hides(n));
             items.extend((threads.into_iter()).filter(|n| filter.keeps(n) && !done.hides(n)));
             more = fetched.link.as_deref().is_some_and(has_next);
             page = page.saturating_add(1);
             let full = items.len() as u64 >= REST_PAGE;
-            if !more || full || !filter.after_fetching() {
+            if !more || full || !filtered {
                 break;
             }
         }
         if forgot {
             self.remember(notifications::Done::KEY, &done);
         }
-        let cut = more && filter.after_fetching() && (items.len() as u64) < REST_PAGE;
+        let cut = more && filtered && (items.len() as u64) < REST_PAGE;
         let inbox = notifications::Inbox {
             list: browse::Results {
                 total: items.len() as u64,
