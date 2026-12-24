@@ -55,6 +55,11 @@ mod discuss;
 mod edit;
 mod features;
 #[cfg(test)]
+extern crate self as ghtui;
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;
+#[cfg(test)]
 mod fixtures;
 mod forms;
 mod gist;

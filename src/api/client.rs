@@ -3134,4 +3134,28 @@ mod tests {
         assert!(!error(None, serde_json::json!(["c"])).explains_null(&data));
         assert!(!error(Some("FORBIDDEN"), serde_json::json!(["c"])).explains_null(&data));
     }
+
+    #[tokio::test]
+    async fn private_search_keeps_the_pull_request_qualifier() {
+        use crate::common::{Reply, serve};
+        let data = json!({"data": {"search": {
+            "issueCount": 0, "repositoryCount": 0, "userCount": 0,
+            "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": []
+        }}});
+        let (base, seen) = serve(vec![
+            Reply::new(200, data.to_string()),
+            Reply::new(200, "{}"),
+        ])
+        .await;
+        let gh = GitHub::with_base_uri(Token::new("t"), Store::disabled(), &base);
+        gh.search(browse::SearchKind::Pulls, "is:private is:open", None)
+            .await
+            .unwrap();
+        let sent = seen.lock().unwrap()[0].json();
+        let query = sent["variables"]["query"].as_str().unwrap();
+        assert!(
+            query.split_whitespace().any(|q| q == "is:pr"),
+            "query: {query}"
+        );
+    }
 }
