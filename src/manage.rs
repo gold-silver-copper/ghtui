@@ -706,7 +706,7 @@ pub fn rows(state: &State, pick: &Pick, q: &str) -> Rows {
                     .into(),
                 )),
             ),
-            crate::picker::entry("Not now", "", None),
+            crate::picker::entry("Not now", "", Some(Step::Cancel)),
         ],
         Pick::Category { repo } => category_rows(state, repo, q),
     }

@@ -124,6 +124,8 @@ pub(crate) enum Plan {
 /// it, or a picker's row: what [`take`] goes ahead with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
+    /// Close the picker without taking any further action.
+    Cancel,
     /// Say what's being done, and send it.
     Send(Change, Subject),
     /// Ask first.
@@ -141,6 +143,7 @@ pub enum Step {
 /// Goes ahead with a planned step, or says why it can't.
 pub fn take(state: &mut State, planned: Result<Step, String>) -> Cmds {
     match planned {
+        Ok(Step::Cancel) => Cmds::new(),
         Err(why) => state.just_say(why),
         Ok(Step::Send(change, about)) => {
             state.info(format!("{}…", doing(&change)));
