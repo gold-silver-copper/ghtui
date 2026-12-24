@@ -287,7 +287,11 @@ impl Repo {
         self.ensure(oid, progress).await?;
         // Revision walking hides the parents of a shallow boundary commit.
         let commit = self.run(&["cat-file", "commit", oid]).await?;
-        let parent = match commit.lines().nth(1).and_then(|l| l.strip_prefix("parent ")) {
+        let parent = match commit
+            .lines()
+            .nth(1)
+            .and_then(|l| l.strip_prefix("parent "))
+        {
             Some(sha) => {
                 let parent = Oid::parse(sha)?;
                 self.ensure(&parent, progress).await?;
@@ -336,6 +340,7 @@ impl Repo {
             "fetch",
             "--no-tags",
             "--no-write-fetch-head",
+            "--refmap=",
             "--progress",
             &self.remote,
         ])
@@ -640,10 +645,13 @@ mod tests {
         commit(&o, &[("b.txt", "b\n")], "B").await;
         git(&o, &["update-ref", "refs/pull/7/head", "main"]).await;
 
+        let extra = "+refs/pull/*/head:refs/remotes/origin/pr/*";
+        git(&local, &["config", "--add", "remote.origin.fetch", extra]).await;
         let refs = ["for-each-ref", "--format=%(refname) %(objectname)"];
         let before = git(&local, &refs).await;
         let repo = Repo::open_local(&local, "origin").await.unwrap();
-        repo.fetch_pr(7, "main", None, &|_| {}).await.unwrap();
+        let pr = repo.fetch_pr(7, "main", None, &|_| {}).await.unwrap();
+        assert_eq!(&*pr.head, git(&o, &["rev-parse", "main"]).await.trim());
         let after = git(&local, &refs).await;
         let own = |l: &&str| !l.starts_with("refs/ghtui/");
         assert_eq!(
