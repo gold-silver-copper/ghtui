@@ -1485,7 +1485,7 @@ impl Doc {
                 .rows
                 .iter()
                 .any(|r| matches!(*r, Row::Gap { start, end } if e >= start && e < end));
-            if hidden {
+            if changed || hidden {
                 let start = e.saturating_sub(CONTEXT);
                 let end = e.saturating_add(CONTEXT + 1).min(len);
                 f.windows.push(start..end);
