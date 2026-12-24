@@ -863,6 +863,10 @@ pub fn follow(state: &mut State) -> Cmds {
             state.overlay = None;
             state.info(why);
         }
+        (Ok(Plan::Do(_) | Plan::Approve(_) | Plan::Dismiss(_)), _) => {
+            state.overlay = None;
+            state.info("That change no longer applies");
+        }
         (Ok(Plan::Ask(title, facts, choices)), Some(Overlay::Ask(ask))) => {
             ask.selected = ask.selected.min(choices.len().saturating_sub(1));
             (ask.title, ask.facts, ask.choices) = (title, facts, answers(choices));
