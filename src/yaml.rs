@@ -296,14 +296,17 @@ fn flow(value: &str) -> Value {
     scalar(value)
 }
 
-/// Items between commas, outside quotes; empty ones left out.
+/// Items between commas, outside quotes (which start a value: there are
+/// none in `won't`); empty ones left out.
 fn split_commas(inner: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut item = String::new();
     let mut quote = None;
     for c in inner.chars() {
         match (quote, c) {
-            (None, '"' | '\'') => quote = Some(c),
+            (None, '"' | '\'') if matches!(item.trim_end().chars().last(), None | Some(':')) => {
+                quote = Some(c);
+            }
             (Some(q), c) if c == q => quote = None,
             (None, ',') => {
                 items.push(std::mem::take(&mut item));
