@@ -154,6 +154,24 @@ impl ReviewState {
     pub fn next_draft_id(&self) -> u64 {
         self.pending.iter().map(|d| d.id).max().map_or(1, |m| m + 1)
     }
+
+    /// Adds what `other` has and this doesn't.
+    fn absorb(&mut self, other: ReviewState) {
+        self.last_reviewed_head = self.last_reviewed_head.take().or(other.last_reviewed_head);
+        for hunk in other.reviewed_hunks {
+            if !self.reviewed_hunks.contains(&hunk) {
+                self.reviewed_hunks.push(hunk);
+            }
+        }
+        for mut draft in other.pending {
+            let id = draft.id;
+            let same = |d: &DraftComment| DraftComment { id, ..d.clone() } == draft;
+            if !self.pending.iter().any(same) {
+                draft.id = self.next_draft_id();
+                self.pending.push(draft);
+            }
+        }
+    }
 }
 
 /// Cheap to clone; all clones share one database.
