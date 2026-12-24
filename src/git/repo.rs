@@ -215,7 +215,12 @@ impl Repo {
         self.fetch(&[&head_spec, &base_spec], progress).await?;
         let head = self.rev_parse(&head_ref).await?;
         let base = match base_oid {
-            Some(oid) => self.ensure(oid, progress).await.map(|()| oid.clone())?,
+            Some(oid) => {
+                self.ensure(oid, progress).await?;
+                // Since-review and the commit picker read this same base.
+                self.run(&["update-ref", &base_ref, oid]).await?;
+                oid.clone()
+            }
             None => self.rev_parse(&base_ref).await?,
         };
         let merge_base = self.merge_base(&base, &head).await?;

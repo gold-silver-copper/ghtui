@@ -638,5 +638,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(seen.len(), 1, "reviewed b.txt block should be in seen set");
+        let head = repo.rev_parse("refs/ghtui/pr/7/head").await.unwrap();
+        let from = repo.merge_base("refs/ghtui/pr/7/base", &head).await.unwrap();
+        let commits = repo.commits(&from, &head).await.unwrap();
+        assert_eq!(commits.len(), 2);
+        assert_eq!(&*commits[0].oid, reviewed);
     }
 }
