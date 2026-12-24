@@ -137,6 +137,30 @@ fn the_review_tab_lists_reviews_and_one_opens_its_page() {
     );
 }
 
+#[test]
+fn a_review_outside_the_conversation_can_be_edited_on_its_page() {
+    let mut s = conversation();
+    let mut activity = fixtures::activity();
+    activity.timeline.items.drain(..3);
+    fetched(&mut s, DataKey::PrActivity(pr()), Data::from(activity));
+    let _ = s.push(Route::Pulls(pulls::Pr {
+        pr: pr(),
+        tab: PrTab::Reviewed(2_000_002),
+    }));
+    fetched(
+        &mut s,
+        DataKey::Reviews(pr()),
+        Data::from(fixtures::reviews()),
+    );
+    select_comment(&mut s, "hubot", "Yes");
+    press(&mut s, "e");
+    assert!(
+        matches!(&s.overlay, Some(Overlay::Compose(c)) if c.text() == "Yes: every role is checked at both depths."),
+        "{:?}",
+        s.notices.shown()
+    );
+}
+
 /// `,e` on a review's summary edits it with GitHub's
 /// `updatePullRequestReview`.
 #[test]

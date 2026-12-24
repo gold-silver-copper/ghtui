@@ -227,6 +227,17 @@ fn typed_text_survives_one_press_of_each_discard_key() {
 }
 
 #[test]
+fn approval_from_the_diff_waits_for_saved_drafts() {
+    let (mut s, _) = unread_diff_state(120);
+    press(&mut s, "<C-s><Tab>");
+    let sent = press(&mut s, "<C-s>");
+    assert!(
+        fixtures::jobs::<crate::review::Submit>(&sent).is_empty(),
+        "{sent:?}"
+    );
+}
+
+#[test]
 fn submit_with_rejection_then_fix_and_resubmit() {
     let (mut s, pr) = diff_state(120);
     to_line(&mut s, "origin");

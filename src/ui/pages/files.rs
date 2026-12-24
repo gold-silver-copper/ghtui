@@ -230,6 +230,36 @@ pub fn blame(
 mod tests {
     use super::*;
 
+    #[test]
+    fn wide_names_and_messages_keep_blame_lines_aligned() {
+        let mut blame = crate::fixtures::blame();
+        let commit = &mut blame.ranges[0].commit;
+        commit.author = Person::Git("山田太郎".into());
+        commit.headline = "修正した".into();
+        let blob = crate::fixtures::blob();
+        let at = FileAt {
+            repo: &RepoId::new("o", "r"),
+            rev: "main",
+            path: &blob.path,
+            lines: None,
+        };
+        let mut page = Page::new(160);
+        super::blame(
+            &mut page,
+            at,
+            Fetched::ready(&blob),
+            Fetched::ready(&blame),
+            Keys::default(),
+            0,
+        );
+        let mut columns = page
+            .lines
+            .iter()
+            .filter_map(PageLine::code)
+            .map(|(_, col)| col);
+        assert_eq!(columns.next().unwrap(), columns.next().unwrap());
+    }
+
     /// A blame scrolls to the linked line, not the rule above its run.
     #[test]
     fn a_blame_jumps_to_its_line() {

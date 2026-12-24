@@ -354,6 +354,25 @@ fn nothing_is_saved_before_the_saved_review_is_read() {
     assert!(review.reviewed_hunks.contains(&"older".to_owned()));
 }
 
+#[test]
+fn refreshing_keeps_drafts_and_marks_made_before_the_saved_review_arrives() {
+    let (mut s, pr) = unread_diff_state(120);
+    fixtures::pr_cached(&mut s, &pr, fixtures::pr_detail());
+    press(&mut s, "]<Down><Down><Down>m/origin<Enter>cFix this<C-s>");
+    press(&mut s, "r");
+    fixtures::pr_fetched(&mut s, &pr, Ok(fixtures::pr_detail()));
+    let cmds = diff_msg(
+        &mut s,
+        &pr,
+        DiffMsg::ReviewLoaded(Ok(ReviewState::default())),
+    );
+    assert!(
+        cmds.iter().any(|c| matches!(c, Cmd::SaveReview(_, r)
+        if r.pending.iter().any(|d| d.body == "Fix this") && !r.reviewed_hunks.is_empty())),
+        "{cmds:?}"
+    );
+}
+
 /// A saved review read before anything was done is not written back.
 #[test]
 fn reading_the_saved_review_alone_saves_nothing() {
