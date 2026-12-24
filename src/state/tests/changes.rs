@@ -529,3 +529,17 @@ fn a_finished_job_in_a_running_run_cancels_the_run() {
     job.run.outcome = CheckOutcome::Cancelled;
     fetched(&mut s, DataKey::Job(ghtui(), 2), Data::from(job));
 }
+
+/// The question about merging doesn't contradict itself.
+#[test]
+fn a_branch_that_must_be_updated_is_not_ready_to_merge() {
+    let mut s = pr_with(|d| {
+        d.merge_state = MergeState::Behind;
+        (d.may.enable_auto_merge, d.auto_merge_allowed) = (true, true);
+    });
+    press(&mut s, "M");
+    let facts: Vec<&str> = (overlay!(s, Ask).facts.iter())
+        .map(|(f, _)| f.as_str())
+        .collect();
+    assert!(!facts.contains(&"Ready to merge"), "{facts:?}");
+}
