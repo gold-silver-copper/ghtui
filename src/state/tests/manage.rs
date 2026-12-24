@@ -508,3 +508,16 @@ fn a_draft_already_is_not_converted_to_one() {
     let cmds = press(&mut s, "<Enter>");
     assert_eq!(fixtures::changes(&cmds), []);
 }
+
+/// The fork's branch and the repository's of the same name are two.
+#[test]
+fn a_forks_new_base_may_be_named_as_its_head() {
+    let mut s = pr_with(|d| d.head_repo = Some("octocat/ghtui".into()));
+    from_menu(&mut s, "change the base");
+    let refs = crate::api::browse::Refs {
+        branches: vec!["main".into(), "next".into(), "syntax-palette".into()].into(),
+        tags: Capped::default(),
+    };
+    fetched(&mut s, DataKey::Refs(ghtui()), Data::from(refs));
+    assert_eq!(picked_labels(&s), ["next", "syntax-palette"]);
+}
