@@ -162,3 +162,35 @@ fn what_github_wouldnt_commit_says_why() {
     let (s, _) = diff_with(vec![thread("plain", Some(14), false, false)]);
     assert_eq!(menu_row(&s, Action::CommitSuggestion), None);
 }
+
+/// A comment being written on a line when the head moves keeps its text,
+/// but its old line number isn't one of the new head's.
+#[test]
+fn a_comment_open_while_the_head_moves_is_not_placed_on_the_new_head() {
+    let new = "    pub fn origin() -> Point {\n";
+    let (mut s, pr) = diff_with(vec![suggesting("s", 14, new)]);
+    act(&mut s, Action::CommitSuggestion);
+    let job = chosen(&mut s);
+    let made = "f".repeat(40);
+    let done = Committed {
+        oid: made.clone(),
+        unresolved: Vec::new(),
+    };
+    fixtures::done(&mut s, job, Ok(done));
+    press(&mut s, "/A point in 2D<Enter>cnit");
+    let target = format!("{:?}", overlay!(s, Compose).target);
+    assert!(target.contains("Line"), "{target}");
+
+    let mut d = pr_detail();
+    d.head_oid = made.clone();
+    let cmds = fixtures::pr_fetched(&mut s, &pr, Ok(d));
+    let job = fixtures::diff_job(&cmds);
+    fixtures::diff_msg(&mut s, &pr, fixtures::no_files(job, &made));
+    assert_eq!(overlay!(s, Compose).text(), "nit");
+    press(&mut s, "<C-s>");
+    let pending = &s.diffs[&DiffOf::Pr(pr)].inputs().review.pending;
+    assert!(
+        !pending.iter().any(|d| d.line.is_some() && d.commit == made),
+        "the old line was taken for the new head's: {pending:?}"
+    );
+}
