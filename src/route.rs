@@ -1611,4 +1611,13 @@ pub(crate) mod tests {
         let typed = parse_input("/o/r#5", None).map(|d| d.target);
         assert_eq!(typed, Some(Target::Page(issue)));
     }
+
+    #[test]
+    fn a_label_with_an_escaped_quote_keeps_its_words() {
+        let list = Route::Issues(issues::Issues {
+            repo: RepoId::new("o", "r"),
+            query: r#"label:"say \" is:pr here""#.into(),
+        });
+        assert_eq!(reopened(&list), Target::Page(list));
+    }
 }
