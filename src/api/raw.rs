@@ -37,14 +37,14 @@ pub(crate) fn discussion() -> String {
 
 /// The latest commit touching each of `paths`: one `history` each.
 pub(crate) fn last_commits(paths: &[String]) -> String {
-    let quote = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
     let fields: String = paths
         .iter()
         .enumerate()
         .map(|(i, path)| {
             format!(
-                "e{i}: history(first: 1, path: \"{}\") {{ nodes {{ oid messageHeadline committedDate author {{ name user {{ login }} }} }} }}\n",
-                quote(path)
+                "e{i}: history(first: 1, path: {}) {{ nodes {{ oid messageHeadline committedDate author {{ name user {{ login }} }} }} }}\n",
+                // JSON's strings are GraphQL's too.
+                serde_json::json!(path)
             )
         })
         .collect();
