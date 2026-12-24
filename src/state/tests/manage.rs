@@ -486,3 +486,28 @@ fn branch_creation_reply_keeps_an_open_comment() {
         "checkout offer replaced the composer"
     );
 }
+
+#[test]
+fn hiding_targets_the_selected_comment_when_timestamps_match() {
+    let mut s = issue_with(|d| {
+        let first = d.first_comment().unwrap().clone();
+        let mut second = first.clone();
+        second.id = Some(1_000_002);
+        second.body = "Second".into();
+        second.editable.as_mut().unwrap().id = NodeId::new("IC_2");
+        d.timeline = vec![
+            crate::api::timeline::Item::Comment(first),
+            crate::api::timeline::Item::Comment(second),
+        ]
+        .into();
+        d.comment_count = 2;
+    });
+    select_comment(&mut s, "hubot", "Second");
+    act(&mut s, Action::HideComment);
+    let cmds = press(&mut s, "topic<Enter>");
+    let hide = Change::Manage(Manage::Hide {
+        comment: NodeId::new("IC_2"),
+        reason: HideReason::OffTopic,
+    });
+    assert_eq!(fixtures::sent_change(&cmds).0, &hide);
+}
