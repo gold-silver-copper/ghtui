@@ -507,13 +507,12 @@ fn a_key_of_another_screen_says_where_it_works() {
 fn announcing_line_selection_means_a_range_can_be_copied() {
     let mut s = with_file();
     press(&mut s, "s");
-    if format!("{:?}", s.notices.shown()).contains("Selecting lines") {
-        let cmds = press(&mut s, "<Down><Down>l");
-        assert!(
-            matches!(&cmds[..], [Cmd::Copy(url)] if url.contains("-L")),
-            "{cmds:?}"
-        );
-    }
+    says(&s, "Selecting lines");
+    let cmds = press(&mut s, "<Down>l");
+    assert!(
+        matches!(&cmds[..], [Cmd::Copy(url)] if url.ends_with("#L1-L2")),
+        "{cmds:?}"
+    );
 }
 
 /// A file's lines are rows: `:3` goes to one, `l` copies its link, `s`
