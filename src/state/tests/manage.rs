@@ -580,3 +580,95 @@ fn a_successful_revert_leaves_another_question_alone() {
     assert!(overlay!(s, Ask).sent.sending());
     assert_eq!(s.route(), Some(&Route::pr(pr())));
 }
+
+#[test]
+fn branch_creation_reply_keeps_an_open_comment() {
+    let mut s = issue_with(|_| {});
+    act(&mut s, Action::Checkout);
+    let cmds = press(&mut s, "<Enter>");
+    press(&mut s, "cOn it");
+    assert_eq!(overlay!(s, Compose).text(), "On it");
+    answer(&mut s, &cmds, Ok(()));
+    assert!(
+        matches!(&s.overlay, Some(Overlay::Compose(c)) if c.text() == "On it"),
+        "checkout offer replaced the composer"
+    );
+}
+
+#[test]
+fn hiding_targets_the_selected_comment_when_timestamps_match() {
+    let mut s = issue_with(|d| {
+        let first = d.first_comment().unwrap().clone();
+        let mut second = first.clone();
+        second.id = Some(1_000_002);
+        second.body = "Second".into();
+        second.editable.as_mut().unwrap().id = NodeId::new("IC_2");
+        d.timeline = vec![
+            crate::api::timeline::Item::Comment(first),
+            crate::api::timeline::Item::Comment(second),
+        ]
+        .into();
+        d.comment_count = 2;
+    });
+    select_comment(&mut s, "hubot", "Second");
+    act(&mut s, Action::HideComment);
+    let cmds = press(&mut s, "topic<Enter>");
+    let hide = Change::Manage(Manage::Hide {
+        comment: NodeId::new("IC_2"),
+        reason: HideReason::OffTopic,
+    });
+    assert_eq!(fixtures::sent_change(&cmds).0, &hide);
+}
+
+#[test]
+fn repeated_sub_issue_move_before_refresh_does_not_move_another_child() {
+    let mut s = issue_with(|d| {
+        d.sub_issues = vec![linked(2, "First"), linked(3, "Second"), linked(4, "Third")].into();
+    });
+    act(&mut s, Action::SubIssues);
+    fixtures::fetched(
+        &mut s,
+        DataKey::OpenIssues(ghtui()),
+        Data::OpenIssues(Box::default()),
+    );
+    let first = press(&mut s, "<A-Down>");
+    assert!(matches!(
+        fixtures::sent_change(&first).0,
+        Change::Manage(Manage::MoveSubIssue { child, .. }) if *child == at(2)
+    ));
+    let second = press(&mut s, "<A-Down>");
+    let moved_other = !second.is_empty()
+        && matches!(
+            fixtures::sent_change(&second).0,
+            Change::Manage(Manage::MoveSubIssue { child, .. }) if *child != at(2)
+        );
+    assert!(
+        !moved_other,
+        "second alt-down moved a different sub-issue: {second:?}"
+    );
+}
+
+#[test]
+fn moving_a_filtered_sub_issue_keeps_selection_on_it() {
+    let mut s = issue_with(|d| {
+        d.sub_issues = vec![linked(2, "Alpha"), linked(3, "Beta"), linked(4, "Alpine")].into();
+    });
+    act(&mut s, Action::SubIssues);
+    fixtures::fetched(
+        &mut s,
+        DataKey::OpenIssues(ghtui()),
+        Data::OpenIssues(Box::default()),
+    );
+    let cmds = press(&mut s, "al<A-Down>");
+    answer(&mut s, &cmds, Ok(()));
+    issue_shows(&mut s, |d| {
+        d.sub_issues = vec![linked(3, "Beta"), linked(2, "Alpha"), linked(4, "Alpine")].into();
+    });
+    let cmds = press(&mut s, "<Enter>");
+    let remove = Change::Manage(Manage::SubIssue {
+        parent: NodeId::new("I_14"),
+        child: at(2),
+        add: false,
+    });
+    assert_eq!(fixtures::sent_change(&cmds).0, &remove);
+}

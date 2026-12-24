@@ -584,3 +584,65 @@ fn unchanged_lines_ending_in_a_blank_do_not_start_a_suggestion() {
     update(&mut s, Msg::Edited(purpose, Ok("a\n\n".into())));
     assert!(s.overlay.is_none(), "unchanged text opened a composer");
 }
+
+#[test]
+fn a_draft_from_another_commit_is_not_submitted_on_the_new_head() {
+    let mut draft = fixtures::draft(1, 14, "nit");
+    draft.commit = "a".repeat(40);
+    let (mut s, _) = on_draft(vec![draft], 1);
+    press(&mut s, "<C-s>");
+    let cmds = press(&mut s, "<C-s>");
+    let stale_line_on_new_head = cmds.iter().any(|cmd| {
+        matches!(
+            cmd,
+            Cmd::Work(crate::work::Work::SubmitReview(sub))
+                if sub.drafts.iter().any(|d| d.line == Some(14) && *sub.head != d.commit)
+        )
+    });
+    assert!(
+        !stale_line_on_new_head,
+        "submitted a line draft from another commit against the new head: {cmds:?}"
+    );
+}
+
+#[test]
+fn late_commit_listing_keeps_an_open_comment() {
+    let (mut s, pr) = diff_state(120);
+    to_line(&mut s, "origin");
+    let cmds = act(&mut s, Action::PickCommits);
+    assert!(matches!(cmds.as_slice(), [Cmd::Git(Git::ListCommits(_))]));
+    press(&mut s, "cnit");
+    assert_eq!(overlay!(s, Compose).text(), "nit");
+    let commits = vec![crate::git::repo::Commit {
+        oid: crate::git::Oid::parse(&"a".repeat(40)).unwrap(),
+        subject: "first".into(),
+    }];
+    diff_msg(&mut s, &pr, DiffMsg::CommitsListed(Ok(commits)));
+    assert!(
+        matches!(&s.overlay, Some(Overlay::Compose(c)) if c.text() == "nit"),
+        "late commit list replaced the composer"
+    );
+}
+
+#[test]
+fn emptying_the_suggestion_editor_deletes_the_lines() {
+    let (mut s, _) = diff_state(120);
+    to_line(&mut s, "origin");
+    let cmds = act(&mut s, Action::Suggest);
+    let Some(Cmd::Edit { purpose, .. }) = cmds.into_iter().next() else { panic!() };
+    update(&mut s, Msg::Edited(purpose, Ok(String::new())));
+    let body = overlay!(s, Compose).text();
+    assert_eq!(crate::suggest::suggested(&body).unwrap(), "");
+}
+
+#[test]
+fn a_suggestion_containing_a_code_fence_keeps_all_its_lines() {
+    let (mut s, _) = diff_state(120);
+    to_line(&mut s, "origin");
+    let cmds = act(&mut s, Action::Suggest);
+    let Some(Cmd::Edit { purpose, .. }) = cmds.into_iter().next() else { panic!() };
+    let replacement = "```sh\ncargo install ghtui\n```\n";
+    update(&mut s, Msg::Edited(purpose, Ok(replacement.into())));
+    let body = overlay!(s, Compose).text();
+    assert_eq!(crate::suggest::suggested(&body).unwrap(), replacement);
+}
