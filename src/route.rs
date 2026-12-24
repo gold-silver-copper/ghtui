@@ -285,11 +285,12 @@ impl Dest {
     }
 }
 
-/// Whether `s` starts with the host's name, scheme left off
-/// (`github.com/o/r`).
+/// Whether `s` starts with the host's name, or its gists', scheme left
+/// off (`github.com/o/r`).
 fn has_host_prefix(s: &str) -> bool {
+    let ours = crate::host::current();
     s.split_once('/')
-        .is_some_and(|(host, _)| crate::host::current().serves(host))
+        .is_some_and(|(host, _)| ours.serves(host) || ours.serves_gists(host))
 }
 
 /// A URL being parsed: its path's segments, decoded, and its query and
