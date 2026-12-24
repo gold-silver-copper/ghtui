@@ -161,6 +161,22 @@ mod tests {
         assert!(dir.path().join("github.com/alice/o/r/1.json").exists());
     }
 
+    /// GitHub's names aren't case sensitive.
+    #[test]
+    fn a_links_case_does_not_hide_drafts() {
+        let pr = |url: &str| match crate::route::Dest::from_url(url).target {
+            crate::route::Target::Files(of) => of.pr().unwrap().clone(),
+            other => panic!("{other:?}"),
+        };
+        let a = pr("https://github.com/OctoCat/Hello-World/pull/12/files");
+        let b = pr("https://github.com/octocat/hello-world/pull/12/files");
+        let dir = tempfile::tempdir().unwrap();
+        let reviews = Reviews::open(dir.path()).unwrap();
+        (reviews.put(&a.repo.owner, &a.repo.name, a.number, &draft("nit"))).unwrap();
+        let found = reviews.get(&b.repo.owner, &b.repo.name, b.number);
+        assert_eq!(found.unwrap(), draft("nit"));
+    }
+
     #[test]
     fn rejects_path_tricks() {
         let dir = tempfile::tempdir().unwrap();
