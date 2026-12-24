@@ -86,6 +86,11 @@ impl Compose {
         // A quoted reply starts a new paragraph after the quote.
         let text = match target {
             Target::Conversation { .. } | Target::Commit { .. } => text,
+            Target::Discussion(ref w)
+                if matches!(w.writes, crate::discuss::Writes::Comment { .. }) =>
+            {
+                text
+            }
             _ => text.trim_end_matches('\n'),
         };
         let mut input = editor(theme, text);

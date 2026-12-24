@@ -167,3 +167,16 @@ fn reactions_name_the_selected_discussion_comment_even_with_matching_times() {
         matches!(fixtures::sent_change(&cmds).0, Change::Edit(Edit::React { subject, .. }) if *subject == NodeId::new("DC_18765100"))
     );
 }
+
+#[test]
+fn a_discussion_reply_starts_below_the_quote() {
+    let mut s = with_discussion();
+    select_comment(&mut s, "hubot", "Fetch");
+    press(&mut s, ">Yes");
+    let cmds = press(&mut s, "<C-s>");
+    let (Change::Discussion(Discuss::Comment { body, .. }), _) = fixtures::sent_change(&cmds)
+    else {
+        panic!("{cmds:?}");
+    };
+    assert!(body.ends_with("offline.\n\nYes"), "{body:?}");
+}
