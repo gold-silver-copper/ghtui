@@ -395,3 +395,30 @@ fn a_people_search_has_no_open_or_closed() {
     assert_eq!(super::route(&state), route);
     says(&state, "People aren't open or closed");
 }
+
+/// GitHub's search cursors are offsets, so the refreshed list's next page
+/// has the old one's cursor, and not its issues.
+#[test]
+fn a_next_page_from_before_a_refresh_is_not_the_one_after() {
+    let list = |numbers: &[u64], next: Option<&str>| {
+        let issue = |&n| fixtures::issue_summary(n, Status::Issue(IssueState::Open));
+        let items = numbers.iter().map(issue).collect();
+        Data::from(SearchResults::Issues(fixtures::page(5, items, next)))
+    };
+    let mut state = with_search(SearchKind::Issues, "bug");
+    let (kind, query) = route(&state).search().unwrap();
+    let key = DataKey::Search(kind, query);
+    let next = |page| Msg::FetchedMore(key.clone(), "c2".into(), Ok(page));
+    fetched(&mut state, key.clone(), list(&[14, 11, 8], Some("c2")));
+    assert_eq!(press(&mut state, "<End><Enter>"), [more(&key, "c2")]);
+    press(&mut state, "r");
+    // A new issue pushed 8 to the second page.
+    fetched(&mut state, key.clone(), list(&[20, 14, 11], Some("c2")));
+    assert_eq!(press(&mut state, "<End><Enter>"), [more(&key, "c2")]);
+    update(&mut state, next(list(&[7], None)));
+    update(&mut state, next(list(&[8, 7], None)));
+    let Some(Data::Search(results)) = state.get(&key) else { panic!() };
+    let SearchResults::Issues(r) = &**results else { panic!() };
+    let shown: Vec<u64> = r.items.iter().map(|i| i.number).collect();
+    assert_eq!(shown, [20, 14, 11, 8, 7]);
+}
