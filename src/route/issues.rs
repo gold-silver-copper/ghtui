@@ -263,18 +263,15 @@ pub(super) fn list_url(base: &str, query: &str) -> String {
     }
 }
 
-/// A list's filter from its URL. GitHub's list URLs repeat `is:issue` or
+/// A list's filter from its URL: the open ones without a filter, all of
+/// them with an empty one. GitHub's list URLs repeat `is:issue` or
 /// `is:pr`; the route adds them back.
 pub(super) fn list_query(url: &Url<'_>) -> String {
     let Some(query) = url.param("q") else { return OPEN.to_owned() };
     let words: Vec<&str> = query_words(&query)
         .filter(|w| !matches!(*w, "is:issue" | "is:pr"))
         .collect();
-    if words.is_empty() {
-        OPEN.to_owned()
-    } else {
-        words.join(" ")
-    }
+    words.join(" ")
 }
 
 pub(super) fn parse_repo(repo: &RepoId, rest: &[&str], url: &Url<'_>) -> Option<Target> {
