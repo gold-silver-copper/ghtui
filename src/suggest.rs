@@ -757,4 +757,63 @@ mod tests {
             .unwrap_err();
         assert!(commit::moved_on(&refused), "{refused}");
     }
+
+    #[tokio::test]
+    async fn committing_a_suggestion_preserves_untouched_non_utf8_lines() {
+        use crate::api::GitHub;
+        use crate::api::auth::Token;
+        use crate::diff_job::GitContext;
+        use crate::git::credentials::Credentials;
+        use crate::git::fixture::{commit as commit_files, origin};
+        use crate::git::set_up as git;
+        use crate::host::Host;
+        use crate::store::Store;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let o = tmp.path().join("origin");
+        origin(&o).await;
+        commit_files(&o, &[("init.txt", "init\n")], "First").await;
+        git(&o, &["switch", "-q", "-c", "topic"]).await;
+        std::fs::write(o.join("a.rs"), b"// caf\xe9\nlet y = 1;\n").unwrap();
+        git(&o, &["add", "-A"]).await;
+        git(&o, &["commit", "-q", "-m", "Add latin1"]).await;
+        let seen = git(&o, &["rev-parse", "HEAD"]).await.trim().to_owned();
+        git(&o, &["switch", "-q", "main"]).await;
+
+        let local = tmp.path().join("local");
+        let url = format!("file://{}", o.display());
+        let github = "https://github.com/o/r.git";
+        git(tmp.path(), &["clone", "-q", &url, "local"]).await;
+        git(&local, &["remote", "set-url", "origin", github]).await;
+        let instead = format!("url.{url}.insteadOf");
+        git(&local, &["config", &instead, github]).await;
+
+        let cx = Cx {
+            gh: GitHub::new(Token::new("t"), Store::disabled(), Host::GITHUB_COM),
+            git: GitContext {
+                cache_root: tmp.path().join("cache"),
+                credentials: Credentials::Ambient,
+                cwd: local,
+            },
+        };
+        let mut s = at(2, 2, "let y = 2;\n");
+        s.can_resolve = false;
+        let job = Commit {
+            pr: PrRef::parse("o/r#1").unwrap(),
+            head_repo: RepoId::new("o", "r"),
+            branch: "topic".into(),
+            seen,
+            suggestions: vec![s],
+            viewer: Some("alice".into()),
+        };
+        if let Ok(committed) = job.run(&cx).await {
+            let out = std::process::Command::new("git")
+                .args(["-C", o.to_str().unwrap(), "cat-file", "blob"])
+                .arg(format!("{}:a.rs", committed.oid))
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            assert_eq!(out.stdout, b"// caf\xe9\nlet y = 2;\n");
+        }
+    }
 }
