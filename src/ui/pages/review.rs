@@ -11,6 +11,7 @@ use std::collections::HashSet;
 #[derive(Debug, Clone, Copy)]
 pub struct Glance<'a> {
     pub threads: Fetched<'a, Vec<ReviewThread>>,
+    pub head: &'a str,
     pub drafts: Option<&'a [DraftComment]>,
     /// Threads and comments that came in since you started looking.
     pub fresh: &'a HashSet<NodeId>,
@@ -32,7 +33,7 @@ pub fn pr_review(
     cx: PageCtx<'_>,
 ) {
     pr_summary(page, pr, d, cx.now);
-    review_drafts(page, pr, glance.drafts);
+    review_drafts(page, pr, glance.head, glance.drafts);
     open_threads(page, glance.threads, glance.fresh, cx.now);
     reviewers(page, pr, d, activity);
     all_reviews(page, pr, d, glance, cx.now);
@@ -244,7 +245,12 @@ pub(super) fn place(path: &str, line: Option<u32>) -> String {
 }
 
 /// Your drafts, in file order, each opening its line in Files changed.
-pub(super) fn review_drafts(page: &mut Page, pr: &PrRef, drafts: Option<&[DraftComment]>) {
+pub(super) fn review_drafts(
+    page: &mut Page,
+    pr: &PrRef,
+    head: &str,
+    drafts: Option<&[DraftComment]>,
+) {
     let title = |n: usize| match n {
         0 => strong("Your drafts"),
         n => strong(format!("Your drafts · {n}")),
@@ -276,7 +282,10 @@ pub(super) fn review_drafts(page: &mut Page, pr: &PrRef, drafts: Option<&[DraftC
                 url: url::diff_line(pr, &draft.path, draft.line.map(|l| (side, l))),
             });
             item(page, target, |page, link| {
-                let at = place(&draft.path, draft.line);
+                let mut at = place(&draft.path, draft.line);
+                if crate::review::older_line(draft, head) {
+                    at.push_str(" · older commit");
+                }
                 body(page, vec![Seg::linked(at, Role::Link, link)]);
                 let text = first_line(&draft.body, page.room(Frame::Body, 0));
                 body(page, vec![Seg::new(text, Role::Body)]);

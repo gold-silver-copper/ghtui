@@ -349,7 +349,7 @@ pub fn new_thread(draft: &DraftComment) -> NewThread {
     }
 }
 
-fn older_line(d: &DraftComment, head: &str) -> bool {
+pub(crate) fn older_line(d: &DraftComment, head: &str) -> bool {
     d.line.is_some() && !d.commit.is_empty() && d.commit != head
 }
 
@@ -1112,7 +1112,7 @@ fn submit(state: &mut State) -> Cmds {
     if n > 0 {
         let noun = crate::ui::text::noun(n as u64, "draft");
         dialog.sent.fail(format!(
-            "Not sent: {n} {noun} from an older commit. Check the lines in Files changed, then edit and save again or delete."
+            "Not sent: {n} {noun} from an older commit. Check the lines in Files changed and save again, or delete from Review."
         ));
         return Cmds::new();
     }

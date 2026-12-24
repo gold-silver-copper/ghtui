@@ -174,6 +174,17 @@ fn review_tab(drafts: Vec<crate::store::DraftComment>) -> (State, PrRef) {
     (s, pr)
 }
 
+#[test]
+fn the_review_tab_marks_older_drafts_even_when_the_file_is_gone() {
+    let mut older = fixtures::draft(1, 5, "still here");
+    older.path = "gone.rs".into();
+    older.commit = "a".repeat(40);
+    let (s, _) = review_tab(vec![older, fixtures::draft(2, 14, "current")]);
+    let text = super::page_text(&s);
+    assert!(text.contains("gone.rs:5 · older commit"), "{text}");
+    assert!(!text.contains("src/point.rs:14 · older commit"), "{text}");
+}
+
 /// Selects the Review tab's row of draft `id`.
 fn select_draft(s: &mut State, id: u64) {
     for _ in 0..9 {
