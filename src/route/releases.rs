@@ -170,7 +170,7 @@ pub(super) fn parse_repo(repo: &RepoId, rest: &[&str], _: &Url<'_>) -> Option<Ta
             tag: tag.join("/"),
         },
         // Assets are downloads.
-        ["releases", "download", ..] => return None,
+        ["releases", "download", ..] | ["releases", "latest", "download", ..] => return None,
         ["releases", ..] => Releases(repo),
         _ => return None,
     };

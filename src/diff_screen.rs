@@ -354,16 +354,22 @@ impl DiffInputs {
         let early = std::mem::replace(&mut self.review, saved);
         let changed = early != ReviewState::default();
         let review = &mut self.review;
+        let early_next = early.next_draft_id();
         for hunk in early.reviewed_hunks {
             if !review.reviewed_hunks.contains(&hunk) {
                 review.reviewed_hunks.push(hunk);
             }
         }
         review.reviewed_hunks.sort();
-        for mut draft in early.pending {
-            draft.id = review.next_draft_id();
-            review.pending.push(draft);
+        // An open composer already refers to the early draft by ID.
+        let mut next = review.next_draft_id().max(early_next);
+        for draft in &mut review.pending {
+            if early.pending.iter().any(|d| d.id == draft.id) {
+                draft.id = next;
+                next += 1;
+            }
         }
+        review.pending.extend(early.pending);
         if early.last_reviewed_head.is_some() {
             review.last_reviewed_head = early.last_reviewed_head;
         }
@@ -397,6 +403,8 @@ pub struct DiffState {
     range: Option<RangeView>,
     /// Files we've already asked the job to prioritize.
     requested: HashSet<usize>,
+    /// Waits to be started again: it only holds what isn't saved yet.
+    pub waiting: bool,
     /// The diff job whose results this shows; older jobs' are ignored.
     pub job: JobId,
     /// Which state of the inputs this is: new with each change, and never
@@ -420,6 +428,7 @@ impl DiffState {
             since_commit: None,
             range: None,
             requested: HashSet::new(),
+            waiting: false,
             job: crate::fresh(),
             version: crate::fresh(),
         }
@@ -432,6 +441,17 @@ impl DiffState {
             range,
             ..Self::fresh()
         };
+    }
+
+    /// This diff's review, for the diff that takes its place.
+    pub fn keep_review(&mut self, old: DiffState) {
+        self.inputs.review = old.inputs.review;
+        self.inputs.review_loaded = old.inputs.review_loaded;
+    }
+
+    /// Whether its review has what the saved one, not read yet, hasn't.
+    pub fn unsaved(&self) -> bool {
+        !self.inputs.review_loaded && self.inputs.review != ReviewState::default()
     }
 
     /// The commit range shown, if not the whole PR.
@@ -460,10 +480,16 @@ impl DiffState {
             },
             viewed: (i.viewed.as_ref()).map_or_else(HashMap::new, |v| v.states.clone()),
             reviewed: i.review.reviewed_hunks.iter().cloned().collect(),
-            annotations: (annotations(i.thread_list(), &self.mapped, &i.review.pending, &i.fresh))
-                .into_iter()
-                .chain(crate::workflows::in_diff(&i.checks))
-                .collect(),
+            annotations: (annotations(
+                i.thread_list(),
+                &self.mapped,
+                &i.review.pending,
+                &i.fresh,
+                self.pr_head().map(|h| &**h),
+            ))
+            .into_iter()
+            .chain(crate::workflows::in_diff(&i.checks))
+            .collect(),
         }
     }
 
@@ -495,6 +521,11 @@ impl DiffState {
         self.refs.is_some()
     }
 
+    /// The commit to submit reviews against, independent of the displayed range.
+    pub fn pr_head(&self) -> Option<&Oid> {
+        self.refs.as_ref()?.pr_head.as_ref()
+    }
+
     /// The head commit the diff was computed at.
     pub fn head(&self) -> Option<Oid> {
         self.refs.as_ref().map(|r| r.head.clone())
@@ -503,9 +534,9 @@ impl DiffState {
     /// Lists the job's files. The doc shows the inputs from the start, so
     /// whatever arrived before the files (GitHub's patches, say) applies.
     pub fn set_files(&mut self, files: DiffFiles) {
+        self.refs = Some(files.refs);
         self.doc = Doc::new(files.files, &files.generated, self.doc_inputs());
         self.tree = tree_rows(&self.doc);
-        self.refs = Some(files.refs);
         self.progress = (!self.doc.is_empty()).then(|| "Computing diffs".into());
     }
 
@@ -1435,6 +1466,11 @@ pub(crate) fn update(state: &mut State, of: &DiffOf, msg: DiffMsg) -> Cmds {
     }
     // The rest is about reviewing a pull request.
     let DiffOf::Pr(pr) = of.clone() else { return Cmds::new() };
+    match &msg {
+        DiffMsg::ReviewLoaded(Ok(_)) => _ = state.unreadable.remove(&pr),
+        DiffMsg::ReviewLoaded(Err(_)) => _ = state.unreadable.insert(pr.clone()),
+        _ => {}
+    }
     match msg {
         DiffMsg::LastReview(result) => {
             if let Some(diff) = state.diffs.get_mut(of) {
@@ -1449,6 +1485,12 @@ pub(crate) fn update(state: &mut State, of: &DiffOf, msg: DiffMsg) -> Cmds {
         }
         DiffMsg::CommitsListed(Ok(commits)) => {
             edit(state, of, |i| i.commits = commits);
+            if !state.may_prompt() || state.screen().diff().is_none_or(|s| s.of != *of) {
+                let key = state.first_key(Action::PickCommits);
+                return state.just_say(format!(
+                    "Listed commits for {pr}: {key} in its diff chooses one"
+                ));
+            }
             state.notices.dismiss();
             return state.open_picker(picker::Kind::Commits { mark: None });
         }
@@ -1473,6 +1515,9 @@ pub(crate) fn update(state: &mut State, of: &DiffOf, msg: DiffMsg) -> Cmds {
                 dialog.saved = Some(saved);
             }
         }
+        // Asked for twice, by a refresh: what's held has it, and more.
+        DiffMsg::ReviewLoaded(Ok(_))
+            if state.diffs.get(of).is_some_and(|d| d.inputs.review_loaded) => {}
         DiffMsg::ReviewLoaded(Ok(saved)) => {
             // Anything done before it arrived is kept, and saved.
             let mut changed = false;

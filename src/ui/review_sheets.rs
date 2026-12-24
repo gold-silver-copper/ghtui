@@ -223,7 +223,9 @@ pub struct SubmitSheet<'a> {
     pub ctx: Ctx<'a>,
     pub event: ReviewEvent,
     pub input: &'a TextArea<'static>,
-    pub pending: usize,
+    /// Your drafts; `None` until they're read, or if they can't be.
+    pub pending: Option<usize>,
+    pub unreadable: bool,
     /// Comments already in your pending review on GitHub; `None` until
     /// GitHub says.
     pub on_github: Option<u64>,
@@ -246,11 +248,13 @@ impl Widget for SubmitSheet<'_> {
         let mut y = inner.y;
         Span::styled("Submit review", theme.title(SHEET)).render(row(y), buf);
         y = y.saturating_add(1);
-        let s = if self.pending == 1 { "" } else { "s" };
+        let s = if self.pending == Some(1) { "" } else { "s" };
         let pending = match (self.pending, self.rejected) {
-            (0, _) => "No pending comments here.".to_owned(),
-            (n, 0) => format!("{n} pending comment{s} will be added."),
-            (n, r) => format!(
+            (None, _) if self.unreadable => "Your saved drafts couldn't be read.".to_owned(),
+            (None, _) => "Reading your saved drafts…".to_owned(),
+            (Some(0), _) => "No pending comments here.".to_owned(),
+            (Some(n), 0) => format!("{n} pending comment{s} will be added."),
+            (Some(n), r) => format!(
                 "{n} pending comment{s}, {r} previously rejected (fix or delete those first)."
             ),
         };
@@ -354,7 +358,20 @@ impl Widget for ConfirmSheet<'_> {
             y = y.saturating_add(1);
         }
         let choices = self.choices.iter().enumerate();
-        buttons(ctx, choices.map(|(i, label)| (label, i == self.selected))).render(row(y), buf);
+        let mut line = buttons(ctx, choices.map(|(i, label)| (label, i == self.selected)));
+        // If they don't all fit, show the chosen one and its place.
+        if text::spans_width(&line.spans).saturating_sub(2) > usize::from(inner.width)
+            && let Some(label) = self.choices.get(self.selected)
+        {
+            line = buttons(ctx, [(label, true)]);
+            let place = format!(
+                "{} of {}",
+                self.selected.saturating_add(1),
+                self.choices.len()
+            );
+            line.push_span(Span::styled(place, theme.meta(SHEET)));
+        }
+        line.render(row(y), buf);
         if let Some(error) = self.error {
             let area = Rect {
                 y: y.saturating_add(2),

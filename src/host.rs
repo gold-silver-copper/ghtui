@@ -42,7 +42,7 @@ impl Host {
         if !valid {
             return Err(format!("`{s}` is not a GitHub hostname"));
         }
-        Ok(match name.as_str() {
+        Ok(match portless(&name) {
             DOTCOM | "www.github.com" | "api.github.com" => Self::GITHUB_COM,
             // Once per process: hosts live as long as ghtui does.
             _ => Host(Box::leak(name.into_boxed_str())),
@@ -120,7 +120,8 @@ impl Host {
 
     /// Whether `host` (a URL's or a git remote's) is this GitHub's website.
     pub fn serves(self, host: &str) -> bool {
-        host.eq_ignore_ascii_case(self.0)
+        let host = portless(host);
+        host.eq_ignore_ascii_case(portless(self.0))
             || (!self.is_enterprise() && host.eq_ignore_ascii_case("www.github.com"))
     }
 
@@ -139,9 +140,14 @@ impl Host {
 
     /// Whether `host` is this GitHub's gist subdomain.
     pub fn serves_gists(self, host: &str) -> bool {
-        let (gist, rest) = host.split_at_checked(5).unwrap_or_default();
-        gist.eq_ignore_ascii_case("gist.") && rest.eq_ignore_ascii_case(self.0)
+        let (gist, rest) = portless(host).split_at_checked(5).unwrap_or_default();
+        gist.eq_ignore_ascii_case("gist.") && rest.eq_ignore_ascii_case(portless(self.0))
     }
+}
+
+/// `host` without HTTPS's own port, which goes without saying.
+fn portless(host: &str) -> &str {
+    host.strip_suffix(":443").unwrap_or(host)
 }
 
 /// A URL's host as hosts are named here: with its port, when it has one.
@@ -246,5 +252,12 @@ mod tests {
             "mine.example.com"
         );
         assert_eq!(Host::resolve(env(&[]), None), Ok(Host::GITHUB_COM));
+    }
+
+    #[test]
+    fn github_com_with_https_port_uses_github_com_api() {
+        let host = Host::parse("github.com:443").unwrap();
+        assert_eq!(host.rest_api(), Host::GITHUB_COM.rest_api());
+        assert_eq!(host, Host::GITHUB_COM, "for every endpoint");
     }
 }

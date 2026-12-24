@@ -2,7 +2,9 @@
 //! form, and its labels and milestones.
 
 use super::{Family, OPEN, Route, Target, Url};
-use crate::api::browse::{IssueDetail, RepoOverview, SearchKind, SearchResults, StateCounts};
+use crate::api::browse::{
+    IssueDetail, RepoOverview, SearchKind, SearchResults, StateCounts, query_words, quoted,
+};
 use crate::api::model::RepoId;
 use crate::browse::{Build, Width};
 use crate::chrome::Section;
@@ -198,7 +200,7 @@ pub(super) fn list_search(repo: &RepoId, is: &str, query: &str) -> DataKey {
 /// repository's own).
 fn state_counts(repo: &RepoId, is: &str, query: &str) -> Option<String> {
     let state = ["is:open", "is:closed", "state:open", "state:closed"];
-    let filter: Vec<&str> = (query.split_whitespace())
+    let filter: Vec<&str> = query_words(query)
         .filter(|w| !state.contains(w) && !w.starts_with("sort:"))
         .collect();
     (!filter.is_empty()).then(|| format!("repo:{repo} is:{is} {}", filter.join(" ")))
@@ -261,19 +263,15 @@ pub(super) fn list_url(base: &str, query: &str) -> String {
     }
 }
 
-/// A list's filter from its URL. GitHub's list URLs repeat `is:issue` or
+/// A list's filter from its URL: the open ones without a filter, all of
+/// them with an empty one. GitHub's list URLs repeat `is:issue` or
 /// `is:pr`; the route adds them back.
 pub(super) fn list_query(url: &Url<'_>) -> String {
     let Some(query) = url.param("q") else { return OPEN.to_owned() };
-    let words: Vec<&str> = query
-        .split_whitespace()
+    let words: Vec<&str> = query_words(&query)
         .filter(|w| !matches!(*w, "is:issue" | "is:pr"))
         .collect();
-    if words.is_empty() {
-        OPEN.to_owned()
-    } else {
-        words.join(" ")
-    }
+    words.join(" ")
 }
 
 pub(super) fn parse_repo(repo: &RepoId, rest: &[&str], url: &Url<'_>) -> Option<Target> {
@@ -289,8 +287,8 @@ pub(super) fn parse_repo(repo: &RepoId, rest: &[&str], url: &Url<'_>) -> Option<
         ["labels", label] => {
             // As a search reads it: runs of spaces are one.
             let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
-            let label = if label.contains(' ') {
-                format!("\"{label}\"")
+            let label = if label.contains([' ', '"']) {
+                quoted(&label)
             } else {
                 label
             };

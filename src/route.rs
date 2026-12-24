@@ -285,11 +285,12 @@ impl Dest {
     }
 }
 
-/// Whether `s` starts with the host's name, scheme left off
-/// (`github.com/o/r`).
+/// Whether `s` starts with the host's name, or its gists', scheme left
+/// off (`github.com/o/r`).
 fn has_host_prefix(s: &str) -> bool {
+    let ours = crate::host::current();
     s.split_once('/')
-        .is_some_and(|(host, _)| crate::host::current().serves(host))
+        .is_some_and(|(host, _)| ours.serves(host) || ours.serves_gists(host))
 }
 
 /// A URL being parsed: its path's segments, decoded, and its query and
@@ -483,9 +484,11 @@ pub fn parse_input(input: &str, context: Option<&RepoId>) -> Option<Dest> {
     if input.contains("://") || has_host_prefix(input) {
         return url(input);
     }
-    // A path as GitHub writes it, without the host: `o/r/pull/5/files`.
+    // A path as GitHub writes it, without the host: `o/r/pull/5/files`,
+    // not a filter's word (`branch:a/b/c`).
     let path = input.trim_start_matches('/');
-    if path.split('/').count() > 2 && !path.contains(char::is_whitespace) {
+    let (first, rest) = path.split_once('/').unwrap_or_default();
+    if rest.contains('/') && !first.contains(':') && !path.contains(char::is_whitespace) {
         return url(&format!("{}/{path}", crate::host::current().web()));
     }
     if let Some(login) = input.strip_prefix('@') {
@@ -495,7 +498,7 @@ pub fn parse_input(input: &str, context: Option<&RepoId>) -> Option<Dest> {
         let number = n.trim_start_matches('#').parse().ok()?;
         Some(Target::Page(Route::issue(repo, number)).into())
     };
-    if let Some((repo, n)) = input.split_once('#')
+    if let Some((repo, n)) = path.split_once('#')
         && !repo.is_empty()
     {
         return issue(RepoId::parse(repo)?, n);
@@ -507,10 +510,9 @@ pub fn parse_input(input: &str, context: Option<&RepoId>) -> Option<Dest> {
     {
         return issue(context?.clone(), input);
     }
-    if input.contains('/') {
-        return RepoId::parse(input).map(|r| Target::Page(Route::code(r)).into());
-    }
-    None
+    // As its URL is: `stars/octocat` is a user's page, not a repository.
+    let repo = RepoId::parse(path)?;
+    url(&format!("{}/{repo}", crate::host::current().web()))
 }
 
 /// Whether `s` is one of GitHub's own first path segments (settings,
@@ -588,7 +590,7 @@ pub(crate) mod arb {
 
     /// Filter words (an `is:` word would be dropped by design).
     pub(crate) fn query() -> impl Strategy<Value = String> {
-        prop::collection::vec("[a-z0-9:#&+%\"]{1,8}", 1..4)
+        prop::collection::vec("[a-z0-9:#&+%\"\\\\]{1,8}", 1..4)
             .prop_map(|words| words.join(" "))
             .prop_filter("no is: words", |q| {
                 !q.split(' ').any(|w| w.starts_with("is:"))
@@ -1405,6 +1407,56 @@ pub(crate) mod tests {
         assert_eq!(parse_input("ftp://example.com", None), None);
     }
 
+    /// As a release's own asset is: the browser downloads it.
+    #[test]
+    fn a_latest_releases_asset_is_a_download() {
+        let url = "https://github.com/o/r/releases/latest/download/tool.zip";
+        assert_eq!(Dest::from_url(url).target, Target::External(url.into()));
+    }
+
+    /// A browser never sends what follows a bare `#`.
+    #[test]
+    fn a_raw_link_names_the_whole_file() {
+        let repo = RepoId::new("o", "r");
+        let raw = crate::ui::pages::url::raw(&repo, "main", "docs/a#b.txt");
+        let sent = url::Url::parse(&raw).unwrap();
+        assert_eq!(decode(sent.path()), "/o/r/main/docs/a#b.txt", "{raw}");
+    }
+
+    /// `:443` is no port at all in an `https://` link.
+    #[test]
+    fn a_host_with_https_own_port_owns_its_links() {
+        let _host = crate::host::set_for_test("ghe.example.com:443");
+        let repo = Route::code(RepoId::new("o", "r"));
+        assert_eq!(reopened(&repo), Target::Page(repo));
+    }
+
+    /// As github.com's links do.
+    #[test]
+    fn a_gists_link_opens_without_its_scheme() {
+        let link = "gist.github.com/octocat/0123456789abcdef0123";
+        let gist = page(&format!("https://{link}"));
+        let typed = parse_input(link, None).map(|d| d.target);
+        assert_eq!(typed, Some(Target::Page(gist)));
+    }
+
+    /// Git allows `release/-rc`, and so do the pages of a branch.
+    #[test]
+    fn a_branchs_later_parts_may_start_with_a_dash() {
+        for view in ["find", "queue"] {
+            let url = |branch: &str| format!("https://github.com/o/r/{view}/{branch}");
+            let escaped = Target::Page(page(&url("release%2F-rc")));
+            assert_eq!(Dest::from_url(&url("release/-rc")).target, escaped);
+        }
+    }
+
+    /// Only a filter's own `is:pr` goes without saying, not a label's.
+    #[test]
+    fn a_quoted_label_keeps_its_words() {
+        let list = page("https://github.com/o/r/labels/needs%20is%3Apr%20triage");
+        assert_eq!(reopened(&list), Target::Page(list));
+    }
+
     #[test]
     fn list_queries_scope_to_the_repo() {
         let route = Route::Pulls(pulls::Pulls {
@@ -1516,5 +1568,67 @@ pub(crate) mod tests {
                 let _ = decode(&input);
             }
         }
+    }
+
+    #[test]
+    fn all_issues_round_trip_through_their_url() {
+        let route = Route::Issues(issues::Issues {
+            repo: RepoId::new("o", "r"),
+            query: String::new(),
+        });
+        assert_eq!(page(&route.url()), route);
+    }
+
+    #[test]
+    fn all_security_alerts_round_trip_through_their_url() {
+        let route = Route::Security(security::Alerts {
+            repo: RepoId::new("o", "r"),
+            kind: crate::api::security::AlertKind::Dependabot,
+            query: String::new(),
+        });
+        assert_eq!(page(&route.url()), route);
+    }
+
+    #[test]
+    fn the_palette_opens_stars_as_a_user_page() {
+        assert_eq!(
+            parse_input("stars/octocat", None),
+            Some(Dest::from_url("https://github.com/stars/octocat"))
+        );
+        // GitHub's own page, which ghtui doesn't show.
+        let settings = "https://github.com/settings/profile";
+        let typed = parse_input("settings/profile", None).map(|d| d.target);
+        assert_eq!(typed, Some(Target::External(settings.into())));
+    }
+
+    #[test]
+    fn the_palette_accepts_a_repository_path_with_a_leading_slash() {
+        assert_eq!(
+            parse_input("/o/r", None).map(|d| d.target),
+            Some(Target::Page(Route::code(RepoId::new("o", "r"))))
+        );
+        let issue = Route::issue(RepoId::new("o", "r"), 5);
+        let typed = parse_input("/o/r#5", None).map(|d| d.target);
+        assert_eq!(typed, Some(Target::Page(issue)));
+    }
+
+    #[test]
+    fn a_label_with_an_escaped_quote_keeps_its_words() {
+        let list = Route::Issues(issues::Issues {
+            repo: RepoId::new("o", "r"),
+            query: r#"label:"say \" is:pr here""#.into(),
+        });
+        assert_eq!(reopened(&list), Target::Page(list));
+        let list = page("https://github.com/o/r/labels/say%20%22%20is%3Apr%20here");
+        let query = r#"is:open label:"say \" is:pr here""#;
+        assert_eq!(list.family().query(), Some(query));
+        assert_eq!(reopened(&list), Target::Page(list));
+    }
+
+    #[test]
+    fn an_encoded_github_path_opens_as_its_url() {
+        let path = "/%6F/r/issues/1";
+        let url = format!("https://github.com{path}");
+        assert_eq!(parse_input(path, None), Some(Dest::from_url(&url)));
     }
 }

@@ -2,6 +2,7 @@
 //! search.
 
 use super::*;
+use crate::api::browse::query_words;
 
 pub(super) fn repo_row(page: &mut Page, r: &RepoSummary, now: u64, show_owner: bool) {
     let name = if show_owner {
@@ -56,9 +57,7 @@ pub(super) fn link_line(
 /// Whether a list's search orders it by when its items were updated, so
 /// its rows say that time rather than when they were opened.
 pub(super) fn by_update(query: &str) -> bool {
-    query
-        .split_whitespace()
-        .any(|w| w.starts_with("sort:updated"))
+    query_words(query).any(|w| w.starts_with("sort:updated"))
 }
 
 /// An issue's or pull request's row, with its repository when
@@ -212,8 +211,7 @@ pub(super) fn filter_field(page: &mut Page, query: &str, keys: Keys<'_>, verb: &
 /// Which list state a query shows.
 pub fn list_state(query: &str) -> &'static str {
     let has = |state: &str| {
-        query
-            .split_whitespace()
+        query_words(query)
             .any(|w| w.strip_prefix("is:").or_else(|| w.strip_prefix("state:")) == Some(state))
     };
     let states = ["closed", "open", "unread", "read"];
@@ -222,8 +220,7 @@ pub fn list_state(query: &str) -> &'static str {
 
 /// The sort a query asks for, by name.
 pub fn sort_label(query: &str) -> &'static str {
-    let sort = query
-        .split_whitespace()
+    let sort = query_words(query)
         .find_map(|w| w.strip_prefix("sort:"))
         .unwrap_or("created-desc");
     SORTS

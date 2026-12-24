@@ -372,3 +372,205 @@ fn milestone_and_title() {
         (&Change::Edit(title), &By::Edit(issue()))
     );
 }
+
+#[test]
+fn applying_labels_preserves_a_label_added_during_the_edit() {
+    let mut s = issue_with(|_| {});
+    let cmds = act(&mut s, Action::EditLabels);
+    fixtures::served(&mut s, &cmds);
+    press(&mut s, "<Down><Down><Enter>");
+    let sent = press(&mut s, "<C-s>");
+    answer(&mut s, &sent, Ok(()));
+    let cmds = act(&mut s, Action::EditLabels);
+    let key = DataKey::Sidebar(ghtui(), 14);
+    assert!(fixtures::asks(&cmds, &key));
+    press(&mut s, "<Down><Down><Down><Enter>");
+    let mut sidebar = fixtures::sidebar();
+    sidebar
+        .labels
+        .items
+        .push(sidebar.all_labels.items[1].clone());
+    fetched(&mut s, key, Data::from(sidebar));
+    let cmds = press(&mut s, "<C-s>");
+    let (Change::Edit(Edit::Labels { add, remove, .. }), _) = fixtures::sent_change(&cmds) else {
+        panic!("{cmds:?}");
+    };
+    assert_eq!(
+        add,
+        &[Named {
+            id: NodeId::new("L_good"),
+            name: "good first issue".into()
+        }]
+    );
+    assert!(remove.is_empty(), "removed {remove:?}");
+}
+
+#[test]
+fn editing_targets_the_selected_comment_when_timestamps_match() {
+    let mut s = issue_with(|d| {
+        let first = d.first_comment().unwrap().clone();
+        let mut second = first.clone();
+        second.id = Some(1_000_002);
+        second.body = "Second".into();
+        second.editable.as_mut().unwrap().id = NodeId::new("IC_2");
+        d.timeline = vec![
+            crate::api::timeline::Item::Comment(first),
+            crate::api::timeline::Item::Comment(second),
+        ]
+        .into();
+        d.comment_count = 2;
+    });
+    select_comment(&mut s, "hubot", "Second");
+    press(&mut s, "e");
+    assert_eq!(fixtures::composer(&mut s).text(), "Second");
+    let cmds = press(&mut s, "!<C-s>");
+    let edit = Edit::Body {
+        of: Written::IssueComment,
+        id: NodeId::new("IC_2"),
+        body: "Second!".into(),
+    };
+    assert_eq!(fixtures::sent_change(&cmds).0, &Change::Edit(edit));
+}
+
+#[test]
+fn an_unidentified_comment_does_not_edit_the_description() {
+    let mut s = issue_with(|d| {
+        let mut c = d.first_comment().unwrap().clone();
+        c.editable = None;
+        d.timeline = vec![crate::api::timeline::Item::Comment(c)].into();
+    });
+    select_comment(&mut s, "hubot", "");
+    for action in [
+        Action::EditComment,
+        Action::DeleteComment,
+        Action::React,
+        Action::HideComment,
+    ] {
+        assert!(act(&mut s, action).is_empty());
+        assert!(s.overlay.is_none());
+        says(&s, "GitHub didn't");
+    }
+}
+
+#[test]
+fn a_label_checked_then_unchecked_is_not_removed_when_someone_adds_it() {
+    let mut s = issue_with(|_| {});
+    let cmds = act(&mut s, Action::EditLabels);
+    fixtures::served(&mut s, &cmds);
+    press(&mut s, "<Down><Down><Enter><Enter>");
+    let mut sidebar = fixtures::sidebar();
+    let added = sidebar.all_labels.items[1].clone();
+    sidebar.labels.items.push(added);
+    let key = DataKey::Sidebar(ghtui(), 14);
+    fetched(&mut s, key, Data::from(sidebar));
+    let cmds = press(&mut s, "<C-s>");
+    let sent = fixtures::changes(&cmds);
+    assert!(sent.is_empty(), "sent {sent:?}");
+    says(&s, "Nothing changed");
+}
+
+#[test]
+fn a_label_unchecked_then_checked_is_not_added_back_when_someone_removes_it() {
+    let mut s = issue_with(|_| {});
+    let cmds = act(&mut s, Action::EditLabels);
+    fixtures::served(&mut s, &cmds);
+    press(&mut s, "<Enter><Enter>");
+    let mut sidebar = fixtures::sidebar();
+    sidebar.labels.items.remove(0);
+    let key = DataKey::Sidebar(ghtui(), 14);
+    fetched(&mut s, key, Data::from(sidebar));
+    let cmds = press(&mut s, "<C-s>");
+    let sent = fixtures::changes(&cmds);
+    assert!(sent.is_empty(), "sent {sent:?}");
+    says(&s, "Nothing changed");
+}
+
+#[test]
+fn a_hidden_comment_selected_is_not_taken_for_the_description() {
+    let mut s = issue_with(|d| {
+        d.first_comment().unwrap().hiding.reason = Some("off-topic".into());
+    });
+    let fold = |l: &crate::ui::page::Link| {
+        matches!(
+            l,
+            crate::ui::page::Link::Review(crate::ui::page::ReviewLink::Fold(_))
+        )
+    };
+    fixtures::select_by(&mut s, fold);
+    act(&mut s, Action::React);
+    says(&s, "Select a comment first");
+    if let Some(Overlay::Picker(p)) = &s.overlay
+        && let picker::Kind::Edit(crate::edit::Choosing::React { target, .. }) = &p.kind
+    {
+        assert_ne!(target.id, NodeId::new("I_14"), "it reacts to the issue");
+    }
+    act(&mut s, Action::EditComment);
+    assert!(s.overlay.is_none());
+    says(&s, "Select a comment first");
+}
+
+#[test]
+fn toggling_twice_leaves_a_removed_assignee_off() {
+    let mut s = issue_with(|_| {});
+    let cmds = act(&mut s, Action::EditAssignees);
+    fixtures::served(&mut s, &cmds);
+    press(&mut s, "<Enter><Enter><Down><Enter>");
+    let mut sidebar = fixtures::sidebar();
+    sidebar.assignees.items.clear();
+    let defunkt = sidebar.users.items[0].clone();
+    fetched(&mut s, DataKey::Sidebar(ghtui(), 14), Data::from(sidebar));
+    let cmds = press(&mut s, "<C-s>");
+    let Change::Edit(Edit::Assignees { add, remove, .. }) = fixtures::sent_change(&cmds).0 else {
+        panic!("{cmds:?}");
+    };
+    assert_eq!(add, &[defunkt]);
+    assert!(remove.is_empty());
+}
+
+#[test]
+fn toggling_twice_leaves_a_removed_reviewer_off() {
+    let mut s = with_pr();
+    let cmds = act(&mut s, Action::RequestReviews);
+    fixtures::served(&mut s, &cmds);
+    press(&mut s, "<Enter><Enter><Down><Down><Enter>");
+    let mut sidebar = fixtures::sidebar();
+    sidebar.requested.users.clear();
+    let hubot = sidebar.users.items[1].clone();
+    let core = sidebar.requested.teams[0].clone();
+    fetched(&mut s, DataKey::Sidebar(ghtui(), 12), Data::from(sidebar));
+    let cmds = press(&mut s, "<C-s>");
+    let Change::Edit(Edit::Reviewers { users, teams, .. }) = fixtures::sent_change(&cmds).0 else {
+        panic!("{cmds:?}");
+    };
+    assert_eq!(users, &[hubot]);
+    assert_eq!(teams, &[core]);
+}
+
+#[test]
+fn a_selected_non_comment_never_edits_or_reacts_to_the_post() {
+    use crate::ui::page::Link;
+    for mut s in [with_issue(), with_pr(), with_pr_review(), with_discussion()] {
+        let height = s.page_height();
+        let mut checked = 0;
+        for i in 0..page(&s).page().items.len() {
+            s.screen_mut().page_mut().unwrap().select(i, height);
+            if matches!(page(&s).selected_link(), Some(Link::Quote { .. })) {
+                continue;
+            }
+            for action in [Action::React, Action::EditComment] {
+                if crate::review::takes(&s, action) {
+                    continue; // A draft has its own editor.
+                }
+                act(&mut s, action);
+                assert!(
+                    s.overlay.is_none(),
+                    "{action:?} on {:?}",
+                    page(&s).selected_link()
+                );
+                says(&s, "Select a comment first");
+            }
+            checked += 1;
+        }
+        assert!(checked > 0, "{:?}", s.route());
+    }
+}

@@ -530,8 +530,17 @@ impl Job for Commit {
                         self.branch
                     )));
                 }
-                let text = repo.file_text(&self.seen, path).await?;
-                let text = apply(&text, items).map_err(Failure::msg)?;
+                let blob = format!("{}:{path}", self.seen);
+                let output = repo
+                    .cmd()
+                    .args(["cat-file", "blob", &blob])
+                    .output()
+                    .await?;
+                let bytes = crate::git::checked(&output, "cat-file blob")?;
+                let text = std::str::from_utf8(bytes).map_err(|_| {
+                    Failure::msg(format!("{path} isn't UTF-8: no suggestions committed"))
+                })?;
+                let text = apply(text, items).map_err(Failure::msg)?;
                 additions.push(((*path).to_owned(), text));
             }
             let change = commit::Change {
@@ -622,7 +631,7 @@ fn follow(state: &mut State) -> Cmds {
     }
     let pr = pr.clone();
     state.suggestions.reload = None;
-    if state.diffs.remove(&DiffOf::Pr(pr.clone())).is_some() {
+    if state.reload_diff(&DiffOf::Pr(pr.clone())) {
         state.info(format!("Files changed shows {pr} at its new head"));
     }
     Cmds::new()
@@ -756,5 +765,58 @@ mod tests {
             .await
             .unwrap_err();
         assert!(commit::moved_on(&refused), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn committing_a_suggestion_preserves_untouched_non_utf8_lines() {
+        use crate::api::GitHub;
+        use crate::api::auth::Token;
+        use crate::diff_job::GitContext;
+        use crate::git::credentials::Credentials;
+        use crate::git::fixture::{commit as commit_files, origin};
+        use crate::git::set_up as git;
+        use crate::host::Host;
+        use crate::store::Store;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let o = tmp.path().join("origin");
+        origin(&o).await;
+        commit_files(&o, &[("init.txt", "init\n")], "First").await;
+        git(&o, &["switch", "-q", "-c", "topic"]).await;
+        std::fs::write(o.join("a.rs"), b"// caf\xe9\nlet y = 1;\n").unwrap();
+        git(&o, &["add", "-A"]).await;
+        git(&o, &["commit", "-q", "-m", "Add latin1"]).await;
+        let seen = git(&o, &["rev-parse", "HEAD"]).await.trim().to_owned();
+        git(&o, &["switch", "-q", "main"]).await;
+
+        let local = tmp.path().join("local");
+        let url = format!("file://{}", o.display());
+        let github = "https://github.com/o/r.git";
+        git(tmp.path(), &["clone", "-q", &url, "local"]).await;
+        git(&local, &["remote", "set-url", "origin", github]).await;
+        let instead = format!("url.{url}.insteadOf");
+        git(&local, &["config", &instead, github]).await;
+
+        let cx = Cx {
+            gh: GitHub::new(Token::new("t"), Store::disabled(), Host::GITHUB_COM),
+            git: GitContext {
+                cache_root: tmp.path().join("cache"),
+                credentials: Credentials::Ambient,
+                cwd: local,
+            },
+        };
+        let mut s = at(2, 2, "let y = 2;\n");
+        s.can_resolve = false;
+        let job = Commit {
+            pr: PrRef::parse("o/r#1").unwrap(),
+            head_repo: RepoId::new("o", "r"),
+            branch: "topic".into(),
+            seen,
+            suggestions: vec![s],
+            viewer: Some("alice".into()),
+        };
+        let err = job.run(&cx).await.unwrap_err();
+        assert!(err.to_string().contains("a.rs isn't UTF-8"), "{err}");
+        assert_eq!(git(&o, &["rev-parse", "topic"]).await.trim(), job.seen);
     }
 }

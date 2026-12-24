@@ -57,10 +57,17 @@ pub async fn fetch(
 ) -> Result<Data, ApiError> {
     let first = after.is_none();
     let data = answer(gh, git, key, after, early).await?;
-    if first && let Some(id) = key.cache_id() {
-        gh.store().query_put(&id, &data);
+    if first {
+        keep(gh, key, &data);
     }
     Ok(data)
+}
+
+/// Keeps `key`'s data in the cache, if it's kept there.
+fn keep(gh: &GitHub, key: &DataKey, data: &Data) {
+    if let Some(id) = key.cache_id() {
+        gh.store().query_put(&id, data);
+    }
 }
 
 async fn answer(
@@ -94,9 +101,14 @@ async fn answer(
         K::Issue(repo, number) => Data::Issue(gh.issue(repo, *number).await?.map(Box::new)),
         K::Pr(pr) => {
             let detail = gh.pull_request_alone(pr).await?;
-            // Shown before how far behind its base it is arrives.
-            if let Some(tx) = early.filter(|_| detail.state.is_open()) {
-                let _ = tx.send(Msg::fetched(key.clone(), Ok(Data::from(detail.clone()))));
+            // Kept and shown before how far behind its base it is arrives,
+            // which a refresh may end.
+            if detail.state.is_open() {
+                let data = Data::from(detail.clone());
+                keep(gh, key, &data);
+                if let Some(tx) = early {
+                    let _ = tx.send(Msg::fetched(key.clone(), Ok(data)));
+                }
             }
             Data::from(gh.with_behind(pr, detail).await)
         }

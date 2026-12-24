@@ -1,7 +1,7 @@
 //! Messages and keys: what each one does to the state.
 
 use super::*;
-use crate::route::{app, issues, runs, search};
+use crate::route::{app, runs, search};
 
 /// Handles a message and settles the screen.
 #[cfg(test)]
@@ -41,7 +41,13 @@ pub fn apply_msg(state: &mut State, msg: Msg) -> Cmds {
         } => Some((key.clone(), result.is_ok(), cached_at.is_none())),
         _ => None,
     };
+    let selected = fetched
+        .as_ref()
+        .and_then(|(key, _, _)| picker::before_refresh(state, key));
     let mut cmds = handle(state, msg);
+    if let Some(choice) = selected {
+        picker::after_refresh(state, &choice);
+    }
     if let Some((DataKey::Unread, _, true)) = fetched {
         cmds.extend(state.unread_polled());
     }
@@ -124,18 +130,6 @@ pub(super) fn handle(state: &mut State, msg: Msg) -> Cmds {
                 && let Some(after) = remote.ask_more()
             {
                 return Cmd::Api(Api::FetchMore { key, after }).into();
-            }
-            // GitHub redirects an issue number that's a pull request.
-            if is_pr
-                && let DataKey::Issue(repo, number) = key
-                && state.route()
-                    == Some(&Route::Issues(issues::Issue {
-                        repo: repo.clone(),
-                        number,
-                    }))
-            {
-                let anchor = state.screen().page().and_then(|p| p.anchor.clone());
-                return state.replace(Route::pr(PrRef { repo, number }), true, anchor);
             }
         }
         Msg::FetchedMore(key, after, result) => {

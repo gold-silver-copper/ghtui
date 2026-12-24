@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::model::{Capped, NodeId, RepoId, ReviewComment, ReviewThread, Side};
 use crate::api::{ApiError, GitHub};
+use crate::ui::pages::url::encode_path;
 
 /// A comment on a commit.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,7 +106,8 @@ impl GitHub {
         repo: &RepoId,
         oid: &str,
     ) -> Result<Capped<CommitComment>, ApiError> {
-        let path = format!("/repos/{repo}/commits/{oid}/comments?per_page={PAGE}");
+        let at = encode_path(oid);
+        let path = format!("/repos/{repo}/commits/{at}/comments?per_page={PAGE}");
         let wire: Vec<Wire> = self
             .rest_json(&path, format!("{repo}@{oid}'s comments"))
             .await?;
@@ -123,7 +125,7 @@ impl GitHub {
         oid: &str,
         body: &str,
     ) -> Result<(), ApiError> {
-        let path = format!("/repos/{repo}/commits/{oid}/comments");
+        let path = format!("/repos/{repo}/commits/{}/comments", encode_path(oid));
         let body = serde_json::json!({ "body": body });
         self.rest_write(http::Method::POST, &path, Some(&body))
             .await

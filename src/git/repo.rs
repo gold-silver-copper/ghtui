@@ -46,6 +46,8 @@ pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// Refs fetched for a PR (or a commit and its parent).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrRefs {
+    /// The fetched PR head, even when `head` is a commit picked for display.
+    pub pr_head: Option<Oid>,
     pub head: Oid,
     pub base: Oid,
     /// `merge-base(base, head)`: the diff runs from here to `head`, like
@@ -211,15 +213,26 @@ impl Repo {
         let base_ref = Self::ref_name(number, "base");
         progress(format!("Fetching #{number}"));
         let head_spec = format!("+refs/pull/{number}/head:{head_ref}");
-        let base_spec = format!("+refs/heads/{base_branch}:{base_ref}");
-        self.fetch(&[&head_spec, &base_spec], progress).await?;
+        // A closed PR's base branch may no longer exist.
+        if base_oid.is_some() {
+            self.fetch(&[&head_spec], progress).await?;
+        } else {
+            let base_spec = format!("+refs/heads/{base_branch}:{base_ref}");
+            self.fetch(&[&head_spec, &base_spec], progress).await?;
+        }
         let head = self.rev_parse(&head_ref).await?;
         let base = match base_oid {
-            Some(oid) => self.ensure(oid, progress).await.map(|()| oid.clone())?,
+            Some(oid) => {
+                self.ensure(oid, progress).await?;
+                // Since-review and the commit picker read this same base.
+                self.run(&["update-ref", &base_ref, oid]).await?;
+                oid.clone()
+            }
             None => self.rev_parse(&base_ref).await?,
         };
         let merge_base = self.merge_base(&base, &head).await?;
         Ok(PrRefs {
+            pr_head: Some(head.clone()),
             head,
             base,
             merge_base,
@@ -285,11 +298,25 @@ impl Repo {
     /// fetched by SHA if it isn't here.
     pub async fn commit_refs(&self, oid: &Oid, progress: Progress<'_>) -> Result<PrRefs, GitError> {
         self.ensure(oid, progress).await?;
-        let parent = match self.rev_parse(&format!("{oid}^")).await {
-            Ok(parent) => parent,
-            Err(_) => Oid::parse(EMPTY_TREE)?,
+        // Revision walking hides the parents of a shallow boundary commit.
+        let commit = self.run(&["cat-file", "commit", oid]).await?;
+        let parent = match commit
+            .lines()
+            .nth(1)
+            .and_then(|l| l.strip_prefix("parent "))
+        {
+            Some(sha) => {
+                let parent = Oid::parse(sha)?;
+                if !self.has(&parent).await {
+                    // Read one tree without deepening the clone's branches.
+                    self.fetch(&["--depth=1", &parent], progress).await?;
+                }
+                parent
+            }
+            None => Oid::parse(EMPTY_TREE)?,
         };
         Ok(PrRefs {
+            pr_head: None,
             head: oid.clone(),
             base: parent.clone(),
             merge_base: parent,
@@ -307,6 +334,7 @@ impl Repo {
         self.ensure(from, progress).await?;
         self.ensure(to, progress).await?;
         Ok(PrRefs {
+            pr_head: None,
             head: to.clone(),
             base: from.clone(),
             merge_base: from.clone(),
@@ -330,6 +358,7 @@ impl Repo {
             "fetch",
             "--no-tags",
             "--no-write-fetch-head",
+            "--refmap=",
             "--progress",
             &self.remote,
         ])
@@ -493,7 +522,7 @@ impl Repo {
             return Ok(Vec::new());
         }
         let mut cmd = self.cmd_here();
-        cmd.args(["grep", "-l", "-w", "-F", "-e", word, commit]);
+        cmd.args(["grep", "-z", "-l", "-w", "-F", "-e", word, commit]);
         let output = cmd.output().await?;
         // git grep exits 1 when no files match.
         if output.status.code() == Some(1) {
@@ -502,7 +531,7 @@ impl Repo {
         let out = stdout(&output, "grep")?;
         let prefix = format!("{commit}:");
         Ok(out
-            .lines()
+            .split('\0')
             .filter_map(|l| l.strip_prefix(&prefix))
             .map(str::to_owned)
             .collect())
@@ -617,5 +646,81 @@ mod tests {
         if std::env::var_os("GIT_HTTP_LOW_SPEED_LIMIT").is_none() {
             assert_eq!(env("GIT_HTTP_LOW_SPEED_LIMIT"), Some("1".as_ref()));
         }
+    }
+
+    /// In your clone, ghtui writes only under `refs/ghtui/`.
+    #[tokio::test]
+    async fn reading_a_pr_leaves_the_clones_own_refs_alone() {
+        use crate::git::fixture::{commit, origin};
+        use crate::git::set_up as git;
+        let tmp = tempfile::tempdir().unwrap();
+        let o = tmp.path().join("origin");
+        origin(&o).await;
+        commit(&o, &[("a.txt", "a\n")], "A").await;
+        let url = format!("file://{}", o.display());
+        git(tmp.path(), &["clone", "-q", &url, "local"]).await;
+        let local = tmp.path().join("local");
+        commit(&o, &[("b.txt", "b\n")], "B").await;
+        git(&o, &["update-ref", "refs/pull/7/head", "main"]).await;
+
+        let extra = "+refs/pull/*/head:refs/remotes/origin/pr/*";
+        git(&local, &["config", "--add", "remote.origin.fetch", extra]).await;
+        let refs = ["for-each-ref", "--format=%(refname) %(objectname)"];
+        let before = git(&local, &refs).await;
+        let repo = Repo::open_local(&local, "origin").await.unwrap();
+        let pr = repo.fetch_pr(7, "main", None, &|_| {}).await.unwrap();
+        assert_eq!(&*pr.head, git(&o, &["rev-parse", "main"]).await.trim());
+        let after = git(&local, &refs).await;
+        let own = |l: &&str| !l.starts_with("refs/ghtui/");
+        assert_eq!(
+            after.lines().filter(own).collect::<Vec<_>>(),
+            before.lines().collect::<Vec<_>>()
+        );
+    }
+
+    /// Its parent is fetched, or it says it can't be: it has one.
+    #[tokio::test]
+    async fn a_shallow_clones_commit_is_not_shown_as_a_root() {
+        use crate::git::fixture::{commit, origin};
+        use crate::git::set_up as git;
+        let tmp = tempfile::tempdir().unwrap();
+        let o = tmp.path().join("origin");
+        origin(&o).await;
+        let grandparent = commit(&o, &[("first.txt", "first\n")], "First").await;
+        let parent = commit(&o, &[("a.txt", "a\n")], "A").await;
+        let tip = commit(&o, &[("b.txt", "b\n")], "B").await;
+        let url = format!("file://{}", o.display());
+        git(tmp.path(), &["clone", "-q", "--depth=1", &url, "local"]).await;
+
+        let local = tmp.path().join("local");
+        let repo = Repo::open_local(&local, "origin").await.unwrap();
+        let oid = Oid::parse(&tip).unwrap();
+        let before = git(&local, &["show-ref", "--head"]).await;
+        let refs = repo.commit_refs(&oid, &|_| {}).await.unwrap();
+        let files = repo
+            .changed_files(&refs.merge_base, &refs.head)
+            .await
+            .unwrap();
+        let paths: Vec<&str> = files.iter().map(ChangedFile::path).collect();
+        assert_eq!(paths, ["b.txt"]);
+        assert_eq!(git(&local, &["show-ref", "--head"]).await, before);
+        assert_eq!(git(&local, &["rev-list", "HEAD"]).await.trim(), tip);
+        assert_eq!(git(&local, &["rev-list", &parent]).await.trim(), parent);
+        assert!(!repo.has(&grandparent).await);
+    }
+
+    #[tokio::test]
+    async fn grep_files_returns_unquoted_non_ascii_paths() {
+        use crate::git::fixture::{commit, origin};
+        use crate::git::set_up as git;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        origin(dir).await;
+        git(dir, &["config", "core.quotePath", "true"]).await;
+        let head = commit(dir, &[("café.rs", "fn helper() {}\n")], "add unicode").await;
+        let repo = Repo::open_local(dir, "origin").await.unwrap();
+        let files = repo.grep_files(&head, "helper").await.unwrap();
+        assert_eq!(files, ["café.rs"]);
     }
 }

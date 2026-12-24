@@ -345,6 +345,33 @@ fn approving_from_the_page_takes_your_saved_drafts() {
     assert!(cmds.contains(&Cmd::SaveReview(pr(), left)), "{cmds:?}");
 }
 
+#[test]
+fn approving_from_the_page_keeps_drafts_on_an_older_commit() {
+    let mut s = with_pr();
+    s.viewer = Some("me".into());
+    press(&mut s, "A");
+    let mut draft = fixtures::draft(1, 14, "nit");
+    draft.commit = "f".repeat(40);
+    let saved = ReviewState {
+        pending: vec![draft],
+        ..Default::default()
+    };
+    update(
+        &mut s,
+        Msg::Diff(pr().into(), DiffMsg::ReviewLoaded(Ok(saved.clone()))),
+    );
+    assert!(press(&mut s, "<Enter>").is_empty());
+    let dialog = overlay!(s, Submit);
+    assert!(
+        dialog
+            .sent
+            .error()
+            .unwrap()
+            .contains("1 draft from an older commit")
+    );
+    assert_eq!(dialog.saved.as_ref(), Some(&saved));
+}
+
 /// A finished run offers its failed jobs or all of them; a job adds
 /// itself; a finished run has nothing to cancel.
 #[test]
@@ -528,4 +555,62 @@ fn a_finished_job_in_a_running_run_cancels_the_run() {
     answer(&mut s, &sent, Ok(()));
     job.run.outcome = CheckOutcome::Cancelled;
     fetched(&mut s, DataKey::Job(ghtui(), 2), Data::from(job));
+}
+
+/// The question about merging doesn't contradict itself.
+#[test]
+fn a_branch_that_must_be_updated_is_not_ready_to_merge() {
+    let mut s = pr_with(|d| {
+        d.merge_state = MergeState::Behind;
+        (d.may.enable_auto_merge, d.auto_merge_allowed) = (true, true);
+    });
+    press(&mut s, "M");
+    let facts: Vec<&str> = (overlay!(s, Ask).facts.iter())
+        .map(|(f, _)| f.as_str())
+        .collect();
+    assert!(!facts.contains(&"Ready to merge"), "{facts:?}");
+}
+
+#[test]
+fn mark_all_read_stops_at_the_inbox_on_screen_during_refresh() {
+    let mut s = with_notifications();
+    s.clock = || NOW + 600;
+    press(&mut s, "r");
+    act(&mut s, Action::MarkAllRead);
+    let cmds = press(&mut s, "<Enter>");
+    let (Change::MarkAllRead { last_read_at, .. }, _) = fixtures::sent_change(&cmds) else {
+        panic!("{cmds:?}");
+    };
+    assert_eq!(last_read_at, "2026-10-03T12:00:00Z");
+}
+
+#[test]
+fn a_late_pull_request_does_not_turn_search_into_a_merge() {
+    let mut s = with_home();
+    s.data.retain(|key, _| !matches!(key, DataKey::Pr(_)));
+    press(&mut s, "<Down><Down>M");
+    press(&mut s, "/theme");
+    assert!(matches!(s.overlay, Some(Overlay::Find(_))));
+    pr_shows(&mut s, |_| {});
+    assert!(matches!(s.overlay, Some(Overlay::Find(_))));
+    says(&s, "M tries again");
+    let cmds = press(&mut s, "<Enter>");
+    let changes = fixtures::changes(&cmds);
+    assert!(changes.is_empty(), "search sent {changes:?}");
+}
+
+#[test]
+fn a_refresh_of_the_same_inbox_keeps_the_question_open() {
+    let mut s = with_notifications();
+    s.clock = || NOW + 600;
+    press(&mut s, "r");
+    act(&mut s, Action::MarkAllRead);
+    let key = DataKey::Notifications(String::new());
+    fetched(&mut s, key, Data::from(fixtures::notifications()));
+    assert!(matches!(s.overlay, Some(Overlay::Ask(_))), "it closed");
+    let cmds = press(&mut s, "<Enter>");
+    let (Change::MarkAllRead { last_read_at, .. }, _) = fixtures::sent_change(&cmds) else {
+        panic!("{cmds:?}");
+    };
+    assert_eq!(last_read_at, "2026-10-03T12:00:00Z");
 }

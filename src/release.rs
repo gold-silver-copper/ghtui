@@ -157,7 +157,7 @@ impl Form {
 /// GitHub's notes for a release of the tag.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Generate {
-    pub repo: RepoId,
+    pub route: Route,
     pub tag: String,
     pub target: Option<String>,
 }
@@ -353,7 +353,7 @@ fn generate(state: &mut State) -> Cmds {
     let target = form.target.clone().filter(|_| form.new_tag(state, &repo));
     state.forms.edit::<Form>(&route).generating = true;
     state.info("Asking GitHub for release notes…");
-    work::start(Generate { repo, tag, target })
+    work::start(Generate { route, tag, target })
 }
 
 /// Whether `tag` can be a tag's name, as git's `check-ref-format` has it,
@@ -669,23 +669,18 @@ impl Job for Generate {
     const WRITES: bool = false;
 
     async fn run(&self, cx: &Cx) -> Result<Notes, Failure> {
-        let notes = cx
-            .gh
-            .release_notes(&self.repo, &self.tag, self.target.as_deref());
+        let repo = form_repo(&self.route).ok_or_else(|| Failure::msg("Not a release form"))?;
+        let notes = cx.gh.release_notes(repo, &self.tag, self.target.as_deref());
         Ok(notes.await?)
     }
 
     fn done(self, state: &mut State, result: Result<Notes, Failure>) -> Cmds {
-        let Generate { repo, tag, .. } = self;
-        let Some(route) = state
-            .route()
-            .cloned()
-            .filter(|r| form_repo(r) == Some(&repo))
-        else {
-            return Cmds::new();
-        };
+        let Generate { route, tag, .. } = self;
         let Some(form) = state.forms.get_mut::<Form>(&route) else { return Cmds::new() };
         form.generating = false;
+        if form.tag.as_ref() != Some(&tag) {
+            return state.just_say(format!("The tag changed: notes for {tag} weren't applied"));
+        }
         match result {
             Ok(notes) => {
                 // GitHub's title and notes in place of what's there,
@@ -812,6 +807,12 @@ impl Job for Delete {
             Cmds::new()
         };
         if !tagged {
+            return cmds;
+        }
+        if !state.may_prompt() {
+            state.info(format!(
+                "Release deleted: the tag {tag} stays unless you delete it on GitHub"
+            ));
             return cmds;
         }
         cmds.and(crate::forms::ask(

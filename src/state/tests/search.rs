@@ -381,6 +381,26 @@ fn a_link_typed_after_a_scope_or_a_filter_opens() {
     assert_eq!(query, "repo:gold-silver-copper/ghtui bug label:bug");
 }
 
+/// A filter's value may have slashes (a branch, a path): it's no link.
+#[test]
+fn a_filter_with_slashes_filters_the_list() {
+    use crate::route::runs;
+    let mut state = with_repo();
+    let _ = state.push(Route::Runs(runs::Actions {
+        repo: ghtui(),
+        query: String::new(),
+    }));
+    let cmds = press(&mut state, "/branch:dependabot/cargo/serde-1.0<Enter>");
+    assert!(
+        !cmds.iter().any(|c| matches!(c, Cmd::OpenUrl(_))),
+        "{cmds:?}"
+    );
+    let Route::Runs(runs::Actions { query, .. }) = route(&state) else {
+        panic!("not the runs")
+    };
+    assert_eq!(query, "branch:dependabot/cargo/serde-1.0");
+}
+
 /// People aren't open or closed: `t` says so on a search for them,
 /// rather than adding `is:open` to it.
 #[test]
@@ -394,4 +414,48 @@ fn a_people_search_has_no_open_or_closed() {
     assert!(press(&mut state, "t").is_empty());
     assert_eq!(super::route(&state), route);
     says(&state, "People aren't open or closed");
+}
+
+/// GitHub's search cursors are offsets, so the refreshed list's next page
+/// has the old one's cursor, and not its issues.
+#[test]
+fn a_next_page_from_before_a_refresh_is_not_the_one_after() {
+    let list = |numbers: &[u64], next: Option<&str>| {
+        let issue = |&n| fixtures::issue_summary(n, Status::Issue(IssueState::Open));
+        let items = numbers.iter().map(issue).collect();
+        Data::from(SearchResults::Issues(fixtures::page(5, items, next)))
+    };
+    let mut state = with_search(SearchKind::Issues, "bug");
+    let (kind, query) = route(&state).search().unwrap();
+    let key = DataKey::Search(kind, query);
+    let next = |page| Msg::FetchedMore(key.clone(), "c2".into(), Ok(page));
+    fetched(&mut state, key.clone(), list(&[14, 11, 8], Some("c2")));
+    assert_eq!(press(&mut state, "<End><Enter>"), [more(&key, "c2")]);
+    press(&mut state, "r");
+    // Refreshing stops that request: what it still sent comes first.
+    update(&mut state, next(list(&[7], None)));
+    // A new issue pushed 8 to the second page.
+    fetched(&mut state, key.clone(), list(&[20, 14, 11], Some("c2")));
+    assert_eq!(press(&mut state, "<End><Enter>"), [more(&key, "c2")]);
+    update(&mut state, next(list(&[8, 7], None)));
+    let Some(Data::Search(results)) = state.get(&key) else { panic!() };
+    let SearchResults::Issues(r) = &**results else { panic!() };
+    let shown: Vec<u64> = r.items.iter().map(|i| i.number).collect();
+    assert_eq!(shown, [20, 14, 11, 8, 7]);
+}
+
+/// A refresh stops the next page's request, so if it then fails, the page
+/// can be asked for again.
+#[test]
+fn a_next_page_can_be_asked_again_after_a_failed_refresh() {
+    let mut state = with_search(SearchKind::Issues, "bug");
+    let (kind, query) = route(&state).search().unwrap();
+    let key = DataKey::Search(kind, query);
+    let results = fixtures::issue_results(Some("c2"));
+    fetched(&mut state, key.clone(), Data::from(results));
+    assert_eq!(press(&mut state, "<End><Enter>"), [more(&key, "c2")]);
+    assert!(!fixtures::asked(&press(&mut state, "r")).is_empty());
+    let failed = Err(ApiError::Network("down".into()));
+    update(&mut state, Msg::fetched(key.clone(), failed));
+    assert_eq!(press(&mut state, "<End><Enter>"), [more(&key, "c2")]);
 }

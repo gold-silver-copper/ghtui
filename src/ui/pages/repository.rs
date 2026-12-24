@@ -503,17 +503,20 @@ pub fn compare(page: &mut Page, repo: &RepoId, spec: &str, c: &Comparison, now: 
     say(page, status, Role::Meta);
     let files = format!("{}#files", url::compare(repo, &c.from, &c.to));
     let changed = match c.files {
-        1 => "1 file changed".to_owned(),
+        None => "Files changed".to_owned(),
+        Some(1) => "1 file changed".to_owned(),
         // GitHub lists the first 300; the diff has them all.
-        n if c.files_capped => format!("{n}+ files changed"),
-        n => format!("{n} files changed"),
+        Some(n) if c.files_capped => format!("{n}+ files changed"),
+        Some(n) => format!("{n} files changed"),
     };
     let mut segs = vec![link_seg(page, format!("± {changed}"), files, Role::Link)];
-    segs.push(meta("  "));
-    segs.extend(changes(c.additions, c.deletions));
-    if c.files_capped {
-        // The lines counted are those of the files GitHub listed.
-        segs.push(meta(format!(" in the first {}", c.files)));
+    if let Some(files) = c.files {
+        segs.push(meta("  "));
+        segs.extend(changes(c.additions, c.deletions));
+        if c.files_capped {
+            // The lines counted are those of the files GitHub listed.
+            segs.push(meta(format!(" in the first {files}")));
+        }
     }
     page.wrapped(segs, 0, Frame::None);
     page.blank();
@@ -536,7 +539,7 @@ mod tests {
             ahead: 1,
             from: "a".into(),
             to: "b".into(),
-            files: 300,
+            files: Some(300),
             files_capped: true,
             additions: 10,
             deletions: 2,
@@ -636,5 +639,30 @@ mod tests {
                 "https://github.com/o/r/blob/main/README.md"
             ]
         );
+    }
+
+    #[test]
+    fn a_direct_diff_does_not_report_the_merge_base_file_count() {
+        use crate::api::browse::rest_compare::Compare;
+        let wire: Compare = serde_json::from_value(serde_json::json!({
+            "ahead_by": 0, "behind_by": 1, "total_commits": 0,
+            "base_commit": { "sha": "v2" }, "merge_base_commit": { "sha": "v1" },
+            "commits": [], "files": []
+        }))
+        .unwrap();
+        let mut page = Page::new(100);
+        compare(
+            &mut page,
+            &RepoId::new("o", "r"),
+            "v2..v1",
+            &wire.into_comparison(true),
+            0,
+        );
+        let text: Vec<_> = page.lines.iter().map(PageLine::text).collect();
+        assert!(
+            !text.iter().any(|l| l.contains("± 0 files changed")),
+            "{text:?}"
+        );
+        assert!(text.iter().any(|l| l == "± Files changed"), "{text:?}");
     }
 }

@@ -8,11 +8,12 @@
 //! GitHub as a [`Change::Edit`], and the page follows GitHub until it
 //! shows it (see [`crate::act`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::api::change::Change;
 use crate::api::edit::{Edit, Editable, Named, ReactionContent, Sidebar, SidebarPermits, Written};
 use crate::api::model::{Capped, NodeId, RepoId};
+use crate::api::timeline::Review;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::act::{By, Step, Subject, issue};
@@ -46,8 +47,6 @@ pub struct Editing {
     pub id: NodeId,
     /// The issue or pull request it's on, which follows GitHub after.
     pub about: Subject,
-    /// When it was written: on a page, the composer takes its box's place.
-    pub at: String,
     /// "the description", "hubot's comment".
     pub name: String,
 }
@@ -73,12 +72,11 @@ impl Field {
 /// What a picker is choosing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choosing {
-    /// Labels, assignees or reviewers, by name: what's chosen so far, or
-    /// `None` while it's what GitHub has.
+    /// Only the names checked or unchecked here override a refreshed sidebar.
     Many {
         field: Field,
         about: Subject,
-        chosen: Option<BTreeSet<String>>,
+        chosen: BTreeMap<String, bool>,
     },
     Milestone {
         about: Subject,
@@ -104,7 +102,7 @@ pub enum Choosing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick {
     /// Choose or unchoose this name.
-    Toggle(String),
+    Toggle(String, bool),
     /// Set the milestone to this one (by name), or none.
     Milestone(Option<String>),
     /// Set the issue's type to this one (by name), or none.
@@ -169,7 +167,6 @@ struct Spot<'a> {
     editable: &'a Editable,
     body: &'a str,
     author: &'a str,
-    at: &'a str,
 }
 
 impl Spot<'_> {
@@ -207,7 +204,6 @@ fn detail<'a>(state: &'a State, about: &Subject) -> Option<Detail<'a>> {
                     editable: &$d.editable,
                     body: &$d.body,
                     author: &$d.author,
-                    at: &$d.created_at,
                 },
                 title: &$d.title,
                 sidebar: $d.sidebar,
@@ -236,6 +232,14 @@ fn timeline<'a>(state: &'a State, about: &Subject) -> Option<&'a [crate::api::ti
     }
 }
 
+/// Review `id` among all of a pull request's, once they're loaded: its own
+/// page shows one too old for the conversation's timeline.
+fn listed_review<'a>(state: &'a State, about: &Subject, id: &NodeId) -> Option<&'a Review> {
+    let Subject::Pr(pr) = about else { return None };
+    let all = state.picked::<Capped<Review>>(&DataKey::Reviews(pr.clone()))?;
+    all.iter().find(|r| r.editable.id == *id)
+}
+
 /// The description of the issue or pull request on screen, as a spot.
 fn description<'a>(state: &'a State, about: &Subject) -> Result<Spot<'a>, String> {
     let d = detail(state, about).ok_or("It's still loading")?;
@@ -243,11 +247,11 @@ fn description<'a>(state: &'a State, about: &Subject) -> Result<Spot<'a>, String
 }
 
 /// The comment selected on a page (its description is one), or, with
-/// `fallback`, the description when no comment is.
+/// `fallback`, the description when nothing is selected.
 fn page_spot<'a>(state: &'a State, about: &Subject, fallback: bool) -> Result<Spot<'a>, String> {
     let p = state.screen().page().ok_or_else(String::new)?;
-    let Some(crate::ui::page::Link::Quote { author, at, .. }) = p.selected_link() else {
-        if fallback {
+    let Some(crate::ui::page::Link::Quote { id, .. }) = p.selected_link() else {
+        if fallback && p.selected.is_none() {
             return description(state, about);
         }
         let next = state.first_key(Action::Down);
@@ -255,29 +259,31 @@ fn page_spot<'a>(state: &'a State, about: &Subject, fallback: bool) -> Result<Sp
             "Select a comment first: {next} goes comment by comment"
         ));
     };
+    let id = id
+        .as_ref()
+        .ok_or("GitHub didn't say what you may do with it")?;
     let said = description(state, about)?;
-    if said.at == at && said.author == author {
+    if said.editable.id == *id {
         return Ok(said);
     }
     let timeline = timeline(state, about).unwrap_or_default();
     // A review's summary is written like a comment.
     let review = timeline.iter().find_map(|i| match i {
-        crate::api::timeline::Item::Review(r) if r.at == *at && r.author == *author => Some(r),
+        crate::api::timeline::Item::Review(r) if r.editable.id == *id => Some(r),
         _ => None,
     });
-    if let Some(r) = review {
+    if let Some(r) = review.or_else(|| listed_review(state, about, id)) {
         return Ok(Spot {
             of: Written::Review,
             editable: &r.editable,
             body: &r.body,
             author: &r.author,
-            at: &r.at,
         });
     }
     let found = (timeline.iter())
         .find_map(|i| match i {
             crate::api::timeline::Item::Comment(c)
-                if c.created_at == *at && c.author == *author =>
+                if c.editable.as_ref().is_some_and(|e| e.id == *id) =>
             {
                 Some(c)
             }
@@ -290,9 +296,8 @@ fn page_spot<'a>(state: &'a State, about: &Subject, fallback: bool) -> Result<Sp
             editable,
             body: &c.body,
             author: &c.author,
-            at: &c.created_at,
         }),
-        None => Err("That's a review's summary: ghtui edits comments and descriptions".into()),
+        None => Err("That comment is no longer here".into()),
     }
 }
 
@@ -338,7 +343,6 @@ fn diff_spot(state: &State) -> Result<Spot<'_>, String> {
         editable: c.editable.as_ref().ok_or(move_to)?,
         body: &c.body,
         author: &c.author,
-        at: "",
     })
 }
 
@@ -376,7 +380,6 @@ fn plan(state: &State, action: Action) -> Result<Step, String> {
                 of: spot.of,
                 id: spot.editable.id.clone(),
                 about,
-                at: spot.at.to_owned(),
                 name: spot.name(),
             };
             Ok(Step::Compose(
@@ -483,7 +486,7 @@ fn plan(state: &State, action: Action) -> Result<Step, String> {
                     choose(Choosing::Many {
                         field,
                         about,
-                        chosen: None,
+                        chosen: BTreeMap::new(),
                     })
                 }
             }
@@ -700,10 +703,6 @@ pub fn rows(state: &State, c: &Choosing, q: &str) -> Rows {
             let s = or_return!(sidebar(state, c));
             let (set, options) = field_names(s, *field);
             let set: Vec<&str> = set.iter().map(|n| n.name.as_str()).collect();
-            let chosen: BTreeSet<&str> = match chosen {
-                Some(chosen) => chosen.iter().map(String::as_str).collect(),
-                None => set.iter().copied().collect(),
-            };
             let mut names: Vec<&str> = set.clone();
             names.extend(
                 options
@@ -715,7 +714,8 @@ pub fn rows(state: &State, c: &Choosing, q: &str) -> Rows {
                 .into_iter()
                 .filter(|n| fits(n))
                 .map(|name| {
-                    let (on, was) = (chosen.contains(name), set.contains(&name));
+                    let was = set.contains(&name);
+                    let on = chosen.get(name).copied().unwrap_or(was);
                     let hint = match (on, was) {
                         (true, false) => "adding",
                         (false, true) => "removing",
@@ -725,7 +725,7 @@ pub fn rows(state: &State, c: &Choosing, q: &str) -> Rows {
                     row(
                         format!("{mark} {name}"),
                         hint,
-                        Some(Pick::Toggle(name.to_owned())),
+                        Some(Pick::Toggle(name.to_owned(), !on)),
                     )
                 })
                 .collect();
@@ -767,22 +767,6 @@ fn more(rows: &mut Rows, left_out: u64, one: &str, many: &str) {
 /// Keys in an edit's picker: up and down are the picker's; ↵ picks (or,
 /// in a list of many, checks or unchecks); ctrl-s applies what's checked.
 pub fn on_picker_key(state: &mut State, key: KeyEvent, rows: Rows) -> Cmds {
-    // What's set now: where checking starts.
-    let set: Option<BTreeSet<String>> = match &state.overlay {
-        Some(Overlay::Picker(p)) => match &p.kind {
-            picker::Kind::Edit(
-                c @ Choosing::Many {
-                    field,
-                    chosen: None,
-                    ..
-                },
-            ) => sidebar(state, c)
-                .ok()
-                .map(|s| names(&field_names(s, *field).0)),
-            _ => None,
-        },
-        _ => None,
-    };
     let Some(Overlay::Picker(p)) = &mut state.overlay else { return Cmds::new() };
     let picker::Kind::Edit(c) = &mut p.kind else { return Cmds::new() };
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -793,10 +777,10 @@ pub fn on_picker_key(state: &mut State, key: KeyEvent, rows: Rows) -> Cmds {
             let Some((_, Some(Choice::Edit(pick)))) = rows.into_iter().nth(p.selected) else {
                 return Cmds::new();
             };
-            if let (Pick::Toggle(name), Choosing::Many { chosen, .. }) = (&pick, c) {
-                let chosen = chosen.get_or_insert_with(|| set.unwrap_or_default());
-                if !chosen.remove(name) {
-                    chosen.insert(name.clone());
+            if let (Pick::Toggle(name, on), Choosing::Many { chosen, .. }) = (&pick, c) {
+                // Toggling back leaves the name to GitHub, even across a refresh.
+                if chosen.remove(name).is_none() {
+                    chosen.insert(name.clone(), *on);
                 }
                 return Cmds::new();
             }
@@ -899,7 +883,14 @@ fn apply(state: &mut State) -> Cmds {
     };
     let (set, options) = field_names(s, *field);
     let was = names(&set);
-    let now = chosen.clone().unwrap_or_else(|| was.clone());
+    let mut now = was.clone();
+    for (name, on) in chosen {
+        if *on {
+            now.insert(name.clone());
+        } else {
+            now.remove(name);
+        }
+    }
     if now == was {
         state.overlay = None;
         return state.just_say("Nothing changed");

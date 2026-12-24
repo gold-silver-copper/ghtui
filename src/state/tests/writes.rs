@@ -149,6 +149,28 @@ fn a_thread_is_unsubscribed_and_followed() {
     fetched(&mut s, DataKey::Subscription(of), Data::from(shown));
 }
 
+#[test]
+fn a_file_too_large_to_load_does_not_block_other_gist_edits() {
+    let mut s = with_gist();
+    let mut gist = fixtures::gist();
+    gist.files[1].size = 12_000_000;
+    gist.files[1].truncated = true;
+    gist.files[1].text = None;
+    fetched(&mut s, DataKey::Gist(gist.id.clone()), Data::from(gist));
+    press(&mut s, "ec");
+    write(&mut s, "// edited");
+    let sent = press(&mut s, "<C-s>");
+    let updates = fixtures::jobs::<crate::gist::Update>(&sent);
+    assert_eq!(updates.len(), 1, "{}", screen_text(&s));
+    assert_eq!(
+        updates[0].change.changed,
+        [FileChange {
+            was: "hello.rs".into(),
+            now: Some(("hello.rs".into(), "// edited".into())),
+        }]
+    );
+}
+
 /// `,e` on your gist opens it as a form; saving sends only the file that
 /// changed, and the gist's page follows.
 #[test]
@@ -280,4 +302,98 @@ fn a_watched_repository_is_changed_from_its_row() {
     };
     assert_eq!(sent, [fixtures::start(work.clone())]);
     fixtures::done(&mut s, work, Ok(()));
+}
+
+#[test]
+fn renaming_a_truncated_gist_file_never_writes_its_prefix() {
+    use crate::ui::{form::Row, page::Link};
+    let mut s = with_gist();
+    let mut gist = fixtures::gist();
+    gist.files[0].truncated = true;
+    let prefix = gist.files[0].text.clone().unwrap();
+    fetched(&mut s, DataKey::Gist(gist.id.clone()), Data::from(gist));
+    press(&mut s, "e");
+    fixtures::select_link(&mut s, &Link::Form(Row::Rename(0)));
+    press(&mut s, "<Enter><C-u>big.rs<Enter>");
+    let screen = screen_text(&s);
+    assert!(screen.contains("Too big for GitHub's API"), "{screen}");
+    let cmds = press(&mut s, "<C-s>");
+    for update in fixtures::jobs::<crate::gist::Update>(&cmds) {
+        for file in update.change.changed {
+            if let Some((_, text)) = file.now {
+                assert_ne!(
+                    text.trim_end(),
+                    prefix.trim_end(),
+                    "sent the truncated content"
+                );
+            }
+        }
+    }
+}
+
+fn generating_notes() -> (State, crate::release::Generate) {
+    let mut s = with_repo();
+    act(&mut s, Action::NewRelease);
+    fetched(&mut s, DataKey::Tags(ghtui()), Data::from(fixtures::tags()));
+    press(&mut s, "v9.0<Enter>");
+    fetched(
+        &mut s,
+        DataKey::TagLook(ghtui(), "v9.0".into()),
+        Data::from(TagLook {
+            exists: false,
+            release: None,
+        }),
+    );
+    press(&mut s, "<Esc>");
+    let cmds = crate::forms::row(&mut s, &crate::ui::form::Row::Notes);
+    (s, fixtures::sent(&cmds))
+}
+
+#[test]
+fn release_notes_finish_while_the_form_is_away() {
+    let (mut s, job) = generating_notes();
+    s.push(Route::code(ghtui()));
+    fixtures::done(
+        &mut s,
+        job,
+        Ok(crate::api::release::Notes {
+            name: "v9.0".into(),
+            body: "* A".into(),
+        }),
+    );
+    act(&mut s, Action::Back);
+    assert!(
+        !page_text(&s).contains("GitHub is writing them"),
+        "{}",
+        page_text(&s)
+    );
+}
+
+#[test]
+fn generated_notes_go_to_the_form_that_asked_not_another_in_the_same_repo() {
+    let (s, job) = generating_notes();
+    let mut s = at(
+        s,
+        Route::Releases(releases::EditRelease {
+            repo: ghtui(),
+            tag: "v0.2.0".into(),
+        }),
+    );
+    assert!(page_text(&s).contains("Scope names in hunk headers"));
+    fixtures::done(
+        &mut s,
+        job,
+        Ok(crate::api::release::Notes {
+            name: "v9.0".into(),
+            body: "New release changes".into(),
+        }),
+    );
+    assert!(!page_text(&s).contains("New release changes"));
+    assert!(page_text(&s).contains("Scope names in hunk headers"));
+    act(&mut s, Action::Back);
+    assert!(
+        page_text(&s).contains("New release changes"),
+        "{}",
+        page_text(&s)
+    );
 }

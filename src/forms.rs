@@ -493,6 +493,7 @@ pub(crate) fn done<F: Fields + Default>(state: &mut State, route: &Route) -> F {
 /// the ways to go ahead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ask {
+    pub id: u64,
     pub about: About,
     pub title: String,
     /// Each with whether it's a problem.
@@ -525,6 +526,7 @@ impl Ask {
         choices: Vec<(String, Answer)>,
     ) -> Self {
         Self {
+            id: crate::fresh(),
             about,
             title,
             facts,

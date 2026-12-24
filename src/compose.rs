@@ -23,11 +23,11 @@ pub enum Target {
     /// A review's comment, reply or draft.
     Review(Comment),
     /// A comment on an issue or pull request's conversation, posted right
-    /// away; quoting the comment made `quoting` (its time, as links name it).
+    /// away; quoting the comment with ID `quoting`.
     Conversation {
         subject_id: NodeId,
         name: String,
-        quoting: Option<String>,
+        quoting: Option<NodeId>,
     },
     /// A comment on a commit as a whole, posted right away.
     Commit { repo: RepoId, oid: String },
@@ -73,6 +73,8 @@ pub struct Compose {
     pub target: Target,
     pub input: TextArea<'static>,
     pub preview: Option<Preview>,
+    /// Where the review lines were picked, even if the diff reloads.
+    pub review_head: Option<crate::git::Oid>,
     pub sent: Sent,
     /// The key (esc or ctrl-c) pressed once with text in the editor: only
     /// that key, pressed again, throws the text away.
@@ -83,6 +85,16 @@ pub struct Compose {
 
 impl Compose {
     pub fn new(theme: &Theme, target: Target, text: &str) -> Self {
+        // A quoted reply starts a new paragraph after the quote.
+        let text = match target {
+            Target::Conversation { .. } | Target::Commit { .. } => text,
+            Target::Discussion(ref w)
+                if matches!(w.writes, crate::discuss::Writes::Comment { .. }) =>
+            {
+                text
+            }
+            _ => text.trim_end_matches('\n'),
+        };
         let mut input = editor(theme, text);
         if matches!(target, Target::NewDiscussion(_)) {
             for to in crate::forms::TITLE {
@@ -93,6 +105,7 @@ impl Compose {
             target,
             input,
             preview: None,
+            review_head: None,
             sent: Sent::default(),
             discard_armed: None,
             completing: crate::typing::Completing::default(),
@@ -126,7 +139,7 @@ pub(crate) const NO_ATTACHMENTS: &str = "GitHub's API can't attach a file to a c
 pub(crate) fn editor(theme: &Theme, text: &str) -> TextArea<'static> {
     let mut input = crate::nav::new_input(theme, Bg::ContainerHigh);
     input.set_wrap_mode(ratatui_textarea::WrapMode::WordOrGlyph);
-    input.insert_str(text.trim_end_matches('\n'));
+    input.insert_str(text);
     input
 }
 
@@ -192,7 +205,12 @@ pub(crate) fn may_discard(state: &mut State, key: &'static str, verb: &str) -> b
         return true;
     }
     *armed = Some(key);
-    sent.fail(format!("Press {key} again to {verb} this {what}"));
+    let warning = format!("Press {key} again to {verb} this {what}");
+    if sent.sending() {
+        state.info(warning);
+    } else {
+        sent.fail(warning);
+    }
     false
 }
 
@@ -204,7 +222,7 @@ pub(crate) fn save(state: &mut State) -> Cmds {
         // A form says itself what it lacks.
         Target::Form(text) => text.save_form(state, body),
         _ if body.trim().is_empty() => say(state, "Write something first".into()),
-        Target::Review(c) => crate::review::save(state, c, body),
+        Target::Review(c) => crate::review::save(state, c, body, compose.review_head.clone()),
         Target::Conversation { subject_id, .. } => {
             let change = Change::Comment {
                 subject: subject_id,

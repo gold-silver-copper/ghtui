@@ -11,7 +11,7 @@
 use crate::route::{Route, app, issues, pulls, search};
 use std::path::{Path, PathBuf};
 
-use crate::api::browse::SearchKind;
+use crate::api::browse::{SearchKind, query_words};
 use serde::Deserialize;
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 
@@ -500,7 +500,7 @@ fn plan(state: &State, action: Action) -> Result<(&Path, Plan<'_>), String> {
             let (kind, query) = state.route().and_then(Route::search).ok_or(elsewhere)?;
             let kind = match kind {
                 // A repository's pull request list is an issue search for `is:pr`.
-                SearchKind::Issues if query.split_whitespace().any(|w| w == "is:pr") => {
+                SearchKind::Issues if query_words(&query).any(|w| w == "is:pr") => {
                     SearchKind::Pulls
                 }
                 SearchKind::Issues | SearchKind::Pulls | SearchKind::Repos => kind,

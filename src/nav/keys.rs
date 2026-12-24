@@ -194,6 +194,10 @@ pub fn page_action(state: &mut State, action: Action) -> Cmds {
             return state.push(route);
         }
         Action::VisualLines if matches!(p.route, Route::Code(code::Blob { .. })) => {
+            // Reading, it starts on the first line on screen.
+            if p.selected.is_none() {
+                step(p, height, true);
+            }
             let (range, what) = match p.range {
                 Some(_) => (None, "Selection cleared"),
                 None => (p.selected, "Selecting lines · l copies their link"),

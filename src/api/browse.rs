@@ -1533,6 +1533,24 @@ mod tests {
         assert_eq!(lines.next(), Some("2026-10-05T17:42:01.1Z"));
     }
 
+    /// Wherever the cut falls in a line, a character's middle too.
+    #[test]
+    fn a_long_log_of_wide_characters_keeps_its_end() {
+        use super::log;
+        let line = format!("2026-10-05T17:42:01.1Z {}\n", "✓".repeat(30));
+        for pad in 0..3 {
+            let full = format!("{}{}", line.repeat(18_400), "x".repeat(pad));
+            let (_, kept) = log::cut(&full);
+            assert!(
+                kept.len() <= log::KEEP && kept.len() + line.len() >= log::KEEP,
+                "kept {} bytes of {}",
+                kept.len(),
+                full.len()
+            );
+            assert!(kept.starts_with("2026-") && full.ends_with(kept));
+        }
+    }
+
     use super::*;
 
     /// A branch's pull request is one in its own repository from that
@@ -1850,7 +1868,7 @@ pub mod log {
         if log.len() <= KEEP {
             return (String::new(), log);
         }
-        let from = log.len() - KEEP;
+        let from = log.ceil_char_boundary(log.len() - KEEP);
         let start = log
             .get(from..)
             .and_then(|tail| tail.find('\n'))
@@ -2003,20 +2021,29 @@ impl RunFilter {
     }
 }
 
-/// A filter's words, a quoted part's spaces kept and its quotes dropped
-/// (`workflow:"Build and test"`).
+/// A query's words as written, a quoted part's spaces kept
+/// (`label:"help wanted"` is one). `\"` in it is a quote of its own.
+pub(crate) fn query_words(query: &str) -> impl Iterator<Item = &str> {
+    let (mut quoted, mut escaped) = (false, false);
+    let words = query.split(move |c: char| {
+        quoted ^= c == '"' && !escaped;
+        escaped = c == '\\' && !escaped;
+        c.is_whitespace() && !quoted
+    });
+    words.filter(|w| !w.is_empty())
+}
+
+/// `text` as one part of a query, whatever it holds.
+pub(crate) fn quoted(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\\\""))
+}
+
+/// [`query_words`], without the quotes around their parts.
 pub(crate) fn filter_words(query: &str) -> Vec<String> {
-    let (mut words, mut word, mut quoted) = (Vec::new(), String::new(), false);
-    for c in query.chars() {
-        match c {
-            '"' => quoted = !quoted,
-            c if c.is_whitespace() && !quoted => words.push(std::mem::take(&mut word)),
-            c => word.push(c),
-        }
-    }
-    words.push(word);
-    words.retain(|w| !w.is_empty());
-    words
+    let plain = |part: &str| part.replace('"', "");
+    let words =
+        query_words(query).map(|w| w.split("\\\"").map(plain).collect::<Vec<_>>().join("\""));
+    words.filter(|w| !w.is_empty()).collect()
 }
 
 /// The shapes GraphQL responses read as raw JSON share.
@@ -2537,7 +2564,9 @@ pub struct Comparison {
     /// head, as full commit IDs.
     pub from: String,
     pub to: String,
-    pub files: u64,
+    /// How many files the diff changes. `None` for `a..b` when `a` has
+    /// commits `b` doesn't: GitHub lists those since the merge base.
+    pub files: Option<u64>,
     /// GitHub lists at most 300 files, so the counts may be short.
     pub files_capped: bool,
     pub additions: u64,
@@ -2594,6 +2623,7 @@ impl rest_compare::Compare {
             .commits
             .last()
             .map_or_else(|| self.merge_base_commit.sha.clone(), |c| c.sha.clone());
+        let counted = !direct || self.base_commit.sha == self.merge_base_commit.sha;
         let from = if direct {
             self.base_commit.sha
         } else {
@@ -2604,7 +2634,7 @@ impl rest_compare::Compare {
             behind: self.behind_by,
             to,
             from,
-            files: self.files.len() as u64,
+            files: counted.then_some(self.files.len() as u64),
             files_capped: self.files.len() >= COMPARE_FILES,
             additions: self.files.iter().map(|f| f.additions).sum(),
             deletions: self.files.iter().map(|f| f.deletions).sum(),

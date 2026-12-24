@@ -89,7 +89,13 @@ pub(crate) async fn config(top: &Path, key: &str) -> Option<String> {
 
 /// Fetches `specs` from `remote`, without tags or `FETCH_HEAD`.
 async fn fetch(top: &Path, remote: &str, specs: &[String]) -> Result<String, GitError> {
-    let mut args = vec!["fetch", "--no-tags", "--no-write-fetch-head", remote];
+    let mut args = vec![
+        "fetch",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--refmap=",
+        remote,
+    ];
     args.extend(specs.iter().map(String::as_str));
     run(Some(top), &args).await
 }

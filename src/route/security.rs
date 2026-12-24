@@ -225,9 +225,7 @@ pub(super) fn parse_repo(repo: &RepoId, rest: &[&str], url: &Url<'_>) -> Option<
             let kind = AlertKind::from_slug(slug)?;
             let query = (url.param(kind.query_param()))
                 .or_else(|| url.param("q").or_else(|| url.param("query")))
-                .map(|q| q.trim().to_owned())
-                .filter(|q| !q.is_empty())
-                .unwrap_or_else(|| OPEN.to_owned());
+                .map_or_else(|| OPEN.to_owned(), |q| q.trim().to_owned());
             Alerts { repo, kind, query }
         }
         ["security", slug, n] => Alert {

@@ -402,7 +402,7 @@ pub(crate) fn compare_tabs(
         // A count GitHub capped would read as exact.
         let files = comparison
             .filter(|cmp| !cmp.files_capped)
-            .map(|cmp| cmp.files);
+            .and_then(|cmp| cmp.files);
         let diff = Target::Files(DiffOf::Range(repo.clone(), from, to));
         c.tab("±", "Files changed", files, diff);
     }

@@ -136,35 +136,6 @@ async fn tracks_rate_limit_headers() {
     assert_eq!(gh.rate_limits().rest.unwrap().remaining, 4321);
 }
 
-const PR_RESPONSE: &str = r#"{"data":{"repository":{
-  "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": false,
-  "viewerDefaultMergeMethod": "SQUASH", "viewerPermission": "WRITE",
-  "autoMergeAllowed": true,
-  "pullRequest":{
-  "id": "PR_7", "mergeStateStatus": "BEHIND",
-  "viewerCanClose": true, "viewerCanReopen": true, "viewerCanUpdate": true,
-  "viewerCanMergeAsAdmin": false, "viewerDidAuthor": false,
-  "maintainerCanModify": true, "isCrossRepository": true,
-  "viewerCanEnableAutoMerge": false, "viewerCanDisableAutoMerge": true,
-  "autoMergeRequest": {"enabledBy": {"login": "alice"}, "mergeMethod": "SQUASH"},
-  "isMergeQueueEnabled": true, "mergeQueueEntry": {"position": 2, "state": "AWAITING_CHECKS"},
-  "number": 7, "title": "Add thing", "body": "Body text", "url": "https://github.com/o/r/pull/7",
-  "isDraft": false, "state": "OPEN", "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-02T00:00:00Z",
-  "author": {"login": "alice"}, "repository": {"nameWithOwner": "o/r"},
-  "baseRefName": "main", "headRefName": "feature", "baseRefOid": "aaa", "headRefOid": "bbb",
-  "headRepository": {"nameWithOwner": "alice/r"},
-  "additions": 10, "deletions": 2, "changedFiles": 3, "mergeable": "MERGEABLE",
-  "reviewDecision": "APPROVED",
-  "labels": {"totalCount": 3, "nodes": [{"name": "bug", "color": "d73a4a"}]},
-  "milestone": {"number": 3, "title": "v1"},
-  "viewerCanReact": true, "viewerCanLabel": false, "viewerCanAssign": true,
-  "headRef": null, "viewerCanDeleteHeadRef": false, "locked": true, "activeLockReason": "TOO_HEATED",
-  "reactionGroups": [{"content": "THUMBS_UP", "viewerHasReacted": false, "reactors": {"totalCount": 5}}],
-  "assignees": {"totalCount": 1, "nodes": [{"login": "bob"}]},
-  "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]},
-  "comments": {"totalCount": 4}
-}}, "rateLimit": {"cost": 1, "limit": 5000, "remaining": 4999, "resetAt": "2026-01-01T01:00:00Z"}}}"#;
-
 #[tokio::test]
 async fn fetches_a_pull_request() {
     use ghtui::api::browse::PrState;
@@ -172,7 +143,11 @@ async fn fetches_a_pull_request() {
     use ghtui::api::model::{ChecksState, MergeState, Mergeable, ReviewDecision};
 
     let behind = r#"{"data":{"repository":{"ref":{"compare":{"behindBy":3}}}}}"#;
-    let (base, seen) = serve(vec![Reply::new(200, PR_RESPONSE), Reply::new(200, behind)]).await;
+    let (base, seen) = serve(vec![
+        Reply::new(200, common::PR_RESPONSE),
+        Reply::new(200, behind),
+    ])
+    .await;
     let gh = client(&base, Store::disabled());
     let pr = PrRef::parse("o/r#7").unwrap();
 
@@ -1700,6 +1675,21 @@ async fn last_commits_cover_big_directories() {
             .query()
             .contains(r#"e0: history(first: 1, path: "src/f100")"#)
     );
+}
+
+/// Git allows a line break in a file's name; GraphQL allows none in a
+/// string.
+#[tokio::test]
+async fn last_commits_are_asked_for_a_name_with_a_line_break() {
+    let reply = r#"{"data":{"repository":{"object":{}}}}"#;
+    let (gh, seen) = github(vec![Reply::new(200, reply)]).await;
+    let names = ["a\nb".to_owned(), "README.md".to_owned()];
+    gh.last_commits(&RepoId::new("o", "r"), "HEAD", "", &names)
+        .await
+        .unwrap();
+    let query = seen.lock().unwrap()[0].query();
+    let parsed = cynic_parser::parse_executable_document(&query);
+    assert!(parsed.is_ok(), "{:?} in {query}", parsed.err());
 }
 
 /// Advisories page by the cursor in GitHub's `Link` header (as
@@ -3340,6 +3330,29 @@ async fn a_jobs_annotations_come_with_it() {
     assert_eq!(
         (a[1].place().as_str(), a[1].url.as_deref()),
         ("the run", None)
+    );
+}
+
+/// A commit may be named by a branch, whose name may hold a `#`.
+#[tokio::test]
+async fn a_commits_comments_are_read_and_written_at_a_ref_with_a_hash() {
+    use ghtui::api::change::Change;
+    let (gh, seen) = github(vec![Reply::new(200, "[]"), Reply::new(201, "{}")]).await;
+    let repo = RepoId::new("o", "r");
+    let _ = gh.commit_comments(&repo, "fix#1").await;
+    let change = Change::CommitComment {
+        repo,
+        oid: "fix#1".into(),
+        body: "Why this?".into(),
+    };
+    let _ = gh.change(&change).await;
+    let lines: Vec<String> = (seen.lock().unwrap().iter())
+        .map(|s| s.request_line.clone())
+        .collect();
+    assert!(
+        lines[0].starts_with("GET /repos/o/r/commits/fix%231/comments")
+            && lines[1].starts_with("POST /repos/o/r/commits/fix%231/comments"),
+        "{lines:?}"
     );
 }
 

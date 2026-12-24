@@ -292,6 +292,12 @@ pub fn description_rows(route: &Route, q: &str) -> crate::picker::Rows {
 
 /// Why `name` can't name file `i` of the form, if it can't.
 fn name_problem(form: &Form, i: Option<usize>, name: &str) -> Option<String> {
+    if let Some(f) = i.and_then(|i| form.files.get(i))
+        && f.was.as_ref().is_some_and(|(was, _)| was != name)
+        && let Some(why) = &f.locked
+    {
+        return Some(why.clone());
+    }
     if name.is_empty() {
         return Some("Type the file's name".into());
     }
@@ -354,7 +360,9 @@ fn named(form: &Form) -> Result<Vec<(String, String)>, String> {
 /// `gistfile1.txt`), or why they can't be sent: the page asks each
 /// frame, so no text is copied.
 fn names(form: &Form) -> Result<Vec<String>, String> {
-    if form.files.iter().all(|f| f.text.trim().is_empty()) {
+    // One too big to load has something in it.
+    let empty = |f: &File| f.locked.is_none() && f.text.trim().is_empty();
+    if form.files.iter().all(empty) {
         return Err("A gist needs a file with something in it".into());
     }
     let mut names: Vec<String> = Vec::new();
@@ -363,7 +371,7 @@ fn names(form: &Form) -> Result<Vec<String>, String> {
             "" => format!("gistfile{}.txt", i + 1),
             name => name.to_owned(),
         };
-        if f.text.trim().is_empty() {
+        if empty(f) {
             return Err(format!(
                 "{name} is empty: write something in it, or remove it"
             ));
@@ -678,7 +686,10 @@ pub fn build(state: &State, page: &mut Page, route: &Route) {
                 untitled: "Filename including extension…",
                 body: if composing(i) { "" } else { &f.text },
                 markdown,
-                empty: "Nothing in it yet.",
+                empty: match f.locked {
+                    Some(_) => "Too big to show here.",
+                    None => "Nothing in it yet.",
+                },
                 hint: f
                     .locked
                     .as_deref()

@@ -11,6 +11,7 @@ pub fn gists() -> String {
 }
 /// A file's raw content, to download.
 pub fn raw(repo: &RepoId, rev: &str, path: &str) -> String {
+    let (rev, path) = (encode_path(rev), encode_path(path));
     format!("{}/{repo}/{rev}/{path}", crate::host::current().raw())
 }
 

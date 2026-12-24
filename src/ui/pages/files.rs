@@ -181,6 +181,12 @@ pub fn blame(
         let fixed_w = 7 + 1 + author_w + 1 + 8 + 2;
         let message_w = gutter_w.saturating_sub(fixed_w + 2);
         let gutter_w = if message_w >= 8 { gutter_w } else { fixed_w };
+        // Cut or padded to `w` columns, which `{:<w$}` counts in characters.
+        let fill = |s: &str, w: usize| {
+            let s = truncate(s, w);
+            let room = w.saturating_sub(width(&s));
+            s + &" ".repeat(room)
+        };
         // Each line's run, the first that has it, found in one pass.
         let mut runs = vec![None; lines.len()];
         for r in &blame.ranges {
@@ -201,13 +207,13 @@ pub fn blame(
                 Some(r) if r.start as usize == n => {
                     run_start = page.lines.len();
                     let c = &r.commit;
-                    let author = truncate(c.author.name(), author_w);
+                    let author = fill(c.author.name(), author_w);
                     let ago = time::ago_iso(&c.date, now);
-                    let who = meta(format!(" {author:<author_w$} {ago:>8}  "));
+                    let who = meta(format!(" {author} {ago:>8}  "));
                     let mut gutter = vec![sha_seg(page, repo, &c.oid, Role::Code), who];
                     if message_w >= 8 {
-                        let message = truncate(&c.headline, message_w);
-                        gutter.push(Seg::new(format!("{message:<message_w$}  "), Role::Body));
+                        let message = fill(&c.headline, message_w);
+                        gutter.push(Seg::new(format!("{message}  "), Role::Body));
                     }
                     gutter
                 }
@@ -229,6 +235,36 @@ pub fn blame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wide_names_and_messages_keep_blame_lines_aligned() {
+        let mut blame = crate::fixtures::blame();
+        let commit = &mut blame.ranges[0].commit;
+        commit.author = Person::Git("山田太郎".into());
+        commit.headline = "修正した".into();
+        let blob = crate::fixtures::blob();
+        let at = FileAt {
+            repo: &RepoId::new("o", "r"),
+            rev: "main",
+            path: &blob.path,
+            lines: None,
+        };
+        let mut page = Page::new(160);
+        super::blame(
+            &mut page,
+            at,
+            Fetched::ready(&blob),
+            Fetched::ready(&blame),
+            Keys::default(),
+            0,
+        );
+        let mut columns = page
+            .lines
+            .iter()
+            .filter_map(PageLine::code)
+            .map(|(_, col)| col);
+        assert_eq!(columns.next().unwrap(), columns.next().unwrap());
+    }
 
     /// A blame scrolls to the linked line, not the rule above its run.
     #[test]

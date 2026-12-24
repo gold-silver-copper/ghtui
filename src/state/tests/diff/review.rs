@@ -227,6 +227,57 @@ fn typed_text_survives_one_press_of_each_discard_key() {
 }
 
 #[test]
+fn approval_from_the_diff_waits_for_saved_drafts() {
+    let (mut s, pr) = unread_diff_state(120);
+    press(&mut s, "<C-s><Tab>");
+    let sent = press(&mut s, "<C-s>");
+    assert!(
+        fixtures::jobs::<crate::review::Submit>(&sent).is_empty(),
+        "{sent:?}"
+    );
+    let shown = screen_text(&s);
+    assert!(shown.contains("Reading your saved drafts…"), "{shown}");
+    assert!(shown.contains("Still reading your saved drafts"), "{shown}");
+    let saved = ReviewState {
+        pending: vec![saved_draft("nit")],
+        ..ReviewState::default()
+    };
+    diff_msg(&mut s, &pr, DiffMsg::ReviewLoaded(Ok(saved)));
+    let sent = press(&mut s, "<C-s>");
+    let submit = fixtures::sent::<crate::review::Submit>(&sent);
+    assert_eq!(submit.drafts, [saved_draft("nit")]);
+}
+
+fn saved_draft(body: &str) -> crate::store::DraftComment {
+    crate::store::DraftComment {
+        id: 1,
+        path: "src/point.rs".into(),
+        body: body.into(),
+        ..Default::default()
+    }
+}
+
+/// Drafts that can't be read are said to be left out before a review goes
+/// without them, and don't keep it from being sent.
+#[test]
+fn a_review_without_its_unreadable_drafts_is_sent_only_when_asked_again() {
+    let (mut s, pr) = unread_diff_state(120);
+    let failed = Err(Failure::msg("disk full"));
+    diff_msg(&mut s, &pr, DiffMsg::ReviewLoaded(failed));
+    press(&mut s, "<C-s><Tab>");
+    let sent = press(&mut s, "<C-s>");
+    assert!(fixtures::jobs::<crate::review::Submit>(&sent).is_empty());
+    let shown = screen_text(&s);
+    assert!(
+        shown.contains("submit again to send without them"),
+        "{shown}"
+    );
+    let sent = press(&mut s, "<C-s>");
+    let submit = fixtures::sent::<crate::review::Submit>(&sent);
+    assert_eq!(submit.event, crate::api::model::ReviewEvent::Approve);
+}
+
+#[test]
 fn submit_with_rejection_then_fix_and_resubmit() {
     let (mut s, pr) = diff_state(120);
     to_line(&mut s, "origin");
@@ -545,4 +596,308 @@ fn a_match_shows_with_its_thread() {
         top < cursor && thread_end < top + height,
         "{top} {cursor} {thread_end} {height}"
     );
+}
+
+/// The saved review can arrive while an early draft is edited again.
+#[test]
+fn a_saved_review_read_while_a_draft_is_edited_keeps_both() {
+    let (mut s, pr) = unread_diff_state(120);
+    to_line(&mut s, "origin");
+    press(&mut s, "cnew<C-s>");
+    press(&mut s, "<Enter>!");
+    assert_eq!(overlay!(s, Compose).text(), "new!");
+    let saved = ReviewState {
+        pending: vec![fixtures::draft(1, 5, "prior")],
+        ..ReviewState::default()
+    };
+    diff_msg(&mut s, &pr, DiffMsg::ReviewLoaded(Ok(saved)));
+    press(&mut s, "<C-s>");
+    let pending = &s.diffs[&DiffOf::Pr(pr)].inputs().review.pending;
+    let mut drafts: Vec<_> = pending.iter().map(|d| (d.line, d.body.as_str())).collect();
+    drafts.sort_unstable();
+    assert_eq!(drafts, [(Some(5), "prior"), (Some(14), "new!")]);
+}
+
+#[test]
+fn unchanged_lines_ending_in_a_blank_do_not_start_a_suggestion() {
+    use crate::diff::anchor::{LinePos, Side};
+    let (mut s, _) = diff_state(120);
+    let right = |line| LinePos {
+        side: Side::Right,
+        line,
+    };
+    let purpose = EditPurpose::Suggest {
+        head: crate::git::Oid::parse(&"e".repeat(40)).unwrap(),
+        path: "src/point.rs".into(),
+        start: right(14),
+        end: right(15),
+        original: vec!["a".into(), "".into()],
+    };
+    update(&mut s, Msg::Edited(purpose, Ok("a\n\n".into())));
+    assert!(s.overlay.is_none(), "unchanged text opened a composer");
+}
+
+#[test]
+fn a_draft_from_another_commit_is_not_submitted_on_the_new_head() {
+    let mut draft = fixtures::draft(1, 14, "nit");
+    draft.commit = "a".repeat(40);
+    let (mut s, pr) = on_draft(vec![draft], 1);
+    let ann = &s.diffs[&DiffOf::Pr(pr)].doc.annotations()[0];
+    assert!(ann.comments[0].author.contains("older commit"));
+    press(&mut s, "<C-s>");
+    let cmds = press(&mut s, "<C-s>");
+    let stale_line_on_new_head = cmds.iter().any(|cmd| {
+        matches!(
+            cmd,
+            Cmd::Work(crate::work::Work::SubmitReview(sub))
+                if sub.drafts.iter().any(|d| d.line == Some(14) && *sub.head != d.commit)
+        )
+    });
+    assert!(
+        !stale_line_on_new_head,
+        "submitted a line draft from another commit against the new head: {cmds:?}"
+    );
+    assert!(cmds.is_empty());
+    let why = overlay!(s, Submit).sent.error().unwrap();
+    assert!(why.contains("1 draft from an older commit") && why.contains("Files changed"));
+    press(&mut s, "<Esc><Enter>");
+    assert_eq!(overlay!(s, Compose).text(), "nit");
+    press(&mut s, "<C-s><C-s>");
+    let submit = fixtures::sent::<crate::review::Submit>(&press(&mut s, "<C-s>"));
+    assert_eq!(submit.drafts, [fixtures::draft(1, 14, "nit")]);
+}
+
+#[test]
+fn changing_heads_marks_existing_line_drafts_but_not_file_or_legacy_drafts() {
+    let mut file = fixtures::draft(2, 0, "file");
+    file.line = None;
+    let mut legacy = fixtures::draft(3, 5, "legacy");
+    legacy.commit.clear();
+    let (mut s, pr) = on_draft(vec![fixtures::draft(1, 14, "nit"), file, legacy], 1);
+    let of = DiffOf::Pr(pr.clone());
+    s.diffs.get_mut(&of).unwrap().restart(None);
+    let job = s.diffs[&of].job;
+    diff_msg(&mut s, &pr, fixtures::no_files(job, &"a".repeat(40)));
+    let anns = s.diffs[&of].doc.annotations();
+    assert_eq!(anns.len(), 3);
+    for ann in anns {
+        assert_eq!(
+            ann.comments[0].author.contains("older commit"),
+            ann.key == AnnotationKey::Draft(1)
+        );
+    }
+}
+
+#[test]
+fn late_commit_listing_keeps_an_open_comment() {
+    let (mut s, pr) = diff_state(120);
+    to_line(&mut s, "origin");
+    let cmds = act(&mut s, Action::PickCommits);
+    assert!(matches!(cmds.as_slice(), [Cmd::Git(Git::ListCommits(_))]));
+    press(&mut s, "cnit");
+    assert_eq!(overlay!(s, Compose).text(), "nit");
+    let commits = vec![crate::git::repo::Commit {
+        oid: crate::git::Oid::parse(&"a".repeat(40)).unwrap(),
+        subject: "first".into(),
+    }];
+    diff_msg(&mut s, &pr, DiffMsg::CommitsListed(Ok(commits)));
+    assert!(
+        matches!(&s.overlay, Some(Overlay::Compose(c)) if c.text() == "nit"),
+        "late commit list replaced the composer"
+    );
+    fixtures::says(&s, "P in its diff");
+}
+
+#[test]
+fn emptying_the_suggestion_editor_deletes_the_lines() {
+    let (mut s, _) = diff_state(120);
+    to_line(&mut s, "origin");
+    let cmds = act(&mut s, Action::Suggest);
+    let Some(Cmd::Edit { purpose, .. }) = cmds.into_iter().next() else { panic!() };
+    update(&mut s, Msg::Edited(purpose, Ok(String::new())));
+    let body = overlay!(s, Compose).text();
+    assert_eq!(crate::suggest::suggested(&body).unwrap(), "");
+}
+
+#[test]
+fn a_suggestion_containing_a_code_fence_keeps_all_its_lines() {
+    let (mut s, _) = diff_state(120);
+    to_line(&mut s, "origin");
+    let cmds = act(&mut s, Action::Suggest);
+    let Some(Cmd::Edit { purpose, .. }) = cmds.into_iter().next() else { panic!() };
+    let replacement = "```sh\ncargo install ghtui\n```\n``````\n\n";
+    update(&mut s, Msg::Edited(purpose, Ok(replacement.into())));
+    let body = overlay!(s, Compose).text();
+    assert_eq!(crate::suggest::suggested(&body).unwrap(), replacement);
+}
+
+#[test]
+fn ctrl_c_while_submitting_keeps_the_review_in_flight() {
+    let (mut s, _) = diff_state(120);
+    press(&mut s, "<C-s>Thanks");
+    fixtures::sent::<crate::review::Submit>(&press(&mut s, "<C-s>"));
+    press(&mut s, "<C-c>");
+    assert!(!s.quit);
+    says(&s, "Press ctrl-c again");
+    assert!(press(&mut s, "<C-s>").is_empty());
+}
+
+/// Shows `range` of the pull request (or all of it), at `head`, with the
+/// same files as before.
+fn show_range(s: &mut State, pr: &PrRef, range: Option<&str>, head: &str) {
+    let of = DiffOf::Pr(pr.clone());
+    let diff = s.diffs.get_mut(&of).unwrap();
+    let files: Vec<_> = (diff.doc.files().iter())
+        .map(|f| (f.meta.clone(), f.diff.clone()))
+        .collect();
+    diff.restart(range.map(|label| crate::diff_screen::RangeView {
+        label: label.into(),
+        from: String::new(),
+        to: head.into(),
+    }));
+    let job = diff.job;
+    let oid = |s: &str| crate::git::Oid::parse(s).unwrap();
+    let listed = crate::diff_job::DiffFiles {
+        refs: crate::git::repo::PrRefs {
+            pr_head: Some(if range.is_some() {
+                oid(&"e".repeat(40))
+            } else {
+                oid(head)
+            }),
+            head: oid(head),
+            base: oid(&"b".repeat(40)),
+            merge_base: oid(&"c".repeat(40)),
+        },
+        files: files.iter().map(|(meta, _)| meta.clone()).collect(),
+        generated: std::collections::HashSet::new(),
+    };
+    diff_msg(s, pr, DiffMsg::Job(job, JobMsg::Files(Box::new(listed))));
+    for (i, (_, file)) in files.into_iter().enumerate() {
+        if let Some(file) = file {
+            diff_msg(s, pr, DiffMsg::Job(job, JobMsg::File(i, file)));
+        }
+    }
+}
+
+/// The commit shown isn't the head the draft's line is on.
+#[test]
+fn a_current_draft_edited_while_an_earlier_commit_shows_can_still_be_submitted() {
+    let (mut s, pr) = on_draft(vec![fixtures::draft(1, 14, "nit")], 1);
+    show_range(&mut s, &pr, Some("aaaaaaa"), &"a".repeat(40));
+    to_line(&mut s, "origin");
+    press(&mut s, "<Enter>");
+    assert_eq!(overlay!(s, Compose).text(), "nit");
+    press(&mut s, "!<C-s>");
+    show_range(&mut s, &pr, None, &"e".repeat(40));
+    press(&mut s, "<C-s>");
+    let cmds = press(&mut s, "<C-s>");
+    let submit = fixtures::sent::<crate::review::Submit>(&cmds);
+    assert_eq!(submit.drafts, [fixtures::draft(1, 14, "nit!")]);
+    assert_eq!(
+        overlay!(s, Submit).sent.error(),
+        None,
+        "a draft written on the head was refused"
+    );
+}
+
+#[test]
+fn a_draft_edited_while_an_earlier_commit_shows_is_not_sent_on_that_commit() {
+    let (mut s, pr) = on_draft(vec![fixtures::draft(1, 14, "nit")], 1);
+    show_range(&mut s, &pr, Some("aaaaaaa"), &"a".repeat(40));
+    to_line(&mut s, "origin");
+    press(&mut s, "<Enter>");
+    press(&mut s, "!<C-s>");
+    let _ = crate::review::open_approve(&mut s, pr);
+    let cmds = press(&mut s, "<Enter>");
+    let on_earlier = cmds.iter().any(|cmd| {
+        matches!(cmd, Cmd::Work(crate::work::Work::SubmitReview(sub))
+            if !sub.drafts.is_empty() && *sub.head == *"a".repeat(40))
+    });
+    assert!(!on_earlier, "sent on the commit shown: {cmds:?}");
+    let submit = fixtures::sent::<crate::review::Submit>(&cmds);
+    assert_eq!(&*submit.head, "e".repeat(40));
+    assert_eq!(submit.drafts, [fixtures::draft(1, 14, "nit!")]);
+}
+
+#[test]
+fn a_current_draft_is_not_called_older_while_an_earlier_commit_shows() {
+    let (mut s, pr) = on_draft(vec![fixtures::draft(1, 14, "nit")], 1);
+    show_range(&mut s, &pr, Some("aaaaaaa"), &"a".repeat(40));
+    let ann = &s.diffs[&DiffOf::Pr(pr)].doc.annotations()[0];
+    assert_eq!(ann.comments[0].author, "You");
+}
+
+#[test]
+fn confirming_a_draft_uses_the_head_shown_when_editing_began() {
+    let mut draft = fixtures::draft(1, 14, "nit");
+    draft.commit = "a".repeat(40);
+    let (mut s, pr) = on_draft(vec![draft], 1);
+    press(&mut s, "<Enter>!");
+    show_range(&mut s, &pr, None, &"f".repeat(40));
+    press(&mut s, "<C-s>");
+    let pending = &s.diffs[&DiffOf::Pr(pr)].inputs().review.pending;
+    assert_eq!(pending, &[fixtures::draft(1, 14, "nit!")]);
+}
+
+#[test]
+fn an_open_suggestion_editor_keeps_the_head_its_lines_came_from() {
+    let (mut s, pr) = diff_state(120);
+    to_line(&mut s, "origin");
+    let cmds = act(&mut s, Action::Suggest);
+    let Some(Cmd::Edit { purpose, .. }) = cmds.into_iter().next() else { panic!() };
+    show_range(&mut s, &pr, None, &"f".repeat(40));
+    update(&mut s, Msg::Edited(purpose, Ok("edited\n".into())));
+    press(&mut s, "<C-s>");
+    let pending = &s.diffs[&DiffOf::Pr(pr)].inputs().review.pending;
+    assert_eq!(
+        pending,
+        &[fixtures::draft(1, 14, "```suggestion\nedited\n```")]
+    );
+}
+
+#[test]
+fn a_review_records_the_submitted_head_even_if_the_diff_reloads() {
+    let (mut s, pr) = diff_state(120);
+    press(&mut s, "<C-s>");
+    let submit = fixtures::sent::<crate::review::Submit>(&press(&mut s, "<C-s>"));
+    let submitted = submit.head.to_string();
+    show_range(&mut s, &pr, None, &"f".repeat(40));
+    let outcome = SubmitOutcome {
+        submitted: true,
+        ..Default::default()
+    };
+    let cmds = fixtures::done(&mut s, submit, Ok(outcome));
+    assert!(
+        cmds.iter()
+            .any(|cmd| matches!(cmd, Cmd::SaveReview(_, review)
+        if review.last_reviewed_head.as_ref() == Some(&submitted)))
+    );
+}
+
+#[test]
+fn editing_a_draft_survives_the_wait_for_saved_drafts_after_a_reload() {
+    let draft = fixtures::draft(1, 14, "nit");
+    let (mut s, pr) = on_draft(vec![draft.clone()], 1);
+    press(&mut s, "<Enter>!");
+    let diff = DiffState::fresh();
+    let job = diff.job;
+    s.diffs.insert(DiffOf::Pr(pr.clone()), diff);
+    diff_msg(&mut s, &pr, fixtures::no_files(job, &"f".repeat(40)));
+    press(&mut s, "<C-s>");
+    assert_eq!(overlay!(s, Compose).text(), "nit!");
+    assert!(
+        overlay!(s, Compose)
+            .sent
+            .error()
+            .unwrap()
+            .contains("Still reading your saved drafts")
+    );
+    let saved = ReviewState {
+        pending: vec![draft],
+        ..Default::default()
+    };
+    diff_msg(&mut s, &pr, DiffMsg::ReviewLoaded(Ok(saved)));
+    let cmds = press(&mut s, "<C-s>");
+    assert!(matches!(cmds.as_slice(), [Cmd::SaveReview(_, review)]
+        if review.pending == [fixtures::draft(1, 14, "nit!")]));
 }

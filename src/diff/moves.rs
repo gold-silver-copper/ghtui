@@ -314,7 +314,8 @@ fn score_fuzzy(
     let a_slice = alines.get(arun.range.clone())?;
     let r_keys: Vec<&str> = r_slice.iter().map(|l| key(rtext.line(l.shown()))).collect();
     let a_keys: Vec<&str> = a_slice.iter().map(|l| key(atext.line(l.shown()))).collect();
-    let (r_joined, a_joined) = (r_keys.join("\n"), a_keys.join("\n"));
+    // Line tokens include their terminator, even at the end of a run.
+    let (r_joined, a_joined) = (r_keys.join("\n") + "\n", a_keys.join("\n") + "\n");
     let input = InternedInput::new(r_joined.as_str(), a_joined.as_str());
     let diff = Diff::compute(Algorithm::Histogram, &input);
 
@@ -523,5 +524,19 @@ mod tests {
         let a = text("a.rs", &format!("// keep\n{old}"), "// keep\n");
         let b = text("b.rs", "// b\n", &format!("// b\n{new}"));
         assert!(detect_moves(&[(0, &a), (1, &b)]).is_empty());
+    }
+
+    #[test]
+    fn an_edited_move_keeps_its_closing_brace_before_new_code() {
+        let old = "fn compute(x: u32) -> u32 {\n    let a = x * 2;\n    let b = a + 3;\n    let c = b * 4;\n    c + 1\n}\n";
+        let new = format!("pub {}fn next() {{}}\n", old.replace("a + 3", "a + 7"));
+        let a = text("a.rs", old, "");
+        let b = text("b.rs", "", &new);
+        let moves = detect_moves(&[(0, &a), (1, &b)]);
+        let spans: Vec<_> = moves
+            .iter()
+            .map(|m| (m.from.1.len(), m.to.1.len()))
+            .collect();
+        assert_eq!(spans, [(6, 6)]);
     }
 }

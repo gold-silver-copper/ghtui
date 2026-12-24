@@ -61,10 +61,11 @@ impl Value {
 pub fn parse(text: &str) -> Value {
     let mut lines: Vec<String> = text
         .lines()
+        .skip_while(|l| empty(l))
         .map(|l| l.trim_end_matches('\r').to_owned())
         .collect();
     // A document start marker opens it; an end marker closes it.
-    if lines.first().is_some_and(|l| l.trim_end() == "---") {
+    if lines.first().is_some_and(|l| uncommented(l) == "---") {
         lines.remove(0);
     }
     if let Some(end) = lines.iter().position(|l| l.trim_end() == "...") {
@@ -94,11 +95,16 @@ fn empty(line: &str) -> bool {
 fn uncommented(line: &str) -> &str {
     let mut quote = None;
     let mut previous = ' ';
-    for (i, c) in line.char_indices() {
+    let mut chars = line.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
         match (quote, c) {
             (None, '"' | '\'') if previous == ' ' || previous == '[' || previous == ',' => {
                 quote = Some(c);
             }
+            (Some('"'), '\\') => {
+                chars.next();
+            }
+            (Some('\''), '\'') if chars.next_if(|&(_, c)| c == '\'').is_some() => {}
             (Some(q), c) if c == q => quote = None,
             (None, '#') if previous == ' ' || previous == '\t' => {
                 return line.get(..i).unwrap_or(line).trim_end();
@@ -296,14 +302,17 @@ fn flow(value: &str) -> Value {
     scalar(value)
 }
 
-/// Items between commas, outside quotes; empty ones left out.
+/// Items between commas, outside quotes (which start a value: there are
+/// none in `won't`); empty ones left out.
 fn split_commas(inner: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut item = String::new();
     let mut quote = None;
     for c in inner.chars() {
         match (quote, c) {
-            (None, '"' | '\'') => quote = Some(c),
+            (None, '"' | '\'') if matches!(item.trim_end().chars().last(), None | Some(':')) => {
+                quote = Some(c);
+            }
             (Some(q), c) if c == q => quote = None,
             (None, ',') => {
                 items.push(std::mem::take(&mut item));

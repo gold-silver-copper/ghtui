@@ -40,9 +40,9 @@ pub struct Writing {
     pub writes: Writes,
     /// The composer's title: "Reply to hubot".
     pub title: String,
-    /// When the comment it's about was written: a reply goes under it,
+    /// The comment it's about: a reply goes under it,
     /// an edit in its place.
-    pub at: Option<String>,
+    pub at: Option<NodeId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +59,7 @@ pub enum Writes {
 impl Writing {
     /// Where the composer goes: in place of the comment `at` names, or
     /// under it (`true`); without one, the box to write in.
-    pub fn place(&self) -> (Option<&String>, bool) {
+    pub fn place(&self) -> (Option<&NodeId>, bool) {
         let under = matches!(self.writes, Writes::Comment { .. });
         (self.at.as_ref(), under)
     }
@@ -100,8 +100,8 @@ struct Here<'a> {
     of: &'a DiscussionsOf,
     number: u64,
     d: Option<&'a DiscussionDetail>,
-    /// The selected comment's author and time, as its row names it.
-    selected: Option<(&'a str, &'a str)>,
+    /// The selected comment's row.
+    selected: Option<&'a Link>,
 }
 
 fn here(state: &State) -> Option<Here<'_>> {
@@ -110,10 +110,9 @@ fn here(state: &State) -> Option<Here<'_>> {
         return None;
     };
     let d = state.picked::<DiscussionDetail>(&DataKey::Discussion(of.clone(), *number));
-    let selected = match p.selected_link() {
-        Some(Link::Quote { author, at, .. }) => Some((author.as_str(), at.as_str())),
-        _ => None,
-    };
+    let selected = p
+        .selected_link()
+        .filter(|l| matches!(l, Link::Quote { .. }));
     Some(Here {
         of,
         number: *number,
@@ -143,10 +142,11 @@ enum Spot<'a> {
     Reply(&'a DiscussionComment, &'a Comment),
 }
 
-/// The post, comment or reply written by `author` at `at`.
-fn spot<'a>(d: &'a DiscussionDetail, (author, at): (&str, &str)) -> Option<Spot<'a>> {
-    let is = |c: &Comment| c.author == author && c.created_at == at;
-    if d.author == author && d.created_at == at {
+/// The post, comment or reply named by its row.
+fn spot<'a>(d: &'a DiscussionDetail, link: &Link) -> Option<Spot<'a>> {
+    let Link::Quote { id: Some(id), .. } = link else { return None };
+    let is = |c: &Comment| c.editable.as_ref().is_some_and(|e| e.id == *id);
+    if d.id == *id {
         return Some(Spot::Post);
     }
     let comments = d.answer.as_deref().into_iter().chain(&d.comments);
@@ -199,10 +199,19 @@ fn plan(state: &State, h: &Here<'_>, action: Action) -> Result<Step, String> {
     let d = h.d.ok_or("The discussion hasn't loaded yet")?;
     let about = Subject::Discussion(h.of.clone(), h.number);
     let send = |d| Ok(Step::Send(Change::Discussion(d), about.clone()));
-    let selected = h.selected.and_then(|s| spot(d, s));
+    let selected = h
+        .selected
+        .map(|s| spot(d, s).ok_or("GitHub didn't identify that comment"))
+        .transpose()?;
     let next = state.first_key(Action::Down);
     let select = || format!("Select a comment first: {next} goes comment by comment");
-    let write = |writes, title: String, at: Option<String>, text| {
+    if matches!(action, Action::EditComment | Action::React)
+        && selected.is_none()
+        && state.screen().page().is_some_and(|p| p.selected.is_some())
+    {
+        return Err(select());
+    }
+    let write = |writes, title: String, at: Option<NodeId>, text| {
         let writing = Writing {
             of: h.of.clone(),
             number: h.number,
@@ -231,7 +240,10 @@ fn plan(state: &State, h: &Here<'_>, action: Action) -> Result<Step, String> {
                 Some((s, thread)) => {
                     let id = editable(&thread.comment)?.id.clone();
                     let replied = s.comment().map_or("", |c| c.author.as_str());
-                    let at = s.comment().map(|c| c.created_at.clone());
+                    let at = s
+                        .comment()
+                        .and_then(|c| c.editable.as_ref())
+                        .map(|e| e.id.clone());
                     (Some(id), format!("Reply to {replied}"), at)
                 }
                 None => {
@@ -295,29 +307,26 @@ fn plan(state: &State, h: &Here<'_>, action: Action) -> Result<Step, String> {
         Action::EditComment => {
             let s = selected.unwrap_or(Spot::Post);
             let name = s.name(d);
-            let (id, post, body, at, can) = match s.comment() {
+            let (id, post, body, can) = match s.comment() {
                 Some(c) => {
                     let e = editable(c)?;
-                    (e.id.clone(), false, &c.body, &c.created_at, e.can_update)
+                    (&e.id, false, &c.body, e.can_update)
                 }
-                None => (
-                    d.id.clone(),
-                    true,
-                    &d.body,
-                    &d.created_at,
-                    d.editable.can_update,
-                ),
+                None => (&d.id, true, &d.body, d.editable.can_update),
             };
             if !can {
                 return Err(format!(
                     "GitHub doesn't let you edit {name}: it takes its author or write access"
                 ));
             }
-            let writes = Writes::Edit { id, post };
+            let writes = Writes::Edit {
+                id: id.clone(),
+                post,
+            };
             Ok(write(
                 writes,
                 format!("Edit {name}"),
-                Some(at.clone()),
+                Some(id.clone()),
                 body.clone(),
             ))
         }

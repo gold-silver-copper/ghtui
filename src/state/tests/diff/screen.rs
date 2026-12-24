@@ -45,6 +45,7 @@ const NEW_RS: &str = "use std::fmt;\n\n/// A point in 2D.\npub struct Point {\n 
 
 fn loaded(doc: &Doc) -> DiffState {
     let refs = PrRefs {
+        pr_head: Some(Oid::parse(&"e".repeat(40)).unwrap()),
         head: Oid::parse(&"e".repeat(40)).unwrap(),
         base: Oid::parse(&"b".repeat(40)).unwrap(),
         merge_base: Oid::parse(&"c".repeat(40)).unwrap(),

@@ -190,3 +190,61 @@ fn a_merge_queue_takes_it_in_and_lets_it_go() {
         Some("Removing it from the merge queue takes write access to gold-silver-copper/ghtui")
     );
 }
+
+#[test]
+fn the_selected_immediate_merge_is_visible_beside_deferred_choices() {
+    let mut s = pr_with(|d| {
+        d.checks = Some(ChecksState::Pending);
+        d.may.enable_auto_merge = true;
+    });
+    press(&mut s, "M<Tab><Tab>");
+    let screen = screen_text(&s);
+    assert!(
+        screen
+            .replace("Squash and merge when ready", "")
+            .contains("Squash and merge"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn passing_checks_do_not_switch_auto_merge_to_an_admin_merge() {
+    let blocked = |d: &mut PrDetail| {
+        checks_running(d);
+        d.may.enable_auto_merge = true;
+        d.may.merge_as_admin = true;
+    };
+    let mut s = pr_with(blocked);
+    press(&mut s, "M");
+    let chosen = choices(&s)[0].1.clone();
+    pr_shows(&mut s, |d| {
+        blocked(d);
+        d.checks = Some(ChecksState::Passing);
+    });
+    let cmds = press(&mut s, "<Enter>");
+    assert_eq!(fixtures::sent_change(&cmds).0, &chosen);
+}
+
+#[test]
+fn losing_auto_merge_does_not_select_an_immediate_merge() {
+    let mut s = pr_with(|d| {
+        d.checks = Some(ChecksState::Pending);
+        d.may.enable_auto_merge = true;
+    });
+    press(&mut s, "M");
+    assert!(matches!(choices(&s)[0].1, Change::EnableAutoMerge { .. }));
+    pr_shows(&mut s, |d| d.may.enable_auto_merge = false);
+    assert!(s.overlay.is_none());
+    says(&s, "choice no longer applies");
+}
+
+#[test]
+fn a_push_closes_the_question_about_merging_the_previous_head() {
+    let mut s = pr_with(|_| {});
+    press(&mut s, "M");
+    assert!(matches!(choices(&s)[0].1, Change::Merge { .. }));
+    pr_shows(&mut s, |d| d.head_oid = "1".repeat(40));
+    assert!(s.overlay.is_none());
+    says(&s, "New commits arrived");
+    assert!(fixtures::changes(&press(&mut s, "<Enter>")).is_empty());
+}

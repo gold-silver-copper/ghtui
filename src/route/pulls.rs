@@ -247,6 +247,9 @@ impl Family for Page {
                 let diff = state.diffs.get(&DiffOf::Pr(pr.clone()));
                 let inputs = diff.map(DiffState::inputs);
                 let glance = pages::Glance {
+                    head: diff
+                        .and_then(DiffState::pr_head)
+                        .map_or(d.head_oid.as_str(), |h| h),
                     threads: Remote::fetched(inputs.map(|i| &i.threads), b.retry),
                     drafts: inputs
                         .filter(|i| i.review_loaded)
@@ -273,12 +276,10 @@ pub(super) fn parse_repo(repo: &RepoId, rest: &[&str], url: &Url<'_>) -> Option<
             query: list_query(url),
         },
         // A branch's name may have slashes.
-        ["queue", branch @ ..] if !branch.is_empty() && branch.iter().all(|b| valid_rev(b)) => {
-            Queue {
-                repo,
-                branch: branch.join("/"),
-            }
-        }
+        ["queue", branch @ ..] if valid_rev(&branch.join("/")) => Queue {
+            repo,
+            branch: branch.join("/"),
+        },
         // A pull request's diff is the diff viewer.
         ["pull", n] if n.ends_with(".diff") => {
             let number = n.trim_end_matches(".diff").parse().ok()?;

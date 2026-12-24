@@ -347,8 +347,7 @@ pub fn pr_conversation(
         );
     }
     let talk = Conversation::new(&pr.repo, &d.head_oid, &d.author, now, marks.unfolded);
-    let reactions = &d.editable.reactions;
-    talk.opened(page, "opened", &d.created_at, &d.body, reactions);
+    talk.opened(page, "opened", &d.created_at, &d.body, &d.editable);
     let Some(a) = activity.show_or(page, "the conversation", |page| {
         connector(page);
         page.line(vec![meta("   Loading the conversation…")]);

@@ -102,6 +102,8 @@ pub struct GitHub {
     doubts: Arc<Mutex<Vec<String>>>,
     /// Where responses are recorded, for the corpus (never by the app).
     recorder: Option<Arc<crate::api::corpus::Recorder>>,
+    /// Held while the threads marked done change.
+    marking: Arc<tokio::sync::Mutex<()>>,
     /// Doubled before each retry: the first waits twice this.
     backoff: Duration,
 }
@@ -231,6 +233,7 @@ impl GitHub {
             limits: Arc::default(),
             rejected: Arc::default(),
             left_out: Arc::default(),
+            marking: Arc::default(),
             doubts: Arc::default(),
             recorder: None,
             backoff: Duration::from_millis(250),
@@ -1366,7 +1369,9 @@ impl GitHub {
                 return Ok(results);
             }
         };
-        let api_query = if query.contains("is:issue") || query.contains("is:pr") {
+        // `-is:pr` and `(is:pr …)` say it too.
+        let says = |w: &str| matches!(w.trim_matches(['-', '(', ')']), "is:issue" | "is:pr");
+        let api_query = if browse::query_words(query).any(says) {
             query.to_owned()
         } else {
             format!("{query}{is}")
@@ -2027,7 +2032,8 @@ impl GitHub {
         let items = if unsearchable {
             browse::Results::default()
         } else {
-            let search = format!("repo:{repo} milestone:\"{}\" sort:updated-desc", info.title);
+            let title = browse::quoted(&info.title);
+            let search = format!("repo:{repo} milestone:{title} sort:updated-desc");
             match self
                 .search_as(
                     browse::SearchKind::Issues,
@@ -2428,7 +2434,7 @@ impl GitHub {
     /// [`notifications::InboxFilter`]), most recently updated first, a page
     /// at a time; `after` is the page number (REST pages by number). GitHub
     /// doesn't count them: a page says only whether another follows. A
-    /// filter applied here can leave a page nearly empty, so pages are
+    /// filter applied here (threads marked done too) can leave a page nearly empty, so pages are
     /// fetched until one fills or the inbox ends, [`INBOX_PAGES`] at most.
     /// The first page is cached.
     pub async fn notifications(
@@ -2444,7 +2450,7 @@ impl GitHub {
         };
         let mut done = self.done_threads().await;
         let (mut items, mut searched, mut page, mut more) = (Vec::new(), 0, first, false);
-        let mut forgot = false;
+        let mut filtered = filter.after_fetching();
         for _ in 0..INBOX_PAGES {
             let fetched = self
                 .rest_fetch(&filter.path(page, REST_PAGE), &what)
@@ -2455,19 +2461,20 @@ impl GitHub {
                 .filter_map(notifications::rest::Thread::into_notification)
                 .collect();
             // A thread marked done that GitHub updated since is back.
-            forgot |= done.forget_updated(&threads);
+            if done.forget_updated(&threads) {
+                let forget = |d: &mut notifications::Done| _ = d.forget_updated(&threads);
+                done = self.change_done(forget).await;
+            }
+            filtered |= threads.iter().any(|n| done.hides(n));
             items.extend((threads.into_iter()).filter(|n| filter.keeps(n) && !done.hides(n)));
             more = fetched.link.as_deref().is_some_and(has_next);
             page = page.saturating_add(1);
             let full = items.len() as u64 >= REST_PAGE;
-            if !more || full || !filter.after_fetching() {
+            if !more || full || !filtered {
                 break;
             }
         }
-        if forgot {
-            self.remember(notifications::Done::KEY, &done);
-        }
-        let cut = more && filter.after_fetching() && (items.len() as u64) < REST_PAGE;
+        let cut = more && filtered && (items.len() as u64) < REST_PAGE;
         let inbox = notifications::Inbox {
             list: browse::Results {
                 total: items.len() as u64,
@@ -2495,9 +2502,20 @@ impl GitHub {
         if threads.is_empty() {
             return;
         }
+        self.change_done(|d| d.mark(threads)).await;
+    }
+
+    /// Changes which threads are marked done, from what's kept now and one
+    /// change at a time, so none is lost; what's kept after.
+    async fn change_done(
+        &self,
+        change: impl FnOnce(&mut notifications::Done),
+    ) -> notifications::Done {
+        let _one = self.marking.lock().await;
         let mut done = self.done_threads().await;
-        done.mark(threads);
+        change(&mut done);
         self.remember(notifications::Done::KEY, &done);
+        done
     }
 
     /// How many of your notifications are unread, up to a page of them.
@@ -3133,5 +3151,97 @@ mod tests {
         assert!(!error(found, serde_json::json!([])).explains_null(&data));
         assert!(!error(None, serde_json::json!(["c"])).explains_null(&data));
         assert!(!error(Some("FORBIDDEN"), serde_json::json!(["c"])).explains_null(&data));
+    }
+
+    #[tokio::test]
+    async fn private_search_keeps_the_pull_request_qualifier() {
+        use crate::common::{Reply, serve};
+        let data = json!({"data": {"search": {
+            "issueCount": 0, "repositoryCount": 0, "userCount": 0,
+            "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": []
+        }}});
+        let (base, seen) = serve(vec![
+            Reply::new(200, data.to_string()),
+            Reply::new(200, "{}"),
+        ])
+        .await;
+        let gh = GitHub::with_base_uri(Token::new("t"), Store::disabled(), &base);
+        gh.search(browse::SearchKind::Pulls, "is:private is:open", None)
+            .await
+            .unwrap();
+        let sent = seen.lock().unwrap()[0].json();
+        let query = sent["variables"]["query"].as_str().unwrap();
+        assert!(
+            query.split_whitespace().any(|q| q == "is:pr"),
+            "query: {query}"
+        );
+    }
+
+    fn thread(id: u32, updated_at: &str) -> Value {
+        json!({
+            "id": id.to_string(), "unread": false, "reason": "mention", "updated_at": updated_at,
+            "subject": {"title": "T", "type": "PullRequest"}, "repository": {"full_name": "o/r"}
+        })
+    }
+
+    #[tokio::test]
+    async fn the_inbox_skips_a_page_of_done_threads() {
+        use crate::common::{Reply, serve};
+        let old = "2026-10-03T12:00:00Z";
+        let page: Vec<_> = (1..=30).map(|i| thread(i, old)).collect();
+        let first = Reply::new(200, json!(page).to_string()).header(
+            "link",
+            r#"<https://api.github.com/notifications?page=2>; rel="next""#,
+        );
+        let second = Reply::new(200, json!([thread(31, old)]).to_string());
+        let (base, _) = serve(vec![first, second]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let gh = GitHub::with_base_uri(
+            Token::new("t"),
+            Store::open(&dir.path().join("cache.redb")),
+            &base,
+        );
+        let done: Vec<_> = (1..=30)
+            .map(|i| notifications::ThreadAt {
+                id: i.to_string(),
+                updated_at: old.into(),
+            })
+            .collect();
+        gh.remember_done(&done).await;
+        let inbox = gh.notifications("", None).await.unwrap();
+        let ids: Vec<_> = inbox.list.items.into_iter().map(|n| n.id).collect();
+        assert_eq!(ids, ["31"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refresh_preserves_threads_marked_done_while_it_was_loading() {
+        use crate::common::{Reply, answer_on};
+        let old = "2026-10-03T12:00:00Z";
+        let done = move |id: &str| notifications::ThreadAt {
+            id: id.into(),
+            updated_at: old.into(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("cache.redb"));
+        let writer = GitHub::new(Token::new("t"), store.clone(), Host::GITHUB_COM);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let first = AtomicBool::new(true);
+        let base = answer_on(listener, move |_| {
+            if first.swap(false, Ordering::SeqCst) {
+                tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(writer.remember_done(&[done("2")]));
+                });
+            }
+            Reply::new(
+                200,
+                json!([thread(1, "2026-10-04T12:00:00Z"), thread(2, old)]).to_string(),
+            )
+        });
+        let gh = GitHub::with_base_uri(Token::new("t"), store, &base);
+        gh.remember_done(&[done("1")]).await;
+        gh.notifications("", None).await.unwrap();
+        let inbox = gh.notifications("", None).await.unwrap();
+        let ids: Vec<_> = inbox.list.items.into_iter().map(|n| n.id).collect();
+        assert_eq!(ids, ["1"]);
     }
 }

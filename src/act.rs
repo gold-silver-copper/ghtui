@@ -124,6 +124,8 @@ pub(crate) enum Plan {
 /// it, or a picker's row: what [`take`] goes ahead with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
+    /// Close the picker without taking any further action.
+    Cancel,
     /// Say what's being done, and send it.
     Send(Change, Subject),
     /// Ask first.
@@ -141,6 +143,7 @@ pub enum Step {
 /// Goes ahead with a planned step, or says why it can't.
 pub fn take(state: &mut State, planned: Result<Step, String>) -> Cmds {
     match planned {
+        Ok(Step::Cancel) => Cmds::new(),
         Err(why) => state.just_say(why),
         Ok(Step::Send(change, about)) => {
             state.info(format!("{}…", doing(&change)));
@@ -512,7 +515,7 @@ fn plan_here(state: &State, subject: &Subject, action: Action) -> Result<Plan, S
             let Some(list) = loaded_as::<Inbox>(state, &key, &name)? else {
                 return Ok(Plan::Load);
             };
-            let fetched = (state.remote(&key)).and_then(|r| r.cached_at.or(r.asked_at));
+            let fetched = (state.remote(&key)).and_then(|r| r.cached_at.or(r.fetched_at));
             inbox::plan(query, list, fetched, action)
         }
         Subject::Alert(a) => crate::security::plan(state, a),
@@ -655,6 +658,14 @@ fn merge_facts(state: &State, d: &PrDetail) -> Vec<(String, bool)> {
             "GitHub is still working out whether it can merge".into(),
             true,
         ),
+        Readiness::Behind => (
+            format!(
+                "Its branch is behind {}, which must be up to date: {} updates it",
+                d.base_ref,
+                state.first_key(Action::UpdateBranch)
+            ),
+            false,
+        ),
         Readiness::Blocked if d.may.merge_as_admin => (
             "A required review or check is missing: you'd merge as an administrator".into(),
             true,
@@ -666,7 +677,7 @@ fn merge_facts(state: &State, d: &PrDetail) -> Vec<(String, bool)> {
         ),
         _ => ("Ready to merge".into(), false),
     });
-    if d.behind_by.is_some_and(|n| n > 0) {
+    if d.readiness() != Readiness::Behind && d.behind_by.is_some_and(|n| n > 0) {
         let update = state.first_key(Action::UpdateBranch);
         facts.push((
             format!("Its branch is {} ({update} updates it)", behind(d)),
@@ -848,7 +859,15 @@ pub fn follow(state: &mut State) -> Cmds {
             state.pending = None;
         } else if !matches!(loaded(state.remote(&p.subject.need()), ""), Ok(None)) {
             state.pending = None;
-            cmds.extend((p.then)(state, p.subject, p.action));
+            if state.may_prompt() {
+                cmds.extend((p.then)(state, p.subject, p.action));
+            } else {
+                let key = state.first_key(p.action);
+                state.info(format!(
+                    "Action on {} cancelled: {key} tries again",
+                    p.subject.name()
+                ));
+            }
         }
     }
     let Some(Overlay::Ask(ask)) = &state.overlay else { return cmds };
@@ -857,15 +876,51 @@ pub fn follow(state: &mut State) -> Cmds {
     if ask.sent.sending() || !ACTIONS.contains(action) {
         return cmds;
     }
+    if let Subject::Pr(pr) = about
+        && let Some((_, Answer::Change(change))) = ask.choices.get(ask.selected)
+        && let Change::Merge { head, .. }
+        | Change::EnableAutoMerge { head, .. }
+        | Change::Enqueue { head, .. }
+        | Change::UpdateBranch { head, .. } = change
+        && state.pr(pr).is_some_and(|d| d.head_oid != *head)
+    {
+        state.overlay = None;
+        state.info("New commits arrived: review them before trying again");
+        return cmds;
+    }
     let planned = plan_here(state, about, *action);
     match (planned, &mut state.overlay) {
         (Err(why), _) => {
             state.overlay = None;
             state.info(why);
         }
+        (Ok(Plan::Do(_) | Plan::Approve(_) | Plan::Dismiss(_)), _) => {
+            state.overlay = None;
+            state.info("That change no longer applies");
+        }
         (Ok(Plan::Ask(title, facts, choices)), Some(Overlay::Ask(ask))) => {
-            ask.selected = ask.selected.min(choices.len().saturating_sub(1));
-            (ask.title, ask.facts, ask.choices) = (title, facts, answers(choices));
+            // A refresh can advance the cutoff without changing the question.
+            // Keep the original cutoff: only mark what was shown when asked.
+            if let [(_, Answer::Change(Change::MarkAllRead { repo, .. }))] = ask.choices.as_slice()
+                && let [(_, Change::MarkAllRead { repo: new, .. })] = choices.as_slice()
+                && repo == new
+                && ask.title == title
+                && ask.facts == facts
+            {
+                return cmds;
+            }
+            let choices = answers(choices);
+            let selected = ask
+                .choices
+                .get(ask.selected)
+                .and_then(|(_, chosen)| choices.iter().position(|(_, answer)| answer == chosen));
+            let Some(selected) = selected else {
+                state.overlay = None;
+                state.info("That choice no longer applies");
+                return cmds;
+            };
+            ask.selected = selected;
+            (ask.title, ask.facts, ask.choices) = (title, facts, choices);
         }
         _ => {}
     }

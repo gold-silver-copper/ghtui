@@ -37,6 +37,19 @@ impl State {
         })
     }
 
+    /// Drops `of`'s diff, if there's one: shown, it starts again. What was
+    /// done to its review before the saved one was read waits for it.
+    pub(crate) fn reload_diff(&mut self, of: &DiffOf) -> bool {
+        let Some(old) = self.diffs.remove(of) else { return false };
+        if old.unsaved() {
+            let mut diff = DiffState::fresh();
+            diff.keep_review(old);
+            diff.waiting = true;
+            self.diffs.insert(of.clone(), diff);
+        }
+        true
+    }
+
     pub(super) fn start_diff(&mut self, of: &DiffOf) -> Cmds {
         let base = match of {
             DiffOf::Pr(pr) => match self.pr_base(pr) {
@@ -47,7 +60,10 @@ impl State {
                 crate::diff_job::PrBase::default()
             }
         };
-        let diff = DiffState::fresh();
+        let mut diff = DiffState::fresh();
+        if let Some(old) = self.diffs.remove(of) {
+            diff.keep_review(old);
+        }
         let job = diff.job;
         self.diffs.insert(of.clone(), diff);
         let mut cmds = Cmds::from(Cmd::Git(Git::LoadDiff {
@@ -88,7 +104,7 @@ impl State {
         };
         let mut cmds = match of {
             Some(of)
-                if !self.diffs.contains_key(&of)
+                if self.diffs.get(&of).is_none_or(|d| d.waiting)
                     && (of.pr()).is_none_or(|pr| self.pr_remote(pr).is_none_or(|r| !r.loading)) =>
             {
                 self.start_diff(&of)
@@ -107,7 +123,10 @@ impl State {
 impl State {
     /// Opens the composer on `target`, starting with `text`.
     pub fn compose(&mut self, target: compose::Target, text: &str) -> Cmds {
-        let compose = Compose::new(&self.theme, target, text);
+        let mut compose = Compose::new(&self.theme, target, text);
+        if let compose::Target::Review(comment) = &compose.target {
+            compose.review_head = crate::review::picked_head(self, comment);
+        }
         self.overlay = Some(Overlay::Compose(Box::new(compose)));
         crate::typing::fetch_mentionable(self)
     }

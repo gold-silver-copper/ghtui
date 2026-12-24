@@ -306,9 +306,9 @@ pub struct Filter {
 pub fn filter(kind: AlertKind, query: &str) -> Filter {
     use AlertKind as K;
     let mut f = Filter::default();
-    for word in query.split_whitespace() {
+    for word in crate::api::browse::filter_words(query) {
         let Some((key, value)) = word.split_once(':') else {
-            f.ignored.push(word.to_owned());
+            f.ignored.push(word);
             continue;
         };
         let to = |name, value: &str| Some((name, value.to_owned()));
@@ -336,7 +336,7 @@ pub fn filter(kind: AlertKind, query: &str) -> Filter {
         };
         match param {
             Some(p) if !value.is_empty() => f.params.push(p),
-            _ => f.ignored.push(word.to_owned()),
+            _ => f.ignored.push(word),
         }
     }
     f
@@ -947,5 +947,11 @@ mod tests {
         );
         assert!(matches!(access, Some(Refusal::Denied(w)) if w.contains("write access")));
         assert_eq!(refusal(AlertKind::Dependabot, 500, "x", None, None), None);
+    }
+
+    #[test]
+    fn a_quoted_tool_name_is_one_code_scanning_parameter() {
+        let f = filter(AlertKind::CodeScanning, r#"tool:"Semgrep OSS""#);
+        assert_eq!(f.params, [("tool_name", "Semgrep OSS".to_owned())]);
     }
 }

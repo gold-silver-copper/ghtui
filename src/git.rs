@@ -423,6 +423,17 @@ mod tests {
             github_repo_from_url("https://ghe.example.com/o/r.git"),
             None
         );
+
+        // HTTPS's own port goes without saying, on either side.
+        for host in ["ghe.example.com", "ghe.example.com:443"] {
+            let _host = crate::host::set_for_test(host);
+            for url in [
+                "https://ghe.example.com/o/r",
+                "https://ghe.example.com:443/o/r",
+            ] {
+                assert_eq!(github_repo_from_url(url), repo("o", "r"), "{host} {url}");
+            }
+        }
     }
 
     #[test]

@@ -253,6 +253,20 @@ mod tests {
         (name.to_owned(), text.to_owned())
     }
 
+    #[test]
+    fn quoted_template_fields_keep_hashes_after_escaped_quotes() {
+        let form = r#"name: Bug
+description: 'It''s #1'
+title: "Say \"hi\" #1"
+"#;
+        let chooser = chooser(&[file("bug.yml", form)]);
+        let bug = &chooser.templates[0];
+        assert_eq!(
+            (bug.about.as_str(), bug.title.as_str()),
+            ("It's #1", "Say \"hi\" #1")
+        );
+    }
+
     /// Markdown templates and forms are offered by file name, a form's
     /// fields become headings to answer under, and `config.yml` turns blank
     /// issues off and adds its links.
@@ -323,5 +337,14 @@ mod tests {
             ("Title".into(), "Body\nmore".into())
         );
         assert_eq!(split("Title only"), ("Title only".into(), String::new()));
+    }
+
+    #[test]
+    fn apostrophes_in_plain_labels_leave_the_next_label_separate() {
+        let c = chooser(&[file(
+            "bug.md",
+            "---\nname: Bug\nlabels: [won't fix, bug]\n---\nDetails",
+        )]);
+        assert_eq!(c.templates[0].labels, ["won't fix", "bug"]);
     }
 }

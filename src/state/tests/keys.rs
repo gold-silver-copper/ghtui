@@ -503,6 +503,18 @@ fn a_key_of_another_screen_says_where_it_works() {
     assert_eq!(s.chrome().active, Some(1), "2: the second tab");
 }
 
+#[test]
+fn announcing_line_selection_means_a_range_can_be_copied() {
+    let mut s = with_file();
+    press(&mut s, "s");
+    says(&s, "Selecting lines");
+    let cmds = press(&mut s, "<Down>l");
+    assert!(
+        matches!(&cmds[..], [Cmd::Copy(url)] if url.ends_with("#L1-L2")),
+        "{cmds:?}"
+    );
+}
+
 /// A file's lines are rows: `:3` goes to one, `l` copies its link, `s`
 /// selects a range for it, and `b` blames from there.
 #[test]
@@ -692,4 +704,18 @@ fn vim_keys_work_in_the_menu() {
     assert!(s.overlay.is_none());
     press(&mut s, "<Space><Right>");
     assert!(!matches!(s.overlay, Some(Overlay::Menu(_))));
+}
+
+/// A quote reply's own words are a paragraph below the quote.
+#[test]
+fn what_is_typed_after_a_quote_is_outside_it() {
+    let mut s = super::sized(super::with_issue(), 100, 40);
+    select_comment(&mut s, "hubot", "");
+    press(&mut s, ">");
+    press(&mut s, "Yes");
+    let cmds = press(&mut s, "<C-s>");
+    let (Change::Comment { body, .. }, _) = fixtures::sent_change(&cmds) else {
+        panic!("{cmds:?}")
+    };
+    assert!(body.ends_with("centered?\n\nYes"), "{body:?}");
 }

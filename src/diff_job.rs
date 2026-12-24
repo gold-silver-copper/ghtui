@@ -454,6 +454,25 @@ mod tests {
         assert_eq!(control.pop(), None);
     }
 
+    #[tokio::test]
+    async fn a_closed_pr_keeps_its_diff_after_the_base_branch_is_deleted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let o = tmp.path();
+        origin(o).await;
+        let base = commit(o, &[("a.txt", "a\n")], "base").await;
+        git(o, &["branch", "release"]).await;
+        commit(o, &[("b.txt", "b\n")], "head").await;
+        git(o, &["update-ref", "refs/pull/7/head", "HEAD"]).await;
+        git(o, &["branch", "-d", "release"]).await;
+        let (_cache, repo) = cache_clone(o).await;
+        let base = Oid::parse(&base).unwrap();
+        let refs = repo.fetch_pr(7, "release", Some(&base), &|_| {}).await;
+        assert!(
+            refs.as_ref().is_ok_and(|r| r.merge_base == base),
+            "{refs:?}"
+        );
+    }
+
     /// The whole job, for a PR merged with a merge commit: its file list
     /// is the PR's, from the base it had, not empty from `main` after.
     #[tokio::test]
@@ -613,5 +632,38 @@ mod tests {
             "upstream's change isn't part of the PR diff"
         );
         assert_eq!(new_blocks, ["fifty-five"]);
+    }
+
+    #[tokio::test]
+    async fn since_review_finds_reviewed_blocks_on_a_merged_pr() {
+        let tmp = tempfile::tempdir().unwrap();
+        let o = tmp.path();
+        origin(o).await;
+        let base = commit(o, &[("a.txt", "a\n")], "base").await;
+        git(o, &["checkout", "-q", "-b", "feature"]).await;
+        let reviewed = commit(o, &[("b.txt", "b\n")], "v1").await;
+        commit(o, &[("c.txt", "c\n")], "v2").await;
+        git(o, &["update-ref", "refs/pull/7/head", "feature"]).await;
+        git(o, &["checkout", "-q", "main"]).await;
+        git(o, &["merge", "-q", "--no-ff", "-m", "Merge #7", "feature"]).await;
+
+        let (_cache, repo) = cache_clone(o).await;
+        let base_oid = Oid::parse(&base).unwrap();
+        repo.fetch_pr(7, "main", Some(&base_oid), &|_| {})
+            .await
+            .unwrap();
+        let reader = repo.blob_reader().unwrap();
+        let seen = since_review_hashes(&repo, &reader, 7, &reviewed)
+            .await
+            .unwrap();
+        assert_eq!(seen.len(), 1, "reviewed b.txt block should be in seen set");
+        let head = repo.rev_parse("refs/ghtui/pr/7/head").await.unwrap();
+        let from = repo
+            .merge_base("refs/ghtui/pr/7/base", &head)
+            .await
+            .unwrap();
+        let commits = repo.commits(&from, &head).await.unwrap();
+        assert_eq!(commits.len(), 2);
+        assert_eq!(&*commits[0].oid, reviewed);
     }
 }

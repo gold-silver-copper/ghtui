@@ -572,7 +572,7 @@ pub(super) fn parse_repo(repo: &RepoId, rest: &[&str], url: &Url<'_>) -> Option<
     let page = match rest {
         [] => Repo(repo),
         // Go to file, at a ref (which may have slashes): its tree.
-        ["find", rev @ ..] if !rev.is_empty() && rev.iter().all(|r| valid_rev(r)) => Tree {
+        ["find", rev @ ..] if valid_rev(&rev.join("/")) => Tree {
             repo,
             rev: rev.join("/"),
             path: String::new(),

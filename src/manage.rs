@@ -103,8 +103,11 @@ fn selected_comment(state: &State, about: &Subject) -> Result<Said, String> {
     let p = (state.screen().page()).ok_or("Hiding works on a comment in a conversation")?;
     let next = state.first_key(Action::Down);
     // A comment's box, or a hidden one's fold, which its anchor names.
-    let (by, number) = match p.selected_link() {
-        Some(Link::Quote { author, at, .. }) => (Some((author, at)), None),
+    let (id, number) = match p.selected_link() {
+        Some(Link::Quote { id: None, .. }) => {
+            return Err("GitHub didn't identify that comment".into());
+        }
+        Some(Link::Quote { id, .. }) => (id.as_ref(), None),
         Some(Link::Review(crate::ui::page::ReviewLink::Fold(anchor))) => {
             let n = (anchor.strip_prefix("issuecomment-"))
                 .or_else(|| anchor.strip_prefix("discussioncomment-"))
@@ -113,13 +116,13 @@ fn selected_comment(state: &State, about: &Subject) -> Result<Said, String> {
         }
         _ => (None, None),
     };
-    if by.is_none() && number.is_none() {
+    if id.is_none() && number.is_none() {
         return Err(format!(
             "Select a comment first: {next} goes comment by comment"
         ));
     }
-    let is = |c: &crate::api::browse::Comment| match by {
-        Some((author, at)) => c.author == *author && c.created_at == *at,
+    let is = |c: &crate::api::browse::Comment| match id {
+        Some(id) => c.editable.as_ref().is_some_and(|e| e.id == *id),
         None => c.id.is_some() && c.id == number,
     };
     let found = match about {
@@ -297,7 +300,7 @@ fn pr_plan(state: &State, r: &PrRef, action: Action, about: Subject) -> Result<S
             pr: r.clone(),
             id: d.id.clone(),
             from: d.base_ref.clone(),
-            head: d.head_ref.clone(),
+            head: same_repo.then(|| d.head_ref.clone()),
         }),
         Action::Revert if d.state != PrState::Merged => {
             Err("Only a merged pull request can be reverted".into())
@@ -485,7 +488,7 @@ pub enum Pick {
         pr: PrRef,
         id: NodeId,
         from: String,
-        head: String,
+        head: Option<String>,
     },
     /// The repositories an issue can move to.
     Transfer {
@@ -649,7 +652,7 @@ pub fn rows(state: &State, pick: &Pick, q: &str) -> Rows {
                 )
             })
             .collect(),
-        Pick::Base { pr, id, from, head } => base_rows(state, pr, id, from, head, q),
+        Pick::Base { pr, id, from, head } => base_rows(state, pr, id, from, head.as_deref(), q),
         Pick::Transfer { issue, id } => transfer_rows(state, issue, id, q),
         Pick::Duplicate { issue, id } => {
             let about = Subject::Issue(issue.repo.clone(), issue.number);
@@ -706,13 +709,20 @@ pub fn rows(state: &State, pick: &Pick, q: &str) -> Rows {
                     .into(),
                 )),
             ),
-            crate::picker::entry("Not now", "", None),
+            crate::picker::entry("Not now", "", Some(Step::Cancel)),
         ],
         Pick::Category { repo } => category_rows(state, repo, q),
     }
 }
 
-fn base_rows(state: &State, pr: &PrRef, id: &NodeId, from: &str, head: &str, q: &str) -> Rows {
+fn base_rows(
+    state: &State,
+    pr: &PrRef,
+    id: &NodeId,
+    from: &str,
+    head: Option<&str>,
+    q: &str,
+) -> Rows {
     let key = DataKey::Refs(pr.repo.clone());
     let refs = or_return!(listed::<crate::api::browse::Refs, _>(
         state,
@@ -720,7 +730,7 @@ fn base_rows(state: &State, pr: &PrRef, id: &NodeId, from: &str, head: &str, q: 
         "the branches"
     ));
     let mut hits: Vec<(usize, &String)> = (refs.branches.iter())
-        .filter(|b| *b != from && *b != head)
+        .filter(|b| *b != from && Some(b.as_str()) != head)
         .filter_map(|b| Some((fuzzy_score(q, b)?, b)))
         .collect();
     hits.sort_by_key(|(score, _)| *score);
@@ -1040,13 +1050,6 @@ fn move_sub_issue(
             "It's the last already"
         });
     };
-    if let Some(Overlay::Picker(p)) = &mut state.overlay {
-        p.selected = if up {
-            p.selected.saturating_sub(1)
-        } else {
-            p.selected + 1
-        };
-    }
     let change = Change::Manage(Manage::MoveSubIssue {
         parent: id.clone(),
         child,
@@ -1063,6 +1066,7 @@ fn move_sub_issue(
 #[must_use]
 pub fn confirmed(state: &mut State, change: &Change, about: &Subject) -> Option<Cmds> {
     let Change::Manage(m) = change else { return None };
+    let Some(Overlay::Ask(ask)) = &state.overlay else { return None };
     let work: work::Work = match (m, about) {
         (Manage::CloseAsDuplicate { issue, of: None }, Subject::Issue(repo, number)) => {
             let pick = Pick::Duplicate {
@@ -1075,11 +1079,13 @@ pub fn confirmed(state: &mut State, change: &Change, about: &Subject) -> Option<
             return Some(state.open_picker(crate::picker::Kind::Manage(pick)));
         }
         (Manage::Revert { pr: id }, Subject::Pr(pr)) => Revert {
+            ask: ask.id,
             pr: pr.clone(),
             id: id.clone(),
         }
         .into(),
         (Manage::Transfer { issue, to, .. }, Subject::Issue(from, number)) => Transfer {
+            ask: ask.id,
             from: IssueAt {
                 repo: from.clone(),
                 number: *number,
@@ -1103,6 +1109,11 @@ pub fn after(state: &mut State, change: &Change) -> Cmds {
     if let Some(None) = state.clone_of(repo) {
         return state.just_say(format!(
             "Made {name}; ghtui isn't running in a clone of {repo} to check it out"
+        ));
+    }
+    if !state.may_prompt() {
+        return state.just_say(format!(
+            "Made {name}: use git switch in your clone to check it out"
         ));
     }
     let pick = Pick::Checkout {
@@ -1162,6 +1173,7 @@ pub fn start(state: &mut State, s: &Starting, text: &str) -> Cmds {
 /// does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Revert {
+    pub ask: u64,
     pub pr: PrRef,
     pub id: NodeId,
 }
@@ -1169,6 +1181,7 @@ pub struct Revert {
 /// Moving an issue to another repository of its owner's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transfer {
+    pub ask: u64,
     pub from: IssueAt,
     pub issue: NodeId,
     pub to: NodeId,
@@ -1194,10 +1207,12 @@ impl Job for Revert {
 
     fn done(self, state: &mut State, result: Result<u64, Failure>) -> Cmds {
         let number = or_return!(result, |why| {
-            refused(state, format!("GitHub refused the revert: {why}"))
+            refused(state, self.ask, format!("GitHub refused the revert: {why}"))
         });
-        close_confirm(state);
         state.info(format!("Opened #{number}, which reverts {}", self.pr));
+        if !close_confirm(state, self.ask) {
+            return Cmds::new();
+        }
         let made = PrRef {
             repo: self.pr.repo,
             number,
@@ -1216,14 +1231,17 @@ impl Job for Transfer {
 
     fn done(self, state: &mut State, result: Result<IssueAt, Failure>) -> Cmds {
         let to = or_return!(result, |why| {
-            refused(state, format!("GitHub refused the transfer: {why}"))
+            refused(
+                state,
+                self.ask,
+                format!("GitHub refused the transfer: {why}"),
+            )
         });
         let from = self.from;
-        close_confirm(state);
         state.info(format!("Moved {from} to {to}"));
         let here = Route::issue(from.repo, from.number);
         let there = Route::issue(to.repo, to.number);
-        if state.route() == Some(&here) {
+        if close_confirm(state, self.ask) && state.route() == Some(&here) {
             state.replace(there, true, None)
         } else {
             Cmds::new()
@@ -1262,17 +1280,18 @@ impl Job for Start {
     }
 }
 
-fn close_confirm(state: &mut State) {
-    if let Some(Overlay::Ask(_)) = state.overlay {
+fn close_confirm(state: &mut State, id: u64) -> bool {
+    if matches!(&state.overlay, Some(Overlay::Ask(c)) if c.id == id) {
         state.overlay = None;
     }
+    state.overlay.is_none()
 }
 
 /// Says why GitHub refused, in the confirmation that asked when it's
 /// still open.
-fn refused(state: &mut State, text: String) -> Cmds {
+fn refused(state: &mut State, id: u64, text: String) -> Cmds {
     match &mut state.overlay {
-        Some(Overlay::Ask(c)) if c.sent.sending() => c.sent.fail(text),
+        Some(Overlay::Ask(c)) if c.id == id => c.sent.fail(text),
         _ => state.error(text),
     }
     Cmds::new()
