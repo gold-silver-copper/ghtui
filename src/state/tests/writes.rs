@@ -309,8 +309,7 @@ fn renaming_a_truncated_gist_file_never_writes_its_prefix() {
     }
 }
 
-#[test]
-fn release_notes_finish_while_the_form_is_away() {
+fn generating_notes() -> (State, crate::release::Generate) {
     let mut s = with_repo();
     act(&mut s, Action::NewRelease);
     fetched(&mut s, DataKey::Tags(ghtui()), Data::from(fixtures::tags()));
@@ -325,7 +324,12 @@ fn release_notes_finish_while_the_form_is_away() {
     );
     press(&mut s, "<Esc>");
     let cmds = crate::forms::row(&mut s, &crate::ui::form::Row::Notes);
-    let job = fixtures::sent::<crate::release::Generate>(&cmds);
+    (s, fixtures::sent(&cmds))
+}
+
+#[test]
+fn release_notes_finish_while_the_form_is_away() {
+    let (mut s, job) = generating_notes();
     s.push(Route::code(ghtui()));
     fixtures::done(
         &mut s,
@@ -338,6 +342,35 @@ fn release_notes_finish_while_the_form_is_away() {
     act(&mut s, Action::Back);
     assert!(
         !page_text(&s).contains("GitHub is writing them"),
+        "{}",
+        page_text(&s)
+    );
+}
+
+#[test]
+fn generated_notes_go_to_the_form_that_asked_not_another_in_the_same_repo() {
+    let (s, job) = generating_notes();
+    let mut s = at(
+        s,
+        Route::Releases(releases::EditRelease {
+            repo: ghtui(),
+            tag: "v0.2.0".into(),
+        }),
+    );
+    assert!(page_text(&s).contains("Scope names in hunk headers"));
+    fixtures::done(
+        &mut s,
+        job,
+        Ok(crate::api::release::Notes {
+            name: "v9.0".into(),
+            body: "New release changes".into(),
+        }),
+    );
+    assert!(!page_text(&s).contains("New release changes"));
+    assert!(page_text(&s).contains("Scope names in hunk headers"));
+    act(&mut s, Action::Back);
+    assert!(
+        page_text(&s).contains("New release changes"),
         "{}",
         page_text(&s)
     );
