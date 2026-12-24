@@ -484,9 +484,11 @@ pub fn parse_input(input: &str, context: Option<&RepoId>) -> Option<Dest> {
     if input.contains("://") || has_host_prefix(input) {
         return url(input);
     }
-    // A path as GitHub writes it, without the host: `o/r/pull/5/files`.
+    // A path as GitHub writes it, without the host: `o/r/pull/5/files`,
+    // not a filter's word (`branch:a/b/c`).
     let path = input.trim_start_matches('/');
-    if path.split('/').count() > 2 && !path.contains(char::is_whitespace) {
+    let named = path.split('/').next().is_some_and(valid_slug);
+    if named && path.split('/').count() > 2 && !path.contains(char::is_whitespace) {
         return url(&format!("{}/{path}", crate::host::current().web()));
     }
     if let Some(login) = input.strip_prefix('@') {
