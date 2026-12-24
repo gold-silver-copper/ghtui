@@ -231,7 +231,9 @@ impl SubmitOutcome {
 
 pub fn suggestion_body(suggested: &str) -> String {
     let end = if suggested.is_empty() || suggested.ends_with('\n') { "" } else { "\n" };
-    format!("```suggestion\n{suggested}{end}```")
+    let longest = suggested.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(3.max(longest + 1));
+    format!("{fence}suggestion\n{suggested}{end}{fence}")
 }
 
 /// Where a new comment goes, from the cursor or a visual selection (on
