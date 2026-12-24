@@ -297,7 +297,7 @@ fn pr_plan(state: &State, r: &PrRef, action: Action, about: Subject) -> Result<S
             pr: r.clone(),
             id: d.id.clone(),
             from: d.base_ref.clone(),
-            head: d.head_ref.clone(),
+            head: same_repo.then(|| d.head_ref.clone()),
         }),
         Action::Revert if d.state != PrState::Merged => {
             Err("Only a merged pull request can be reverted".into())
@@ -485,7 +485,7 @@ pub enum Pick {
         pr: PrRef,
         id: NodeId,
         from: String,
-        head: String,
+        head: Option<String>,
     },
     /// The repositories an issue can move to.
     Transfer {
@@ -649,7 +649,7 @@ pub fn rows(state: &State, pick: &Pick, q: &str) -> Rows {
                 )
             })
             .collect(),
-        Pick::Base { pr, id, from, head } => base_rows(state, pr, id, from, head, q),
+        Pick::Base { pr, id, from, head } => base_rows(state, pr, id, from, head.as_deref(), q),
         Pick::Transfer { issue, id } => transfer_rows(state, issue, id, q),
         Pick::Duplicate { issue, id } => {
             let about = Subject::Issue(issue.repo.clone(), issue.number);
@@ -712,7 +712,7 @@ pub fn rows(state: &State, pick: &Pick, q: &str) -> Rows {
     }
 }
 
-fn base_rows(state: &State, pr: &PrRef, id: &NodeId, from: &str, head: &str, q: &str) -> Rows {
+fn base_rows(state: &State, pr: &PrRef, id: &NodeId, from: &str, head: Option<&str>, q: &str) -> Rows {
     let key = DataKey::Refs(pr.repo.clone());
     let refs = or_return!(listed::<crate::api::browse::Refs, _>(
         state,
@@ -720,7 +720,7 @@ fn base_rows(state: &State, pr: &PrRef, id: &NodeId, from: &str, head: &str, q: 
         "the branches"
     ));
     let mut hits: Vec<(usize, &String)> = (refs.branches.iter())
-        .filter(|b| *b != from && *b != head)
+        .filter(|b| *b != from && Some(b.as_str()) != head)
         .filter_map(|b| Some((fuzzy_score(q, b)?, b)))
         .collect();
     hits.sort_by_key(|(score, _)| *score);
