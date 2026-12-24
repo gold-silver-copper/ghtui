@@ -4,9 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::api::model::{NewThread, ReviewEvent, ReviewThread, Side as ApiSide};
-use crate::api::model::{NodeId, PendingReview, PrDetail, PrRef};
+use crate::api::model::{NodeId, PendingReview, PrRef};
 use crate::api::{ApiError, GitHub};
-use crate::data::{DataKey, Picked};
 use crate::diff::anchor::{AnchorError, LinePos, Side};
 use crate::store::{DraftComment, DraftSide, ReviewState};
 use crate::theme::{Bg, Theme};
@@ -459,27 +458,23 @@ pub fn outdated_to_map(threads: &[ReviewThread]) -> Vec<OutdatedThread> {
 
 /// Applies the result of submitting a review: accepted drafts leave the
 /// local queue, rejected ones keep their text and GitHub's reason.
-pub(crate) fn on_submitted(state: &mut State, pr: &PrRef, outcome: &SubmitOutcome) -> Cmds {
+fn on_submitted(state: &mut State, pr: &PrRef, head: &str, outcome: &SubmitOutcome) -> Cmds {
     // GitHub couldn't be reached: the review and its drafts move to the
     // queue, to be sent when it's back.
-    let apply = |review: &mut ReviewState, head: Option<String>| {
+    let apply = |review: &mut ReviewState| {
         outcome.keep_refused(&mut review.pending);
         if outcome.submitted {
-            review.last_reviewed_head = head;
+            review.last_reviewed_head = Some(head.to_owned());
         }
     };
     let mut cmds = Cmds::from(Cmd::Api(Api::FetchThreads(pr.clone())));
     if let Some(diff) = state.diffs.get_mut(&DiffOf::Pr(pr.clone())) {
-        let head = diff.head().map(|h| h.to_string());
-        cmds.extend(diff.edit_review(pr, |i| apply(&mut i.review, head)));
+        cmds.extend(diff.edit_review(pr, |i| apply(&mut i.review)));
     } else if let Some(Overlay::Submit(dialog)) = &mut state.overlay
         && let Some(saved) = &mut dialog.saved
     {
         // Without the diff, the dialog holds what's saved: save it back.
-        let key = DataKey::Pr(pr.clone());
-        let detail = (state.data.get(&key)).and_then(|r| r.data.as_ref().and_then(PrDetail::pick));
-        let head = detail.map(|d| d.head_oid.clone());
-        apply(saved, head);
+        apply(saved);
         cmds.push(Cmd::SaveReview(pr.clone(), saved.clone()));
     }
     if outcome.submitted {
@@ -1241,7 +1236,7 @@ impl Job for Submit {
             error: Some(format!("Couldn't submit: {err}")),
             ..SubmitOutcome::default()
         });
-        on_submitted(state, &self.pr, &outcome)
+        on_submitted(state, &self.pr, &self.head, &outcome)
     }
 }
 

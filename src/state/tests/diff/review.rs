@@ -786,5 +786,27 @@ fn an_open_suggestion_editor_keeps_the_head_its_lines_came_from() {
     update(&mut s, Msg::Edited(purpose, Ok("edited\n".into())));
     press(&mut s, "<C-s>");
     let pending = &s.diffs[&DiffOf::Pr(pr)].inputs().review.pending;
-    assert_eq!(pending, &[fixtures::draft(1, 14, "```suggestion\nedited\n```")]);
+    assert_eq!(
+        pending,
+        &[fixtures::draft(1, 14, "```suggestion\nedited\n```")]
+    );
+}
+
+#[test]
+fn a_review_records_the_submitted_head_even_if_the_diff_reloads() {
+    let (mut s, pr) = diff_state(120);
+    press(&mut s, "<C-s>");
+    let submit = fixtures::sent::<crate::review::Submit>(&press(&mut s, "<C-s>"));
+    let submitted = submit.head.to_string();
+    show_range(&mut s, &pr, None, &"f".repeat(40));
+    let outcome = SubmitOutcome {
+        submitted: true,
+        ..Default::default()
+    };
+    let cmds = fixtures::done(&mut s, submit, Ok(outcome));
+    assert!(
+        cmds.iter()
+            .any(|cmd| matches!(cmd, Cmd::SaveReview(_, review)
+        if review.last_reviewed_head.as_ref() == Some(&submitted)))
+    );
 }
