@@ -314,7 +314,8 @@ fn score_fuzzy(
     let a_slice = alines.get(arun.range.clone())?;
     let r_keys: Vec<&str> = r_slice.iter().map(|l| key(rtext.line(l.shown()))).collect();
     let a_keys: Vec<&str> = a_slice.iter().map(|l| key(atext.line(l.shown()))).collect();
-    let (r_joined, a_joined) = (r_keys.join("\n"), a_keys.join("\n"));
+    // Line tokens include their terminator, even at the end of a run.
+    let (r_joined, a_joined) = (r_keys.join("\n") + "\n", a_keys.join("\n") + "\n");
     let input = InternedInput::new(r_joined.as_str(), a_joined.as_str());
     let diff = Diff::compute(Algorithm::Histogram, &input);
 

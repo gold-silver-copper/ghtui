@@ -143,6 +143,7 @@ pub struct DraftComment {
     pub start_line: Option<u32>,
     pub start_side: Option<DraftSide>,
     /// Head commit the comment was written against.
+    #[serde(default)]
     pub commit: String,
     /// GitHub's reason for rejecting it on the last submit.
     #[serde(default)]

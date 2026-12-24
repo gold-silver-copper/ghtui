@@ -589,7 +589,9 @@ fn unchanged_lines_ending_in_a_blank_do_not_start_a_suggestion() {
 fn a_draft_from_another_commit_is_not_submitted_on_the_new_head() {
     let mut draft = fixtures::draft(1, 14, "nit");
     draft.commit = "a".repeat(40);
-    let (mut s, _) = on_draft(vec![draft], 1);
+    let (mut s, pr) = on_draft(vec![draft], 1);
+    let ann = &s.diffs[&DiffOf::Pr(pr)].doc.annotations()[0];
+    assert!(ann.comments[0].author.contains("older commit"));
     press(&mut s, "<C-s>");
     let cmds = press(&mut s, "<C-s>");
     let stale_line_on_new_head = cmds.iter().any(|cmd| {
@@ -603,6 +605,35 @@ fn a_draft_from_another_commit_is_not_submitted_on_the_new_head() {
         !stale_line_on_new_head,
         "submitted a line draft from another commit against the new head: {cmds:?}"
     );
+    assert!(cmds.is_empty());
+    let why = overlay!(s, Submit).sent.error().unwrap();
+    assert!(why.contains("1 draft from an older commit") && why.contains("Files changed"));
+    press(&mut s, "<Esc><Enter>");
+    assert_eq!(overlay!(s, Compose).text(), "nit");
+    press(&mut s, "<C-s><C-s>");
+    let submit = fixtures::sent::<crate::review::Submit>(&press(&mut s, "<C-s>"));
+    assert_eq!(submit.drafts, [fixtures::draft(1, 14, "nit")]);
+}
+
+#[test]
+fn changing_heads_marks_existing_line_drafts_but_not_file_or_legacy_drafts() {
+    let mut file = fixtures::draft(2, 0, "file");
+    file.line = None;
+    let mut legacy = fixtures::draft(3, 5, "legacy");
+    legacy.commit.clear();
+    let (mut s, pr) = on_draft(vec![fixtures::draft(1, 14, "nit"), file, legacy], 1);
+    let of = DiffOf::Pr(pr.clone());
+    s.diffs.get_mut(&of).unwrap().restart(None);
+    let job = s.diffs[&of].job;
+    diff_msg(&mut s, &pr, fixtures::no_files(job, &"a".repeat(40)));
+    let anns = s.diffs[&of].doc.annotations();
+    assert_eq!(anns.len(), 3);
+    for ann in anns {
+        assert_eq!(
+            ann.comments[0].author.contains("older commit"),
+            ann.key == AnnotationKey::Draft(1)
+        );
+    }
 }
 
 #[test]
@@ -642,7 +673,7 @@ fn a_suggestion_containing_a_code_fence_keeps_all_its_lines() {
     to_line(&mut s, "origin");
     let cmds = act(&mut s, Action::Suggest);
     let Some(Cmd::Edit { purpose, .. }) = cmds.into_iter().next() else { panic!() };
-    let replacement = "```sh\ncargo install ghtui\n```\n";
+    let replacement = "```sh\ncargo install ghtui\n```\n``````\n\n";
     update(&mut s, Msg::Edited(purpose, Ok(replacement.into())));
     let body = overlay!(s, Compose).text();
     assert_eq!(crate::suggest::suggested(&body).unwrap(), replacement);

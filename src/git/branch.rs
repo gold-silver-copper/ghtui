@@ -27,7 +27,14 @@ pub async fn remote_for(repo: &Repo, base: (&str, &str), head: (&str, &str)) -> 
 /// GitHub's tip of `branch` on `remote`, fetched to `into` (a ref name).
 pub async fn tip(repo: &Repo, remote: &str, branch: &str, into: &str) -> Result<Oid, GitError> {
     let spec = format!("+refs/heads/{branch}:{into}");
-    let args = ["fetch", "--no-tags", "--no-write-fetch-head", remote, &spec];
+    let args = [
+        "fetch",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--refmap=",
+        remote,
+        &spec,
+    ];
     repo.git(&args, &[], None).await?;
     repo.rev_parse(into).await
 }

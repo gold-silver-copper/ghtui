@@ -354,16 +354,22 @@ impl DiffInputs {
         let early = std::mem::replace(&mut self.review, saved);
         let changed = early != ReviewState::default();
         let review = &mut self.review;
+        let early_next = early.next_draft_id();
         for hunk in early.reviewed_hunks {
             if !review.reviewed_hunks.contains(&hunk) {
                 review.reviewed_hunks.push(hunk);
             }
         }
         review.reviewed_hunks.sort();
-        for mut draft in early.pending {
-            draft.id = review.next_draft_id();
-            review.pending.push(draft);
+        // An open composer already refers to the early draft by ID.
+        let mut next = review.next_draft_id().max(early_next);
+        for draft in &mut review.pending {
+            if early.pending.iter().any(|d| d.id == draft.id) {
+                draft.id = next;
+                next += 1;
+            }
         }
+        review.pending.extend(early.pending);
         if early.last_reviewed_head.is_some() {
             review.last_reviewed_head = early.last_reviewed_head;
         }
@@ -460,10 +466,16 @@ impl DiffState {
             },
             viewed: (i.viewed.as_ref()).map_or_else(HashMap::new, |v| v.states.clone()),
             reviewed: i.review.reviewed_hunks.iter().cloned().collect(),
-            annotations: (annotations(i.thread_list(), &self.mapped, &i.review.pending, &i.fresh))
-                .into_iter()
-                .chain(crate::workflows::in_diff(&i.checks))
-                .collect(),
+            annotations: (annotations(
+                i.thread_list(),
+                &self.mapped,
+                &i.review.pending,
+                &i.fresh,
+                self.head().as_deref(),
+            ))
+            .into_iter()
+            .chain(crate::workflows::in_diff(&i.checks))
+            .collect(),
         }
     }
 
@@ -503,9 +515,9 @@ impl DiffState {
     /// Lists the job's files. The doc shows the inputs from the start, so
     /// whatever arrived before the files (GitHub's patches, say) applies.
     pub fn set_files(&mut self, files: DiffFiles) {
+        self.refs = Some(files.refs);
         self.doc = Doc::new(files.files, &files.generated, self.doc_inputs());
         self.tree = tree_rows(&self.doc);
-        self.refs = Some(files.refs);
         self.progress = (!self.doc.is_empty()).then(|| "Computing diffs".into());
     }
 

@@ -211,11 +211,21 @@ impl Repo {
         let base_ref = Self::ref_name(number, "base");
         progress(format!("Fetching #{number}"));
         let head_spec = format!("+refs/pull/{number}/head:{head_ref}");
-        let base_spec = format!("+refs/heads/{base_branch}:{base_ref}");
-        self.fetch(&[&head_spec, &base_spec], progress).await?;
+        // A closed PR's base branch may no longer exist.
+        if base_oid.is_some() {
+            self.fetch(&[&head_spec], progress).await?;
+        } else {
+            let base_spec = format!("+refs/heads/{base_branch}:{base_ref}");
+            self.fetch(&[&head_spec, &base_spec], progress).await?;
+        }
         let head = self.rev_parse(&head_ref).await?;
         let base = match base_oid {
-            Some(oid) => self.ensure(oid, progress).await.map(|()| oid.clone())?,
+            Some(oid) => {
+                self.ensure(oid, progress).await?;
+                // Since-review and the commit picker read this same base.
+                self.run(&["update-ref", &base_ref, oid]).await?;
+                oid.clone()
+            }
             None => self.rev_parse(&base_ref).await?,
         };
         let merge_base = self.merge_base(&base, &head).await?;
@@ -285,9 +295,19 @@ impl Repo {
     /// fetched by SHA if it isn't here.
     pub async fn commit_refs(&self, oid: &Oid, progress: Progress<'_>) -> Result<PrRefs, GitError> {
         self.ensure(oid, progress).await?;
-        let parent = match self.rev_parse(&format!("{oid}^")).await {
-            Ok(parent) => parent,
-            Err(_) => Oid::parse(EMPTY_TREE)?,
+        // Revision walking hides the parents of a shallow boundary commit.
+        let commit = self.run(&["cat-file", "commit", oid]).await?;
+        let parent = match commit
+            .lines()
+            .nth(1)
+            .and_then(|l| l.strip_prefix("parent "))
+        {
+            Some(sha) => {
+                let parent = Oid::parse(sha)?;
+                self.ensure(&parent, progress).await?;
+                parent
+            }
+            None => Oid::parse(EMPTY_TREE)?,
         };
         Ok(PrRefs {
             head: oid.clone(),
@@ -330,6 +350,7 @@ impl Repo {
             "fetch",
             "--no-tags",
             "--no-write-fetch-head",
+            "--refmap=",
             "--progress",
             &self.remote,
         ])
@@ -493,7 +514,7 @@ impl Repo {
             return Ok(Vec::new());
         }
         let mut cmd = self.cmd_here();
-        cmd.args(["grep", "-l", "-w", "-F", "-e", word, commit]);
+        cmd.args(["grep", "-z", "-l", "-w", "-F", "-e", word, commit]);
         let output = cmd.output().await?;
         // git grep exits 1 when no files match.
         if output.status.code() == Some(1) {
@@ -502,7 +523,7 @@ impl Repo {
         let out = stdout(&output, "grep")?;
         let prefix = format!("{commit}:");
         Ok(out
-            .lines()
+            .split('\0')
             .filter_map(|l| l.strip_prefix(&prefix))
             .map(str::to_owned)
             .collect())
@@ -634,10 +655,13 @@ mod tests {
         commit(&o, &[("b.txt", "b\n")], "B").await;
         git(&o, &["update-ref", "refs/pull/7/head", "main"]).await;
 
+        let extra = "+refs/pull/*/head:refs/remotes/origin/pr/*";
+        git(&local, &["config", "--add", "remote.origin.fetch", extra]).await;
         let refs = ["for-each-ref", "--format=%(refname) %(objectname)"];
         let before = git(&local, &refs).await;
         let repo = Repo::open_local(&local, "origin").await.unwrap();
-        repo.fetch_pr(7, "main", None, &|_| {}).await.unwrap();
+        let pr = repo.fetch_pr(7, "main", None, &|_| {}).await.unwrap();
+        assert_eq!(&*pr.head, git(&o, &["rev-parse", "main"]).await.trim());
         let after = git(&local, &refs).await;
         let own = |l: &&str| !l.starts_with("refs/ghtui/");
         assert_eq!(
@@ -662,7 +686,8 @@ mod tests {
         let local = tmp.path().join("local");
         let repo = Repo::open_local(&local, "origin").await.unwrap();
         let oid = Oid::parse(&tip).unwrap();
-        if let Ok(refs) = repo.commit_refs(&oid, &|_| {}).await {
+        {
+            let refs = repo.commit_refs(&oid, &|_| {}).await.unwrap();
             let files = repo.changed_files(&refs.merge_base, &refs.head).await;
             let files = files.unwrap();
             let paths: Vec<&str> = files.iter().map(ChangedFile::path).collect();

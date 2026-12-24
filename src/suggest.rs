@@ -530,8 +530,17 @@ impl Job for Commit {
                         self.branch
                     )));
                 }
-                let text = repo.file_text(&self.seen, path).await?;
-                let text = apply(&text, items).map_err(Failure::msg)?;
+                let blob = format!("{}:{path}", self.seen);
+                let output = repo
+                    .cmd()
+                    .args(["cat-file", "blob", &blob])
+                    .output()
+                    .await?;
+                let bytes = crate::git::checked(&output, "cat-file blob")?;
+                let text = std::str::from_utf8(bytes).map_err(|_| {
+                    Failure::msg(format!("{path} isn't UTF-8: no suggestions committed"))
+                })?;
+                let text = apply(text, items).map_err(Failure::msg)?;
                 additions.push(((*path).to_owned(), text));
             }
             let change = commit::Change {
@@ -806,14 +815,8 @@ mod tests {
             suggestions: vec![s],
             viewer: Some("alice".into()),
         };
-        if let Ok(committed) = job.run(&cx).await {
-            let out = std::process::Command::new("git")
-                .args(["-C", o.to_str().unwrap(), "cat-file", "blob"])
-                .arg(format!("{}:a.rs", committed.oid))
-                .output()
-                .unwrap();
-            assert!(out.status.success());
-            assert_eq!(out.stdout, b"// caf\xe9\nlet y = 2;\n");
-        }
+        let err = job.run(&cx).await.unwrap_err();
+        assert!(err.to_string().contains("a.rs isn't UTF-8"), "{err}");
+        assert_eq!(git(&o, &["rev-parse", "topic"]).await.trim(), job.seen);
     }
 }

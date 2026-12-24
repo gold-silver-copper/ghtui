@@ -351,6 +351,12 @@ impl GitHub {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_comment_before_the_document_marker_keeps_manual_dispatch_available() {
+        let file = "# Manual workflow\n---\non: workflow_dispatch\n";
+        assert_eq!(dispatch_inputs(file), Some(Vec::new()));
+    }
+
     /// Inputs are read from the workflow file as GitHub reads them:
     /// choices with their options, booleans, text, and defaults.
     #[test]

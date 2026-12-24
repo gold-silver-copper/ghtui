@@ -152,11 +152,13 @@ pub fn segments(
         context,
         windows,
         full,
+        std::iter::empty(),
     )
 }
 
 /// [`segments`] with the caller deciding which lines count as changes
-/// (e.g. only changes made since a previous review).
+/// (e.g. only changes made since a previous review). Disjoint folds show
+/// as a whole whenever any part would be visible.
 #[expect(clippy::single_range_in_vec_init, reason = "a list of one range")]
 pub fn segments_by(
     len: usize,
@@ -164,6 +166,7 @@ pub fn segments_by(
     context: u32,
     windows: &[std::ops::Range<u32>],
     full: bool,
+    folds: impl Iterator<Item = std::ops::Range<u32>>,
 ) -> Vec<std::ops::Range<usize>> {
     if len == 0 {
         return Vec::new();
@@ -187,6 +190,13 @@ pub fn segments_by(
     }
     for window in windows {
         show(window.start as usize..window.end as usize);
+    }
+    for fold in folds {
+        if let Some(block) = visible.get_mut(fold.start as usize..fold.end as usize)
+            && block.contains(&true)
+        {
+            block.fill(true);
+        }
     }
     runs(&visible, |a, b| a == b)
         .filter(|(_, run)| run.first() == Some(&true))
