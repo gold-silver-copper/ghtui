@@ -618,4 +618,31 @@ mod tests {
             assert_eq!(env("GIT_HTTP_LOW_SPEED_LIMIT"), Some("1".as_ref()));
         }
     }
+
+    /// In your clone, ghtui writes only under `refs/ghtui/`.
+    #[tokio::test]
+    async fn reading_a_pr_leaves_the_clones_own_refs_alone() {
+        use crate::git::fixture::{commit, origin};
+        use crate::git::set_up as git;
+        let tmp = tempfile::tempdir().unwrap();
+        let o = tmp.path().join("origin");
+        origin(&o).await;
+        commit(&o, &[("a.txt", "a\n")], "A").await;
+        let url = format!("file://{}", o.display());
+        git(tmp.path(), &["clone", "-q", &url, "local"]).await;
+        let local = tmp.path().join("local");
+        commit(&o, &[("b.txt", "b\n")], "B").await;
+        git(&o, &["update-ref", "refs/pull/7/head", "main"]).await;
+
+        let refs = ["for-each-ref", "--format=%(refname) %(objectname)"];
+        let before = git(&local, &refs).await;
+        let repo = Repo::open_local(&local, "origin").await.unwrap();
+        repo.fetch_pr(7, "main", None, &|_| {}).await.unwrap();
+        let after = git(&local, &refs).await;
+        let own = |l: &&str| !l.starts_with("refs/ghtui/");
+        assert_eq!(
+            after.lines().filter(own).collect::<Vec<_>>(),
+            before.lines().collect::<Vec<_>>()
+        );
+    }
 }
