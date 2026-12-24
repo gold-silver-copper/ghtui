@@ -242,4 +242,18 @@ mod tests {
         assert!(reviews.put("..", "r", 1, &draft("x")).is_err());
         assert!(reviews.put("o", "a/b", 1, &draft("x")).is_err());
     }
+
+    #[test]
+    fn moving_one_old_review_keeps_each_draft() {
+        let dir = tempfile::tempdir().unwrap();
+        let reviews = Reviews::open(dir.path()).unwrap();
+        let old = dir.path().join("O/R");
+        std::fs::create_dir_all(&old).unwrap();
+        let mut saved = draft("nit");
+        let mut second = saved.pending[0].clone();
+        second.id = 2;
+        saved.pending.push(second);
+        std::fs::write(old.join("1.json"), serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(reviews.get("O", "R", 1).unwrap().pending.len(), 2);
+    }
 }
