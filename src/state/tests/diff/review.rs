@@ -596,3 +596,15 @@ fn emptying_the_suggestion_editor_deletes_the_lines() {
     let body = overlay!(s, Compose).text();
     assert_eq!(crate::suggest::suggested(&body).unwrap(), "");
 }
+
+#[test]
+fn a_suggestion_containing_a_code_fence_keeps_all_its_lines() {
+    let (mut s, _) = diff_state(120);
+    to_line(&mut s, "origin");
+    let cmds = act(&mut s, Action::Suggest);
+    let Some(Cmd::Edit { purpose, .. }) = cmds.into_iter().next() else { panic!() };
+    let replacement = "```sh\ncargo install ghtui\n```\n";
+    update(&mut s, Msg::Edited(purpose, Ok(replacement.into())));
+    let body = overlay!(s, Compose).text();
+    assert_eq!(crate::suggest::suggested(&body).unwrap(), replacement);
+}
