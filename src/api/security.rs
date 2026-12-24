@@ -306,9 +306,9 @@ pub struct Filter {
 pub fn filter(kind: AlertKind, query: &str) -> Filter {
     use AlertKind as K;
     let mut f = Filter::default();
-    for word in query.split_whitespace() {
+    for word in crate::api::browse::filter_words(query) {
         let Some((key, value)) = word.split_once(':') else {
-            f.ignored.push(word.to_owned());
+            f.ignored.push(word);
             continue;
         };
         let to = |name, value: &str| Some((name, value.to_owned()));
@@ -336,7 +336,7 @@ pub fn filter(kind: AlertKind, query: &str) -> Filter {
         };
         match param {
             Some(p) if !value.is_empty() => f.params.push(p),
-            _ => f.ignored.push(word.to_owned()),
+            _ => f.ignored.push(word),
         }
     }
     f
