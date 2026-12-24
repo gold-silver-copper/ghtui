@@ -496,7 +496,7 @@ pub fn parse_input(input: &str, context: Option<&RepoId>) -> Option<Dest> {
         let number = n.trim_start_matches('#').parse().ok()?;
         Some(Target::Page(Route::issue(repo, number)).into())
     };
-    if let Some((repo, n)) = input.split_once('#')
+    if let Some((repo, n)) = path.split_once('#')
         && !repo.is_empty()
     {
         return issue(RepoId::parse(repo)?, n);
@@ -509,7 +509,7 @@ pub fn parse_input(input: &str, context: Option<&RepoId>) -> Option<Dest> {
         return issue(context?.clone(), input);
     }
     // As its URL is: `stars/octocat` is a user's page, not a repository.
-    let repo = RepoId::parse(input)?;
+    let repo = RepoId::parse(path)?;
     url(&format!("{}/{repo}", crate::host::current().web()))
 }
 
@@ -1605,5 +1605,8 @@ pub(crate) mod tests {
             parse_input("/o/r", None).map(|d| d.target),
             Some(Target::Page(Route::code(RepoId::new("o", "r"))))
         );
+        let issue = Route::issue(RepoId::new("o", "r"), 5);
+        let typed = parse_input("/o/r#5", None).map(|d| d.target);
+        assert_eq!(typed, Some(Target::Page(issue)));
     }
 }
