@@ -199,3 +199,15 @@ fn assets_are_uploaded_and_deleted() {
     without.assets.items.retain(|a| a.name != name);
     fetched(&mut s, key, Data::from(without));
 }
+
+#[test]
+fn a_late_offer_to_delete_a_tag_leaves_search_open() {
+    let mut s = with_release();
+    press(&mut s, "D");
+    let sent = fixtures::sent::<Delete>(&press(&mut s, "<Enter>"));
+    press(&mut s, "<Esc>/theme");
+    assert!(matches!(s.overlay, Some(Overlay::Find(_))));
+    fixtures::done(&mut s, sent, Ok(true));
+    assert!(matches!(s.overlay, Some(Overlay::Find(_))));
+    says(&s, "the tag v0.2.0 stays");
+}

@@ -565,6 +565,8 @@ fn a_late_pull_request_does_not_turn_search_into_a_merge() {
     press(&mut s, "/theme");
     assert!(matches!(s.overlay, Some(Overlay::Find(_))));
     pr_shows(&mut s, |_| {});
+    assert!(matches!(s.overlay, Some(Overlay::Find(_))));
+    says(&s, "M tries again");
     let cmds = press(&mut s, "<Enter>");
     let changes = fixtures::changes(&cmds);
     assert!(changes.is_empty(), "search sent {changes:?}");

@@ -859,7 +859,15 @@ pub fn follow(state: &mut State) -> Cmds {
             state.pending = None;
         } else if !matches!(loaded(state.remote(&p.subject.need()), ""), Ok(None)) {
             state.pending = None;
-            cmds.extend((p.then)(state, p.subject, p.action));
+            if state.may_prompt() {
+                cmds.extend((p.then)(state, p.subject, p.action));
+            } else {
+                let key = state.first_key(p.action);
+                state.info(format!(
+                    "Action on {} cancelled: {key} tries again",
+                    p.subject.name()
+                ));
+            }
         }
     }
     let Some(Overlay::Ask(ask)) = &state.overlay else { return cmds };

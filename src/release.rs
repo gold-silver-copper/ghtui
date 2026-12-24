@@ -814,6 +814,12 @@ impl Job for Delete {
         if !tagged {
             return cmds;
         }
+        if !state.may_prompt() {
+            state.info(format!(
+                "Release deleted: the tag {tag} stays unless you delete it on GitHub"
+            ));
+            return cmds;
+        }
         cmds.and(crate::forms::ask(
             state,
             route,
