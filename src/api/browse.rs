@@ -2003,20 +2003,21 @@ impl RunFilter {
     }
 }
 
-/// A filter's words, a quoted part's spaces kept and its quotes dropped
-/// (`workflow:"Build and test"`).
+/// A query's words as written, a quoted part's spaces kept
+/// (`label:"help wanted"` is one).
+pub(crate) fn query_words(query: &str) -> impl Iterator<Item = &str> {
+    let mut quoted = false;
+    let words = query.split(move |c: char| {
+        quoted ^= c == '"';
+        c.is_whitespace() && !quoted
+    });
+    words.filter(|w| !w.is_empty())
+}
+
+/// [`query_words`], their quotes dropped.
 pub(crate) fn filter_words(query: &str) -> Vec<String> {
-    let (mut words, mut word, mut quoted) = (Vec::new(), String::new(), false);
-    for c in query.chars() {
-        match c {
-            '"' => quoted = !quoted,
-            c if c.is_whitespace() && !quoted => words.push(std::mem::take(&mut word)),
-            c => word.push(c),
-        }
-    }
-    words.push(word);
-    words.retain(|w| !w.is_empty());
-    words
+    let words = query_words(query).map(|w| w.replace('"', ""));
+    words.filter(|w| !w.is_empty()).collect()
 }
 
 /// The shapes GraphQL responses read as raw JSON share.

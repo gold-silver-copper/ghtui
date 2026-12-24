@@ -1,13 +1,13 @@
 //! Lists: their state and sort.
 
 use super::*;
+use crate::api::browse::query_words;
 use crate::route::{people, runs, search, security};
 
 /// The list query with its state (`is:open`, `is:unread`…) replaced by
 /// `state`.
 pub(super) fn with_state(query: &str, state: &str) -> String {
-    let mut words: Vec<&str> = query
-        .split_whitespace()
+    let mut words: Vec<&str> = query_words(query)
         .filter(|w| {
             !matches!(
                 *w,
@@ -124,8 +124,7 @@ pub(super) fn cycle_sort(state: &mut State) -> Cmds {
     let Some(&(next, label)) = pages::SORTS.iter().cycle().nth(i + 1) else {
         return Cmds::new();
     };
-    let mut words: Vec<&str> = query
-        .split_whitespace()
+    let mut words: Vec<&str> = query_words(&query)
         .filter(|w| !w.starts_with("sort:"))
         .collect();
     let sort = format!("sort:{next}");
@@ -150,6 +149,8 @@ mod tests {
             "is:closed label:bug"
         );
         assert_eq!(with_state("is:closed", "all"), "");
+        let label = r#"label:"an is:open one""#;
+        assert_eq!(with_state(label, "all"), label);
         assert_eq!(with_state("label:bug", "open"), "is:open label:bug");
         assert_eq!(
             with_state("is:unread reason:mention", "read"),

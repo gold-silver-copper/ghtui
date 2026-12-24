@@ -2,7 +2,9 @@
 //! form, and its labels and milestones.
 
 use super::{Family, OPEN, Route, Target, Url};
-use crate::api::browse::{IssueDetail, RepoOverview, SearchKind, SearchResults, StateCounts};
+use crate::api::browse::{
+    IssueDetail, RepoOverview, SearchKind, SearchResults, StateCounts, query_words,
+};
 use crate::api::model::RepoId;
 use crate::browse::{Build, Width};
 use crate::chrome::Section;
@@ -198,7 +200,7 @@ pub(super) fn list_search(repo: &RepoId, is: &str, query: &str) -> DataKey {
 /// repository's own).
 fn state_counts(repo: &RepoId, is: &str, query: &str) -> Option<String> {
     let state = ["is:open", "is:closed", "state:open", "state:closed"];
-    let filter: Vec<&str> = (query.split_whitespace())
+    let filter: Vec<&str> = query_words(query)
         .filter(|w| !state.contains(w) && !w.starts_with("sort:"))
         .collect();
     (!filter.is_empty()).then(|| format!("repo:{repo} is:{is} {}", filter.join(" ")))
@@ -265,8 +267,7 @@ pub(super) fn list_url(base: &str, query: &str) -> String {
 /// `is:pr`; the route adds them back.
 pub(super) fn list_query(url: &Url<'_>) -> String {
     let Some(query) = url.param("q") else { return OPEN.to_owned() };
-    let words: Vec<&str> = query
-        .split_whitespace()
+    let words: Vec<&str> = query_words(&query)
         .filter(|w| !matches!(*w, "is:issue" | "is:pr"))
         .collect();
     if words.is_empty() {
