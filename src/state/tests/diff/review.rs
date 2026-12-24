@@ -677,3 +677,78 @@ fn a_suggestion_containing_a_code_fence_keeps_all_its_lines() {
     let body = overlay!(s, Compose).text();
     assert_eq!(crate::suggest::suggested(&body).unwrap(), replacement);
 }
+
+/// Shows `range` of the pull request (or all of it), at `head`, with the
+/// same files as before.
+fn show_range(s: &mut State, pr: &PrRef, range: Option<&str>, head: &str) {
+    let of = DiffOf::Pr(pr.clone());
+    let diff = s.diffs.get_mut(&of).unwrap();
+    let files: Vec<_> = (diff.doc.files().iter())
+        .map(|f| (f.meta.clone(), f.diff.clone()))
+        .collect();
+    diff.restart(range.map(|label| crate::diff_screen::RangeView {
+        label: label.into(),
+        from: String::new(),
+        to: head.into(),
+    }));
+    let job = diff.job;
+    let oid = |s: &str| crate::git::Oid::parse(s).unwrap();
+    let listed = crate::diff_job::DiffFiles {
+        refs: crate::git::repo::PrRefs {
+            head: oid(head),
+            base: oid(&"b".repeat(40)),
+            merge_base: oid(&"c".repeat(40)),
+        },
+        files: files.iter().map(|(meta, _)| meta.clone()).collect(),
+        generated: std::collections::HashSet::new(),
+    };
+    diff_msg(s, pr, DiffMsg::Job(job, JobMsg::Files(Box::new(listed))));
+    for (i, (_, file)) in files.into_iter().enumerate() {
+        if let Some(file) = file {
+            diff_msg(s, pr, DiffMsg::Job(job, JobMsg::File(i, file)));
+        }
+    }
+}
+
+/// The commit shown isn't the head the draft's line is on.
+#[test]
+fn a_current_draft_edited_while_an_earlier_commit_shows_can_still_be_submitted() {
+    let (mut s, pr) = on_draft(vec![fixtures::draft(1, 14, "nit")], 1);
+    show_range(&mut s, &pr, Some("aaaaaaa"), &"a".repeat(40));
+    to_line(&mut s, "origin");
+    press(&mut s, "<Enter>");
+    assert_eq!(overlay!(s, Compose).text(), "nit");
+    press(&mut s, "!<C-s>");
+    show_range(&mut s, &pr, None, &"e".repeat(40));
+    press(&mut s, "<C-s>");
+    press(&mut s, "<C-s>");
+    assert_eq!(
+        overlay!(s, Submit).sent.error(),
+        None,
+        "a draft written on the head was refused"
+    );
+}
+
+#[test]
+fn a_draft_edited_while_an_earlier_commit_shows_is_not_sent_on_that_commit() {
+    let (mut s, pr) = on_draft(vec![fixtures::draft(1, 14, "nit")], 1);
+    show_range(&mut s, &pr, Some("aaaaaaa"), &"a".repeat(40));
+    to_line(&mut s, "origin");
+    press(&mut s, "<Enter>");
+    press(&mut s, "!<C-s>");
+    let _ = crate::review::open_approve(&mut s, pr);
+    let cmds = press(&mut s, "<Enter>");
+    let on_earlier = cmds.iter().any(|cmd| {
+        matches!(cmd, Cmd::Work(crate::work::Work::SubmitReview(sub))
+            if !sub.drafts.is_empty() && *sub.head == *"a".repeat(40))
+    });
+    assert!(!on_earlier, "sent on the commit shown: {cmds:?}");
+}
+
+#[test]
+fn a_current_draft_is_not_called_older_while_an_earlier_commit_shows() {
+    let (mut s, pr) = on_draft(vec![fixtures::draft(1, 14, "nit")], 1);
+    show_range(&mut s, &pr, Some("aaaaaaa"), &"a".repeat(40));
+    let ann = &s.diffs[&DiffOf::Pr(pr)].doc.annotations()[0];
+    assert_eq!(ann.comments[0].author, "You");
+}
