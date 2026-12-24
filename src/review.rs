@@ -992,7 +992,7 @@ pub(crate) fn save(state: &mut State, comment: Comment, body: String) -> Cmds {
             crate::act::send(reply, crate::act::By::Reply(pr)).into()
         }
         Comment::Draft { id } => {
-            let head = diff.head();
+            let head = diff.pr_head().filter(|_| diff.range().is_none()).cloned();
             let save = diff.edit_review(&pr, |i| {
                 if let Some(d) = i.review.pending.iter_mut().find(|d| d.id == id) {
                     if let Some(head) = head
@@ -1068,7 +1068,7 @@ fn submit(state: &mut State) -> Cmds {
     );
     let drafts = dialog.drafts(state).map(<[DraftComment]>::to_vec);
     let head = match state.diffs.get(&DiffOf::Pr(pr.clone())) {
-        Some(diff) => diff.head(),
+        Some(diff) => diff.pr_head().cloned(),
         None => (state.pr(&pr)).and_then(|d| crate::git::Oid::parse(&d.head_oid).ok()),
     };
     let problem = match (&drafts, &head) {

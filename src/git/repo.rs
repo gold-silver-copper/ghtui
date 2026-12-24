@@ -46,6 +46,8 @@ pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// Refs fetched for a PR (or a commit and its parent).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrRefs {
+    /// The fetched PR head, even when `head` is a commit picked for display.
+    pub pr_head: Option<Oid>,
     pub head: Oid,
     pub base: Oid,
     /// `merge-base(base, head)`: the diff runs from here to `head`, like
@@ -230,6 +232,7 @@ impl Repo {
         };
         let merge_base = self.merge_base(&base, &head).await?;
         Ok(PrRefs {
+            pr_head: Some(head.clone()),
             head,
             base,
             merge_base,
@@ -310,6 +313,7 @@ impl Repo {
             None => Oid::parse(EMPTY_TREE)?,
         };
         Ok(PrRefs {
+            pr_head: None,
             head: oid.clone(),
             base: parent.clone(),
             merge_base: parent,
@@ -327,6 +331,7 @@ impl Repo {
         self.ensure(from, progress).await?;
         self.ensure(to, progress).await?;
         Ok(PrRefs {
+            pr_head: None,
             head: to.clone(),
             base: from.clone(),
             merge_base: from.clone(),

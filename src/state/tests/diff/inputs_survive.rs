@@ -28,6 +28,7 @@ fn patches() -> DiffMsg {
 fn deliver(s: &mut State, pr: &PrRef, job: crate::diff_job::JobId) {
     let files = DiffFiles {
         refs: crate::git::repo::PrRefs {
+            pr_head: Some(Oid::parse(&"e".repeat(40)).unwrap()),
             head: Oid::parse(&"e".repeat(40)).unwrap(),
             base: Oid::parse(&"b".repeat(40)).unwrap(),
             merge_base: Oid::parse(&"c".repeat(40)).unwrap(),

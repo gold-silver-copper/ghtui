@@ -637,6 +637,7 @@ mod tests {
         let a_old = a.replace("helper();", "old();");
         let files = crate::diff_job::DiffFiles {
             refs: crate::git::repo::PrRefs {
+                pr_head: None,
                 head: head.clone(),
                 base: Oid::parse(&"b".repeat(40)).unwrap(),
                 merge_base: Oid::parse(&"b".repeat(40)).unwrap(),

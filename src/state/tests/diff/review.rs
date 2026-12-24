@@ -695,6 +695,11 @@ fn show_range(s: &mut State, pr: &PrRef, range: Option<&str>, head: &str) {
     let oid = |s: &str| crate::git::Oid::parse(s).unwrap();
     let listed = crate::diff_job::DiffFiles {
         refs: crate::git::repo::PrRefs {
+            pr_head: Some(if range.is_some() {
+                oid(&"e".repeat(40))
+            } else {
+                oid(head)
+            }),
             head: oid(head),
             base: oid(&"b".repeat(40)),
             merge_base: oid(&"c".repeat(40)),
@@ -721,7 +726,9 @@ fn a_current_draft_edited_while_an_earlier_commit_shows_can_still_be_submitted()
     press(&mut s, "!<C-s>");
     show_range(&mut s, &pr, None, &"e".repeat(40));
     press(&mut s, "<C-s>");
-    press(&mut s, "<C-s>");
+    let cmds = press(&mut s, "<C-s>");
+    let submit = fixtures::sent::<crate::review::Submit>(&cmds);
+    assert_eq!(submit.drafts, [fixtures::draft(1, 14, "nit!")]);
     assert_eq!(
         overlay!(s, Submit).sent.error(),
         None,
@@ -743,6 +750,9 @@ fn a_draft_edited_while_an_earlier_commit_shows_is_not_sent_on_that_commit() {
             if !sub.drafts.is_empty() && *sub.head == *"a".repeat(40))
     });
     assert!(!on_earlier, "sent on the commit shown: {cmds:?}");
+    let submit = fixtures::sent::<crate::review::Submit>(&cmds);
+    assert_eq!(&*submit.head, "e".repeat(40));
+    assert_eq!(submit.drafts, [fixtures::draft(1, 14, "nit!")]);
 }
 
 #[test]
