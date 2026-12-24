@@ -500,8 +500,9 @@ pub fn job(
             empty_row(page, &text);
         }
         let q = at.query.to_lowercase();
-        // Whether a line, without its escapes or as logged, has the search.
-        let hit = |line: &str| !q.is_empty() && crate::ui::text::has(&line.to_lowercase(), &q);
+        // Whether a line, without its escapes or as logged, shows the search.
+        let has = |line: &str| crate::ui::text::has(&log_seg(line).text().to_lowercase(), &q);
+        let hit = |line: &str| !q.is_empty() && has(line);
         let matches = |line: &str| !q.is_empty() && hit(&strip_escapes(line));
         // Which steps' logs have the search, each searched once; with a match
         // anywhere, the search decides where the page opens.
