@@ -1016,4 +1016,56 @@ mod tests {
             Some(Msg::Notice(Notice::Error(e))) if e.contains("deep")
         ));
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_failed_refresh_keeps_the_pr_already_shown_in_the_cache() {
+        use crate::common::{PR_RESPONSE, Reply, answer_on};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::sync::Semaphore;
+
+        let first = AtomicBool::new(true);
+        let late = Arc::new(Semaphore::new(0));
+        let wait = late.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = answer_on(listener, move |request| {
+            if request.body.contains("behindBy") {
+                tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current()
+                        .block_on(wait.acquire())
+                        .unwrap()
+                        .forget();
+                });
+                return Reply::new(400, "");
+            }
+            if first.swap(false, Ordering::SeqCst) {
+                Reply::new(200, PR_RESPONSE)
+            } else {
+                Reply::new(400, "")
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let (mut effects, mut rx) = effects(&base);
+        let gh = GitHub::with_base_uri(
+            crate::api::auth::Token::new("t"),
+            crate::store::Store::open(&dir.path().join("cache.redb")),
+            &base,
+        );
+        effects.gh = gh.clone();
+        let key = DataKey::Pr(PrRef::parse("o/r#7").unwrap());
+        let mut state = crate::state::tests::state();
+        for refresh in [false, true] {
+            for cmd in state.ensure(key.clone(), refresh) {
+                let _ = effects.run(cmd);
+            }
+            while state.data[&key].loading {
+                let _ = apply_msg(&mut state, rx.recv().await.unwrap());
+            }
+            assert!(state.get(&key).is_some());
+            assert_eq!(state.data[&key].error.is_some(), refresh);
+        }
+        late.add_permits(1);
+        drop(effects);
+        while rx.recv().await.is_some() {}
+        assert!(data::load::cached(&gh, &key).is_some());
+    }
 }
