@@ -197,7 +197,12 @@ pub(crate) fn may_discard(state: &mut State, key: &'static str, verb: &str) -> b
         return true;
     }
     *armed = Some(key);
-    sent.fail(format!("Press {key} again to {verb} this {what}"));
+    let warning = format!("Press {key} again to {verb} this {what}");
+    if sent.sending() {
+        state.info(warning);
+    } else {
+        sent.fail(warning);
+    }
     false
 }
 
