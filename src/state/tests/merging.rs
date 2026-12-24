@@ -190,3 +190,19 @@ fn a_merge_queue_takes_it_in_and_lets_it_go() {
         Some("Removing it from the merge queue takes write access to gold-silver-copper/ghtui")
     );
 }
+
+#[test]
+fn the_selected_immediate_merge_is_visible_beside_deferred_choices() {
+    let mut s = pr_with(|d| {
+        d.checks = Some(ChecksState::Pending);
+        d.may.enable_auto_merge = true;
+    });
+    press(&mut s, "M<Tab><Tab>");
+    let screen = screen_text(&s);
+    assert!(
+        screen
+            .replace("Squash and merge when ready", "")
+            .contains("Squash and merge"),
+        "{screen}"
+    );
+}
