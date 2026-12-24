@@ -1405,6 +1405,13 @@ pub(crate) mod tests {
         assert_eq!(parse_input("ftp://example.com", None), None);
     }
 
+    /// As a release's own asset is: the browser downloads it.
+    #[test]
+    fn a_latest_releases_asset_is_a_download() {
+        let url = "https://github.com/o/r/releases/latest/download/tool.zip";
+        assert_eq!(Dest::from_url(url).target, Target::External(url.into()));
+    }
+
     #[test]
     fn list_queries_scope_to_the_repo() {
         let route = Route::Pulls(pulls::Pulls {
