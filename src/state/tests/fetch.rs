@@ -224,3 +224,20 @@ fn a_refresh_is_not_undone_by_the_fetch_before_it() {
     press(&mut s, "x");
     assert_eq!(ask_labels(&s), ["Reopen"]);
 }
+
+#[test]
+fn ctrl_c_while_posting_keeps_the_comment_in_flight() {
+    let mut s = issue_with(|_| {});
+    press(&mut s, "c");
+    press(&mut s, "Thanks!");
+    let sent = press(&mut s, "<C-s>");
+    assert_eq!(sent.len(), 1);
+    press(&mut s, "<C-c>");
+    assert!(!s.quit);
+    assert!(
+        press(&mut s, "<C-s>").is_empty(),
+        "a second ctrl-s must not post the comment twice"
+    );
+    answer(&mut s, &sent, Ok(()));
+    assert!(s.overlay.is_none(), "composer should close once posted");
+}

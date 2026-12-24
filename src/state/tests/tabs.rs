@@ -234,3 +234,34 @@ fn capital_hints_open_a_tab() {
     press(&mut s, &label);
     assert_eq!(s.tab_count(), 2);
 }
+
+#[test]
+fn an_issue_that_is_a_pr_redirects_when_shown_again() {
+    let url = "https://github.com/o/r/issues/7";
+    let pr = Route::pr(PrRef::parse("o/r#7").unwrap());
+    let key = DataKey::Issue(RepoId::new("o", "r"), 7);
+    let mut s = state();
+    let _ = s.open_tab(Dest::from_url(url));
+    let _ = fetched(&mut s, key.clone(), Data::Issue(None));
+    assert_eq!(route(&s), pr);
+    let cmds = s.open_tab(Dest::from_url(url)).and(s.settle());
+    let reopened_ok = route(&s) == pr || fixtures::asks(&cmds, &key);
+    let reopened_route = route(&s);
+
+    let mut s = state();
+    let _ = s.push(Route::Issues(crate::route::issues::Issue {
+        repo: RepoId::new("o", "r"),
+        number: 9,
+    }));
+    let _ = s.push(Route::user("octocat"));
+    let key9 = DataKey::Issue(RepoId::new("o", "r"), 9);
+    let _ = fetched(&mut s, key9.clone(), Data::Issue(None));
+    let cmds = act(&mut s, Action::Back).and(s.settle());
+    let pr9 = Route::pr(PrRef::parse("o/r#9").unwrap());
+    let back_ok = route(&s) == pr9 || fixtures::asks(&cmds, &key9);
+    assert!(
+        reopened_ok && back_ok,
+        "PR redirect stuck (reopen={reopened_ok} at {reopened_route:?}, back={back_ok} at {:?})",
+        route(&s)
+    );
+}

@@ -398,3 +398,30 @@ fn applying_labels_preserves_a_label_added_during_the_edit() {
         }
     }
 }
+
+#[test]
+fn editing_targets_the_selected_comment_when_timestamps_match() {
+    let mut s = issue_with(|d| {
+        let first = d.first_comment().unwrap().clone();
+        let mut second = first.clone();
+        second.id = Some(1_000_002);
+        second.body = "Second".into();
+        second.editable.as_mut().unwrap().id = NodeId::new("IC_2");
+        d.timeline = vec![
+            crate::api::timeline::Item::Comment(first),
+            crate::api::timeline::Item::Comment(second),
+        ]
+        .into();
+        d.comment_count = 2;
+    });
+    select_comment(&mut s, "hubot", "Second");
+    press(&mut s, "e");
+    assert_eq!(fixtures::composer(&mut s).text(), "Second");
+    let cmds = press(&mut s, "!<C-s>");
+    let edit = Edit::Body {
+        of: Written::IssueComment,
+        id: NodeId::new("IC_2"),
+        body: "Second!".into(),
+    };
+    assert_eq!(fixtures::sent_change(&cmds).0, &Change::Edit(edit));
+}
