@@ -3,7 +3,7 @@
 
 use super::{Family, OPEN, Route, Target, Url};
 use crate::api::browse::{
-    IssueDetail, RepoOverview, SearchKind, SearchResults, StateCounts, query_words,
+    IssueDetail, RepoOverview, SearchKind, SearchResults, StateCounts, query_words, quoted,
 };
 use crate::api::model::RepoId;
 use crate::browse::{Build, Width};
@@ -287,8 +287,8 @@ pub(super) fn parse_repo(repo: &RepoId, rest: &[&str], url: &Url<'_>) -> Option<
         ["labels", label] => {
             // As a search reads it: runs of spaces are one.
             let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
-            let label = if label.contains(' ') {
-                format!("\"{label}\"")
+            let label = if label.contains([' ', '"']) {
+                quoted(&label)
             } else {
                 label
             };

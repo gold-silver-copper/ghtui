@@ -166,6 +166,7 @@ impl SubmitDialog {
     /// still being read.
     pub fn drafts<'a>(&'a self, state: &'a State) -> Option<&'a [DraftComment]> {
         match state.diffs.get(&DiffOf::Pr(self.pr.clone())) {
+            Some(diff) if !diff.inputs().review_loaded => None,
             Some(diff) => Some(&diff.inputs().review.pending),
             None => self.saved.as_ref().map(|s| s.pending.as_slice()),
         }
@@ -1085,6 +1086,9 @@ pub(crate) fn on_submit_key(state: &mut State, key: KeyEvent) -> Cmds {
     Cmds::new()
 }
 
+/// Why a review isn't sent at first when its saved drafts can't be read.
+const UNREADABLE: &str = "Saved drafts can't be read: submit again to send without them";
+
 /// Submits the review in the dialog, with your drafts, on the head they
 /// were written against: the diff's, or the pull request's from its page.
 fn submit(state: &mut State) -> Cmds {
@@ -1095,8 +1099,16 @@ fn submit(state: &mut State) -> Cmds {
         dialog.pr.clone(),
         dialog.on_github.unwrap_or(0),
     );
-    let drafts = dialog.drafts(state).map(<[DraftComment]>::to_vec);
-    let head = match state.diffs.get(&DiffOf::Pr(pr.clone())) {
+    let unreadable = state.unreadable.contains(&pr);
+    let diff = state.diffs.get(&DiffOf::Pr(pr.clone()));
+    // Told that they can't be read, you may send what's here.
+    let told = unreadable && dialog.sent.error() == Some(UNREADABLE);
+    let here = || told.then(|| diff.map_or(&[][..], |d| &d.inputs().review.pending));
+    let drafts = dialog
+        .drafts(state)
+        .or_else(here)
+        .map(<[DraftComment]>::to_vec);
+    let head = match diff.filter(|d| !d.waiting) {
         Some(diff) => diff.pr_head().cloned(),
         None => (state.pr(&pr)).and_then(|d| crate::git::Oid::parse(&d.head_oid).ok()),
     };
@@ -1104,6 +1116,7 @@ fn submit(state: &mut State) -> Cmds {
         _ if event == ReviewEvent::RequestChanges && body.trim().is_empty() => {
             Some("Requesting changes needs a summary")
         }
+        (None, _) if unreadable => Some(UNREADABLE),
         (None, _) => Some("Still reading your saved drafts; try again in a moment"),
         (_, None) => Some("The pull request hasn't loaded yet"),
         _ => None,

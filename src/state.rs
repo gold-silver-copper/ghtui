@@ -453,6 +453,8 @@ pub struct State {
     pub notices: Notices,
     /// Lasting problems, most important first; the first is shown.
     pub problems: std::collections::BTreeMap<Problem, String>,
+    /// The pull requests whose saved drafts couldn't be read.
+    pub unreadable: std::collections::HashSet<PrRef>,
     /// Terminal size.
     pub size: (u16, u16),
     pub keymap: Keymap,
@@ -510,6 +512,7 @@ impl State {
             overlay: None,
             notices: Notices::default(),
             problems: Default::default(),
+            unreadable: Default::default(),
             size,
             keymap,
             parked: Vec::new(),

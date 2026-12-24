@@ -229,13 +229,19 @@ pub fn view(state: &State, frame: &mut Frame, now: u64) {
             .render(sheet, buf);
         }
         Some(Overlay::Submit(dialog)) => {
-            let pending = dialog.drafts(state).unwrap_or_default();
-            let rejected = pending.iter().filter(|p| p.error.is_some()).count();
+            let pending = dialog.drafts(state);
+            let rejected = pending
+                .iter()
+                .copied()
+                .flatten()
+                .filter(|p| p.error.is_some())
+                .count();
             SubmitSheet {
                 ctx,
                 event: dialog.event,
                 input: &dialog.input,
-                pending: pending.len(),
+                pending: pending.map(<[_]>::len),
+                unreadable: state.unreadable.contains(&dialog.pr),
                 on_github: dialog.on_github,
                 rejected,
                 error: dialog.sent.error(),

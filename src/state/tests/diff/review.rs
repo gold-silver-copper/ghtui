@@ -227,6 +227,57 @@ fn typed_text_survives_one_press_of_each_discard_key() {
 }
 
 #[test]
+fn approval_from_the_diff_waits_for_saved_drafts() {
+    let (mut s, pr) = unread_diff_state(120);
+    press(&mut s, "<C-s><Tab>");
+    let sent = press(&mut s, "<C-s>");
+    assert!(
+        fixtures::jobs::<crate::review::Submit>(&sent).is_empty(),
+        "{sent:?}"
+    );
+    let shown = screen_text(&s);
+    assert!(shown.contains("Reading your saved drafts…"), "{shown}");
+    assert!(shown.contains("Still reading your saved drafts"), "{shown}");
+    let saved = ReviewState {
+        pending: vec![saved_draft("nit")],
+        ..ReviewState::default()
+    };
+    diff_msg(&mut s, &pr, DiffMsg::ReviewLoaded(Ok(saved)));
+    let sent = press(&mut s, "<C-s>");
+    let submit = fixtures::sent::<crate::review::Submit>(&sent);
+    assert_eq!(submit.drafts, [saved_draft("nit")]);
+}
+
+fn saved_draft(body: &str) -> crate::store::DraftComment {
+    crate::store::DraftComment {
+        id: 1,
+        path: "src/point.rs".into(),
+        body: body.into(),
+        ..Default::default()
+    }
+}
+
+/// Drafts that can't be read are said to be left out before a review goes
+/// without them, and don't keep it from being sent.
+#[test]
+fn a_review_without_its_unreadable_drafts_is_sent_only_when_asked_again() {
+    let (mut s, pr) = unread_diff_state(120);
+    let failed = Err(Failure::msg("disk full"));
+    diff_msg(&mut s, &pr, DiffMsg::ReviewLoaded(failed));
+    press(&mut s, "<C-s><Tab>");
+    let sent = press(&mut s, "<C-s>");
+    assert!(fixtures::jobs::<crate::review::Submit>(&sent).is_empty());
+    let shown = screen_text(&s);
+    assert!(
+        shown.contains("submit again to send without them"),
+        "{shown}"
+    );
+    let sent = press(&mut s, "<C-s>");
+    let submit = fixtures::sent::<crate::review::Submit>(&sent);
+    assert_eq!(submit.event, crate::api::model::ReviewEvent::Approve);
+}
+
+#[test]
 fn submit_with_rejection_then_fix_and_resubmit() {
     let (mut s, pr) = diff_state(120);
     to_line(&mut s, "origin");

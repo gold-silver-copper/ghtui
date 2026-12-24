@@ -2022,19 +2022,27 @@ impl RunFilter {
 }
 
 /// A query's words as written, a quoted part's spaces kept
-/// (`label:"help wanted"` is one).
+/// (`label:"help wanted"` is one). `\"` in it is a quote of its own.
 pub(crate) fn query_words(query: &str) -> impl Iterator<Item = &str> {
-    let mut quoted = false;
+    let (mut quoted, mut escaped) = (false, false);
     let words = query.split(move |c: char| {
-        quoted ^= c == '"';
+        quoted ^= c == '"' && !escaped;
+        escaped = c == '\\' && !escaped;
         c.is_whitespace() && !quoted
     });
     words.filter(|w| !w.is_empty())
 }
 
-/// [`query_words`], their quotes dropped.
+/// `text` as one part of a query, whatever it holds.
+pub(crate) fn quoted(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\\\""))
+}
+
+/// [`query_words`], without the quotes around their parts.
 pub(crate) fn filter_words(query: &str) -> Vec<String> {
-    let words = query_words(query).map(|w| w.replace('"', ""));
+    let plain = |part: &str| part.replace('"', "");
+    let words =
+        query_words(query).map(|w| w.split("\\\"").map(plain).collect::<Vec<_>>().join("\""));
     words.filter(|w| !w.is_empty()).collect()
 }
 

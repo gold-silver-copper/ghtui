@@ -183,7 +183,7 @@ impl State {
                 cmds.extend(self.ensure_route(&route, force));
                 // A Review tab's diff starts again, as Files changed's does.
                 if force && let Some(pr) = browse::glanced(&route) {
-                    self.diffs.remove(&DiffOf::Pr(pr.clone()));
+                    self.reload_diff(&DiffOf::Pr(pr.clone()));
                 }
                 // An issue or pull request list's open and closed counts
                 // are the header's, so refreshing the list refreshes them.
@@ -202,7 +202,7 @@ impl State {
                 }
                 // Settling starts it (again); a PR's waits for the PR, which may have merged.
                 if force {
-                    self.diffs.remove(&of);
+                    self.reload_diff(&of);
                 }
             }
         }

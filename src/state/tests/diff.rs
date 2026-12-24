@@ -365,6 +365,65 @@ fn nothing_is_saved_before_the_saved_review_is_read() {
     assert!(review.reviewed_hunks.contains(&"older".to_owned()));
 }
 
+#[test]
+fn refreshing_keeps_drafts_and_marks_made_before_the_saved_review_arrives() {
+    let (mut s, pr) = unread_diff_state(120);
+    fixtures::pr_cached(&mut s, &pr, fixtures::pr_detail());
+    press(&mut s, "]<Down><Down><Down>m/origin<Enter>cFix this<C-s>");
+    press(&mut s, "r");
+    fixtures::pr_fetched(&mut s, &pr, Ok(fixtures::pr_detail()));
+    let cmds = diff_msg(
+        &mut s,
+        &pr,
+        DiffMsg::ReviewLoaded(Ok(ReviewState::default())),
+    );
+    assert!(
+        cmds.iter().any(|c| matches!(c, Cmd::SaveReview(_, r)
+        if r.pending.iter().any(|d| d.body == "Fix this") && !r.reviewed_hunks.is_empty())),
+        "{cmds:?}"
+    );
+}
+
+/// A refresh asks for the saved review again: read twice, its drafts are
+/// there once.
+#[test]
+fn a_saved_review_read_twice_has_each_draft_once() {
+    let (mut s, pr) = unread_diff_state(120);
+    let saved = ReviewState {
+        pending: vec![crate::store::DraftComment {
+            id: 1,
+            body: "nit".into(),
+            ..Default::default()
+        }],
+        ..ReviewState::default()
+    };
+    diff_msg(&mut s, &pr, DiffMsg::ReviewLoaded(Ok(saved.clone())));
+    let cmds = diff_msg(&mut s, &pr, DiffMsg::ReviewLoaded(Ok(saved.clone())));
+    assert!(cmds.is_empty(), "{cmds:?}");
+    assert_eq!(s.diffs[&DiffOf::Pr(pr)].inputs().review, saved);
+}
+
+/// Refreshed and left before it started again, a diff still holds its
+/// drafts: an approval from the pull request's page takes them.
+#[test]
+fn an_approval_after_leaving_a_refreshed_diff_takes_its_early_drafts() {
+    let (mut s, pr) = unread_diff_state(120);
+    s.viewer = Some("me".into());
+    fixtures::pr_cached(&mut s, &pr, fixtures::pr_detail());
+    press(&mut s, "/origin<Enter>cFix this<C-s>");
+    press(&mut s, "r");
+    let _ = s.push(Route::pr(pr.clone()));
+    fixtures::pr_fetched(&mut s, &pr, Ok(fixtures::pr_detail()));
+    let saved = DiffMsg::ReviewLoaded(Ok(ReviewState::default()));
+    diff_msg(&mut s, &pr, saved);
+    let mut cmds = press(&mut s, "A");
+    cmds.extend(press(&mut s, "<Enter>"));
+    let shown = screen_text(&s);
+    let sent = fixtures::jobs::<crate::review::Submit>(&cmds);
+    // Written on another head, it's kept back, and that's said.
+    assert!(sent.is_empty() && shown.contains("1 draft"), "{shown}");
+}
+
 /// A saved review read before anything was done is not written back.
 #[test]
 fn reading_the_saved_review_alone_saves_nothing() {

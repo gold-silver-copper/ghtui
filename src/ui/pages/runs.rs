@@ -500,8 +500,9 @@ pub fn job(
             empty_row(page, &text);
         }
         let q = at.query.to_lowercase();
-        // Whether a line, without its escapes or as logged, has the search.
-        let hit = |line: &str| !q.is_empty() && crate::ui::text::has(&line.to_lowercase(), &q);
+        // Whether a line, without its escapes or as logged, shows the search.
+        let has = |line: &str| crate::ui::text::has(&log_seg(line).text().to_lowercase(), &q);
+        let hit = |line: &str| !q.is_empty() && has(line);
         let matches = |line: &str| !q.is_empty() && hit(&strip_escapes(line));
         // Which steps' logs have the search, each searched once; with a match
         // anywhere, the search decides where the page opens.
@@ -949,6 +950,18 @@ mod tests {
         assert_eq!(marks.len(), 3, "{marks:?}");
         assert!(jump.ends_with("line 1000 needle"), "{jump}");
         assert!(marks[2].ends_with("line 3000 needle"));
+    }
+
+    #[test]
+    fn the_log_filter_skips_hidden_group_markers() {
+        let job = one_step_job(CheckOutcome::Success);
+        let log = "2026-10-05T17:42:01.0Z ##[group]Setup\n\
+                   2026-10-05T17:42:02.0Z endgroup example\n\
+                   2026-10-05T17:42:03.0Z ##[endgroup]\n";
+        let mut page = Page::new(100);
+        job_page(&mut page, &job, log, at(None, "endgroup"));
+        let hits: Vec<_> = page.marks.iter().map(|&i| page.lines[i].text()).collect();
+        assert_eq!(hits.len(), 1, "{hits:?}");
     }
 
     /// The log's filter matches what shows, not the color codes around it.

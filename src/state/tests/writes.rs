@@ -149,6 +149,28 @@ fn a_thread_is_unsubscribed_and_followed() {
     fetched(&mut s, DataKey::Subscription(of), Data::from(shown));
 }
 
+#[test]
+fn a_file_too_large_to_load_does_not_block_other_gist_edits() {
+    let mut s = with_gist();
+    let mut gist = fixtures::gist();
+    gist.files[1].size = 12_000_000;
+    gist.files[1].truncated = true;
+    gist.files[1].text = None;
+    fetched(&mut s, DataKey::Gist(gist.id.clone()), Data::from(gist));
+    press(&mut s, "ec");
+    write(&mut s, "// edited");
+    let sent = press(&mut s, "<C-s>");
+    let updates = fixtures::jobs::<crate::gist::Update>(&sent);
+    assert_eq!(updates.len(), 1, "{}", screen_text(&s));
+    assert_eq!(
+        updates[0].change.changed,
+        [FileChange {
+            was: "hello.rs".into(),
+            now: Some(("hello.rs".into(), "// edited".into())),
+        }]
+    );
+}
+
 /// `,e` on your gist opens it as a form; saving sends only the file that
 /// changed, and the gist's page follows.
 #[test]

@@ -487,8 +487,8 @@ pub fn parse_input(input: &str, context: Option<&RepoId>) -> Option<Dest> {
     // A path as GitHub writes it, without the host: `o/r/pull/5/files`,
     // not a filter's word (`branch:a/b/c`).
     let path = input.trim_start_matches('/');
-    let named = path.split('/').next().is_some_and(valid_slug);
-    if named && path.split('/').count() > 2 && !path.contains(char::is_whitespace) {
+    let (first, rest) = path.split_once('/').unwrap_or_default();
+    if rest.contains('/') && !first.contains(':') && !path.contains(char::is_whitespace) {
         return url(&format!("{}/{path}", crate::host::current().web()));
     }
     if let Some(login) = input.strip_prefix('@') {
@@ -590,7 +590,7 @@ pub(crate) mod arb {
 
     /// Filter words (an `is:` word would be dropped by design).
     pub(crate) fn query() -> impl Strategy<Value = String> {
-        prop::collection::vec("[a-z0-9:#&+%\"]{1,8}", 1..4)
+        prop::collection::vec("[a-z0-9:#&+%\"\\\\]{1,8}", 1..4)
             .prop_map(|words| words.join(" "))
             .prop_filter("no is: words", |q| {
                 !q.split(' ').any(|w| w.starts_with("is:"))
@@ -1610,5 +1610,25 @@ pub(crate) mod tests {
         let issue = Route::issue(RepoId::new("o", "r"), 5);
         let typed = parse_input("/o/r#5", None).map(|d| d.target);
         assert_eq!(typed, Some(Target::Page(issue)));
+    }
+
+    #[test]
+    fn a_label_with_an_escaped_quote_keeps_its_words() {
+        let list = Route::Issues(issues::Issues {
+            repo: RepoId::new("o", "r"),
+            query: r#"label:"say \" is:pr here""#.into(),
+        });
+        assert_eq!(reopened(&list), Target::Page(list));
+        let list = page("https://github.com/o/r/labels/say%20%22%20is%3Apr%20here");
+        let query = r#"is:open label:"say \" is:pr here""#;
+        assert_eq!(list.family().query(), Some(query));
+        assert_eq!(reopened(&list), Target::Page(list));
+    }
+
+    #[test]
+    fn an_encoded_github_path_opens_as_its_url() {
+        let path = "/%6F/r/issues/1";
+        let url = format!("https://github.com{path}");
+        assert_eq!(parse_input(path, None), Some(Dest::from_url(&url)));
     }
 }
