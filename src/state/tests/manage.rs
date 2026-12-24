@@ -472,3 +472,17 @@ fn a_new_discussion_starts_from_its_categorys_form() {
         }))
     );
 }
+
+#[test]
+fn branch_creation_reply_keeps_an_open_comment() {
+    let mut s = issue_with(|_| {});
+    act(&mut s, Action::Checkout);
+    let cmds = press(&mut s, "<Enter>");
+    press(&mut s, "cOn it");
+    assert_eq!(overlay!(s, Compose).text(), "On it");
+    answer(&mut s, &cmds, Ok(()));
+    assert!(
+        matches!(&s.overlay, Some(Overlay::Compose(c)) if c.text() == "On it"),
+        "checkout offer replaced the composer"
+    );
+}

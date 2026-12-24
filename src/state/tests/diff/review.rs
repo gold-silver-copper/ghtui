@@ -566,3 +566,22 @@ fn a_draft_from_another_commit_is_not_submitted_on_the_new_head() {
         "submitted a line draft from another commit against the new head: {cmds:?}"
     );
 }
+
+#[test]
+fn late_commit_listing_keeps_an_open_comment() {
+    let (mut s, pr) = diff_state(120);
+    to_line(&mut s, "origin");
+    let cmds = act(&mut s, Action::PickCommits);
+    assert!(matches!(cmds.as_slice(), [Cmd::Git(Git::ListCommits(_))]));
+    press(&mut s, "cnit");
+    assert_eq!(overlay!(s, Compose).text(), "nit");
+    let commits = vec![crate::git::repo::Commit {
+        oid: crate::git::Oid::parse(&"a".repeat(40)).unwrap(),
+        subject: "first".into(),
+    }];
+    diff_msg(&mut s, &pr, DiffMsg::CommitsListed(Ok(commits)));
+    assert!(
+        matches!(&s.overlay, Some(Overlay::Compose(c)) if c.text() == "nit"),
+        "late commit list replaced the composer"
+    );
+}
