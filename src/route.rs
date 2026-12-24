@@ -1448,6 +1448,13 @@ pub(crate) mod tests {
         }
     }
 
+    /// Only a filter's own `is:pr` goes without saying, not a label's.
+    #[test]
+    fn a_quoted_label_keeps_its_words() {
+        let list = page("https://github.com/o/r/labels/needs%20is%3Apr%20triage");
+        assert_eq!(reopened(&list), Target::Page(list));
+    }
+
     #[test]
     fn list_queries_scope_to_the_repo() {
         let route = Route::Pulls(pulls::Pulls {
