@@ -206,3 +206,23 @@ fn the_selected_immediate_merge_is_visible_beside_deferred_choices() {
         "{screen}"
     );
 }
+
+#[test]
+fn passing_checks_do_not_switch_auto_merge_to_an_admin_merge() {
+    let blocked = |d: &mut PrDetail| {
+        checks_running(d);
+        d.may.enable_auto_merge = true;
+        d.may.merge_as_admin = true;
+    };
+    let mut s = pr_with(blocked);
+    press(&mut s, "M");
+    let chosen = choices(&s)[0].1.clone();
+    pr_shows(&mut s, |d| {
+        blocked(d);
+        d.checks = Some(ChecksState::Passing);
+    });
+    let cmds = press(&mut s, "<Enter>");
+    for (change, _) in fixtures::changes(&cmds) {
+        assert_eq!(change, &chosen);
+    }
+}
