@@ -1702,6 +1702,21 @@ async fn last_commits_cover_big_directories() {
     );
 }
 
+/// Git allows a line break in a file's name; GraphQL allows none in a
+/// string.
+#[tokio::test]
+async fn last_commits_are_asked_for_a_name_with_a_line_break() {
+    let reply = r#"{"data":{"repository":{"object":{}}}}"#;
+    let (gh, seen) = github(vec![Reply::new(200, reply)]).await;
+    let names = ["a\nb".to_owned(), "README.md".to_owned()];
+    gh.last_commits(&RepoId::new("o", "r"), "HEAD", "", &names)
+        .await
+        .unwrap();
+    let query = seen.lock().unwrap()[0].query();
+    let parsed = cynic_parser::parse_executable_document(&query);
+    assert!(parsed.is_ok(), "{:?} in {query}", parsed.err());
+}
+
 /// Advisories page by the cursor in GitHub's `Link` header (as
 /// api.github.com sends it), and a full page says there are more.
 #[tokio::test]
