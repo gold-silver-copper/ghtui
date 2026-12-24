@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::api::change::Change;
 use crate::api::edit::{Edit, Editable, Named, ReactionContent, Sidebar, SidebarPermits, Written};
 use crate::api::model::{Capped, NodeId, RepoId};
+use crate::api::timeline::Review;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::act::{By, Step, Subject, issue};
@@ -231,6 +232,14 @@ fn timeline<'a>(state: &'a State, about: &Subject) -> Option<&'a [crate::api::ti
     }
 }
 
+/// Review `id` among all of a pull request's, once they're loaded: its own
+/// page shows one too old for the conversation's timeline.
+fn listed_review<'a>(state: &'a State, about: &Subject, id: &NodeId) -> Option<&'a Review> {
+    let Subject::Pr(pr) = about else { return None };
+    let all = state.picked::<Capped<Review>>(&DataKey::Reviews(pr.clone()))?;
+    all.iter().find(|r| r.editable.id == *id)
+}
+
 /// The description of the issue or pull request on screen, as a spot.
 fn description<'a>(state: &'a State, about: &Subject) -> Result<Spot<'a>, String> {
     let d = detail(state, about).ok_or("It's still loading")?;
@@ -263,7 +272,7 @@ fn page_spot<'a>(state: &'a State, about: &Subject, fallback: bool) -> Result<Sp
         crate::api::timeline::Item::Review(r) if r.editable.id == *id => Some(r),
         _ => None,
     });
-    if let Some(r) = review {
+    if let Some(r) = review.or_else(|| listed_review(state, about, id)) {
         return Ok(Spot {
             of: Written::Review,
             editable: &r.editable,
