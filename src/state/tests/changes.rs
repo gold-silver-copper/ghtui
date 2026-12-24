@@ -529,3 +529,17 @@ fn a_finished_job_in_a_running_run_cancels_the_run() {
     job.run.outcome = CheckOutcome::Cancelled;
     fetched(&mut s, DataKey::Job(ghtui(), 2), Data::from(job));
 }
+
+#[test]
+fn mark_all_read_stops_at_the_inbox_on_screen_during_refresh() {
+    let mut s = with_notifications();
+    s.clock = || NOW + 600;
+    press(&mut s, "r");
+    act(&mut s, Action::MarkAllRead);
+    let cmds = press(&mut s, "<Enter>");
+    for (change, _) in fixtures::changes(&cmds) {
+        if let Change::MarkAllRead { last_read_at, .. } = change {
+            assert_eq!(last_read_at, "2026-10-03T12:00:00Z");
+        }
+    }
+}
