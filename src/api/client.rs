@@ -2032,7 +2032,8 @@ impl GitHub {
         let items = if unsearchable {
             browse::Results::default()
         } else {
-            let search = format!("repo:{repo} milestone:\"{}\" sort:updated-desc", info.title);
+            let title = browse::quoted(&info.title);
+            let search = format!("repo:{repo} milestone:{title} sort:updated-desc");
             match self
                 .search_as(
                     browse::SearchKind::Issues,

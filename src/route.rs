@@ -590,7 +590,7 @@ pub(crate) mod arb {
 
     /// Filter words (an `is:` word would be dropped by design).
     pub(crate) fn query() -> impl Strategy<Value = String> {
-        prop::collection::vec("[a-z0-9:#&+%\"]{1,8}", 1..4)
+        prop::collection::vec("[a-z0-9:#&+%\"\\\\]{1,8}", 1..4)
             .prop_map(|words| words.join(" "))
             .prop_filter("no is: words", |q| {
                 !q.split(' ').any(|w| w.starts_with("is:"))
@@ -1618,6 +1618,10 @@ pub(crate) mod tests {
             repo: RepoId::new("o", "r"),
             query: r#"label:"say \" is:pr here""#.into(),
         });
+        assert_eq!(reopened(&list), Target::Page(list));
+        let list = page("https://github.com/o/r/labels/say%20%22%20is%3Apr%20here");
+        let query = r#"is:open label:"say \" is:pr here""#;
+        assert_eq!(list.family().query(), Some(query));
         assert_eq!(reopened(&list), Target::Page(list));
     }
 
