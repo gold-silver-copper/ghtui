@@ -454,6 +454,25 @@ mod tests {
         assert_eq!(control.pop(), None);
     }
 
+    #[tokio::test]
+    async fn a_closed_pr_keeps_its_diff_after_the_base_branch_is_deleted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let o = tmp.path();
+        origin(o).await;
+        let base = commit(o, &[("a.txt", "a\n")], "base").await;
+        git(o, &["branch", "release"]).await;
+        commit(o, &[("b.txt", "b\n")], "head").await;
+        git(o, &["update-ref", "refs/pull/7/head", "HEAD"]).await;
+        git(o, &["branch", "-d", "release"]).await;
+        let (_cache, repo) = cache_clone(o).await;
+        let base = Oid::parse(&base).unwrap();
+        let refs = repo.fetch_pr(7, "release", Some(&base), &|_| {}).await;
+        assert!(
+            refs.as_ref().is_ok_and(|r| r.merge_base == base),
+            "{refs:?}"
+        );
+    }
+
     /// The whole job, for a PR merged with a merge commit: its file list
     /// is the PR's, from the base it had, not empty from `main` after.
     #[tokio::test]
