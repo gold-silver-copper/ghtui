@@ -1868,7 +1868,7 @@ pub mod log {
         if log.len() <= KEEP {
             return (String::new(), log);
         }
-        let from = log.len() - KEEP;
+        let from = log.ceil_char_boundary(log.len() - KEEP);
         let start = log
             .get(from..)
             .and_then(|tail| tail.find('\n'))
