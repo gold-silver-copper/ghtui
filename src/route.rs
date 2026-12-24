@@ -1429,6 +1429,15 @@ pub(crate) mod tests {
         assert_eq!(reopened(&repo), Target::Page(repo));
     }
 
+    /// As github.com's links do.
+    #[test]
+    fn a_gists_link_opens_without_its_scheme() {
+        let link = "gist.github.com/octocat/0123456789abcdef0123";
+        let gist = page(&format!("https://{link}"));
+        let typed = parse_input(link, None).map(|d| d.target);
+        assert_eq!(typed, Some(Target::Page(gist)));
+    }
+
     #[test]
     fn list_queries_scope_to_the_repo() {
         let route = Route::Pulls(pulls::Pulls {
