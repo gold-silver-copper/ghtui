@@ -631,7 +631,7 @@ fn follow(state: &mut State) -> Cmds {
     }
     let pr = pr.clone();
     state.suggestions.reload = None;
-    if state.diffs.remove(&DiffOf::Pr(pr.clone())).is_some() {
+    if state.reload_diff(&DiffOf::Pr(pr.clone())) {
         state.info(format!("Files changed shows {pr} at its new head"));
     }
     Cmds::new()

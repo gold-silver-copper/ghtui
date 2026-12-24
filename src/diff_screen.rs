@@ -403,6 +403,8 @@ pub struct DiffState {
     range: Option<RangeView>,
     /// Files we've already asked the job to prioritize.
     requested: HashSet<usize>,
+    /// Waits to be started again: it only holds what isn't saved yet.
+    pub waiting: bool,
     /// The diff job whose results this shows; older jobs' are ignored.
     pub job: JobId,
     /// Which state of the inputs this is: new with each change, and never
@@ -426,6 +428,7 @@ impl DiffState {
             since_commit: None,
             range: None,
             requested: HashSet::new(),
+            waiting: false,
             job: crate::fresh(),
             version: crate::fresh(),
         }
@@ -438,6 +441,17 @@ impl DiffState {
             range,
             ..Self::fresh()
         };
+    }
+
+    /// This diff's review, for the diff that takes its place.
+    pub fn keep_review(&mut self, old: DiffState) {
+        self.inputs.review = old.inputs.review;
+        self.inputs.review_loaded = old.inputs.review_loaded;
+    }
+
+    /// Whether its review has what the saved one, not read yet, hasn't.
+    pub fn unsaved(&self) -> bool {
+        !self.inputs.review_loaded && self.inputs.review != ReviewState::default()
     }
 
     /// The commit range shown, if not the whole PR.
@@ -1496,6 +1510,9 @@ pub(crate) fn update(state: &mut State, of: &DiffOf, msg: DiffMsg) -> Cmds {
                 dialog.saved = Some(saved);
             }
         }
+        // Asked for twice, by a refresh: what's held has it, and more.
+        DiffMsg::ReviewLoaded(Ok(_))
+            if state.diffs.get(of).is_some_and(|d| d.inputs.review_loaded) => {}
         DiffMsg::ReviewLoaded(Ok(saved)) => {
             // Anything done before it arrived is kept, and saved.
             let mut changed = false;

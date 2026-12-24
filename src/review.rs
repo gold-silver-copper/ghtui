@@ -1079,7 +1079,7 @@ fn submit(state: &mut State) -> Cmds {
         .drafts(state)
         .or_else(here)
         .map(<[DraftComment]>::to_vec);
-    let head = match diff {
+    let head = match diff.filter(|d| !d.waiting) {
         Some(diff) => diff.head(),
         None => (state.pr(&pr)).and_then(|d| crate::git::Oid::parse(&d.head_oid).ok()),
     };
