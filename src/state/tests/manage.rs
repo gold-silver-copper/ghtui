@@ -521,3 +521,19 @@ fn a_forks_new_base_may_be_named_as_its_head() {
     fetched(&mut s, DataKey::Refs(ghtui()), Data::from(refs));
     assert_eq!(picked_labels(&s), ["next", "syntax-palette"]);
 }
+
+/// "Not now" is an answer.
+#[test]
+fn not_now_closes_the_offer_to_check_out() {
+    let mut s = issue_with(|_| {});
+    act(&mut s, Action::Checkout);
+    let cmds = press(&mut s, "<Enter>");
+    answer(&mut s, &cmds, Ok(()));
+    assert_eq!(
+        picked_labels(&s).last().map(String::as_str),
+        Some("Not now")
+    );
+    let cmds = press(&mut s, "<Down><Enter>");
+    assert_eq!(fixtures::jobs::<crate::clone::Checkout>(&cmds), []);
+    assert!(s.overlay.is_none(), "it's still asking");
+}
