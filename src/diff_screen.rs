@@ -1447,6 +1447,11 @@ pub(crate) fn update(state: &mut State, of: &DiffOf, msg: DiffMsg) -> Cmds {
     }
     // The rest is about reviewing a pull request.
     let DiffOf::Pr(pr) = of.clone() else { return Cmds::new() };
+    match &msg {
+        DiffMsg::ReviewLoaded(Ok(_)) => _ = state.unreadable.remove(&pr),
+        DiffMsg::ReviewLoaded(Err(_)) => _ = state.unreadable.insert(pr.clone()),
+        _ => {}
+    }
     match msg {
         DiffMsg::LastReview(result) => {
             if let Some(diff) = state.diffs.get_mut(of) {
