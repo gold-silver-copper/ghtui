@@ -1906,6 +1906,18 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn revealing_a_line_in_a_collapsed_file_opens_its_gap() {
+        let mut doc = doc();
+        doc.set_open(0, false);
+        let line = LinePos {
+            side: Side::Right,
+            line: 25,
+        };
+        let at = doc.reveal_line(0, line);
+        assert_eq!(at.and_then(|p| doc.line_at(p, Side::Right)), Some(line));
+    }
+
+    #[test]
     fn rows_with_gaps_between_hunks() {
         let doc = doc();
         let a = &doc.files[0];
@@ -2275,6 +2287,25 @@ pub(crate) mod tests {
             );
         }
 
+        #[test]
+        fn two_hunks_show_a_shared_seen_block_and_its_thread_only_once() {
+            let base = "a\nb\nc\nd\n";
+            let reviewed = format!("a\nb\n{}c\nd\n", numbered(8));
+            let old = one("a.txt", base, &reviewed);
+            let seen = old.files[0]
+                .blocks()
+                .iter()
+                .map(|b| b.hash.clone())
+                .collect();
+            let mut doc = one("a.txt", base, &reviewed.replace('a', "A").replace('d', "D"));
+            set_annotations(&mut doc, vec![ann("open", Side::Right, Some(3))]);
+            doc.set_since(Some(seen), true);
+            let rows = rows_of(&doc);
+            let thread = doc.next_thread(Pos::default()).unwrap();
+            assert_eq!(doc.next_thread(thread), None, "{rows}");
+            assert!(rows.matches('F').count() <= 1, "{rows}");
+        }
+
         /// A fold row is not on the thread it hides, so Enter on it opens
         /// the fold and doesn't act on the thread.
         #[test]
@@ -2344,6 +2375,19 @@ pub(crate) mod tests {
             assert!(rows_of(&doc).contains("TTT"));
             doc.toggle_thread(0);
             assert!(!rows_of(&doc).contains('T'));
+        }
+
+        #[test]
+        fn thread_navigation_stops_once_on_a_wrapped_line() {
+            let mut doc = one("a.txt", "a\n", &format!("{}\n", "x".repeat(80)));
+            doc.set_options(ViewOptions {
+                wrap_code: Some(40),
+                ..ViewOptions::default()
+            });
+            set_annotations(&mut doc, vec![ann("open", Side::Right, Some(1))]);
+            let first = doc.next_thread(Pos::default()).unwrap();
+            assert_eq!(doc.next_thread(first), None);
+            assert_eq!(doc.prev_thread(doc.last()), Some(first));
         }
 
         #[test]
