@@ -951,6 +951,18 @@ mod tests {
         assert!(marks[2].ends_with("line 3000 needle"));
     }
 
+    #[test]
+    fn the_log_filter_skips_hidden_group_markers() {
+        let job = one_step_job(CheckOutcome::Success);
+        let log = "2026-10-05T17:42:01.0Z ##[group]Setup\n\
+                   2026-10-05T17:42:02.0Z endgroup example\n\
+                   2026-10-05T17:42:03.0Z ##[endgroup]\n";
+        let mut page = Page::new(100);
+        job_page(&mut page, &job, log, at(None, "endgroup"));
+        let hits: Vec<_> = page.marks.iter().map(|&i| page.lines[i].text()).collect();
+        assert_eq!(hits.len(), 1, "{hits:?}");
+    }
+
     /// The log's filter matches what shows, not the color codes around it.
     #[test]
     fn the_log_filter_ignores_color_codes() {
