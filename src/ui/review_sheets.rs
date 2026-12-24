@@ -354,7 +354,16 @@ impl Widget for ConfirmSheet<'_> {
             y = y.saturating_add(1);
         }
         let choices = self.choices.iter().enumerate();
-        buttons(ctx, choices.map(|(i, label)| (label, i == self.selected))).render(row(y), buf);
+        let mut line = buttons(ctx, choices.map(|(i, label)| (label, i == self.selected)));
+        // If they don't all fit, show the chosen one and its place.
+        if line.width().saturating_sub(2) > usize::from(inner.width)
+            && let Some(label) = self.choices.get(self.selected)
+        {
+            line = buttons(ctx, [(label, true)]);
+            let place = format!("{} of {}", self.selected.saturating_add(1), self.choices.len());
+            line.push_span(Span::styled(place, theme.meta(SHEET)));
+        }
+        line.render(row(y), buf);
         if let Some(error) = self.error {
             let area = Rect {
                 y: y.saturating_add(2),
