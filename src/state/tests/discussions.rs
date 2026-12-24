@@ -180,3 +180,19 @@ fn a_discussion_reply_starts_below_the_quote() {
     };
     assert!(body.ends_with("offline.\n\nYes"), "{body:?}");
 }
+
+#[test]
+fn a_hidden_discussion_comment_is_not_the_post() {
+    use crate::ui::page::{Link, ReviewLink};
+    let mut s = with_discussion();
+    deliver(&mut s, |d| {
+        let comment = &mut d.comments.items.last_mut().unwrap().comment;
+        comment.hiding.reason = Some("off-topic".into());
+    });
+    fixtures::select_by(&mut s, |l| matches!(l, Link::Review(ReviewLink::Fold(_))));
+    for action in [Action::React, Action::EditComment] {
+        act(&mut s, action);
+        assert!(s.overlay.is_none());
+        says(&s, "Select a comment first");
+    }
+}

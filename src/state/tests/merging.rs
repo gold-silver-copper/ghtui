@@ -237,3 +237,14 @@ fn losing_auto_merge_does_not_select_an_immediate_merge() {
     assert!(s.overlay.is_none());
     says(&s, "choice no longer applies");
 }
+
+#[test]
+fn a_push_closes_the_question_about_merging_the_previous_head() {
+    let mut s = pr_with(|_| {});
+    press(&mut s, "M");
+    assert!(matches!(choices(&s)[0].1, Change::Merge { .. }));
+    pr_shows(&mut s, |d| d.head_oid = "1".repeat(40));
+    assert!(s.overlay.is_none());
+    says(&s, "New commits arrived");
+    assert!(fixtures::changes(&press(&mut s, "<Enter>")).is_empty());
+}

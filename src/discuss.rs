@@ -205,6 +205,12 @@ fn plan(state: &State, h: &Here<'_>, action: Action) -> Result<Step, String> {
         .transpose()?;
     let next = state.first_key(Action::Down);
     let select = || format!("Select a comment first: {next} goes comment by comment");
+    if matches!(action, Action::EditComment | Action::React)
+        && selected.is_none()
+        && state.screen().page().is_some_and(|p| p.selected.is_some())
+    {
+        return Err(select());
+    }
     let write = |writes, title: String, at: Option<NodeId>, text| {
         let writing = Writing {
             of: h.of.clone(),

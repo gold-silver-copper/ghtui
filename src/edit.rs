@@ -238,11 +238,11 @@ fn description<'a>(state: &'a State, about: &Subject) -> Result<Spot<'a>, String
 }
 
 /// The comment selected on a page (its description is one), or, with
-/// `fallback`, the description when no comment is.
+/// `fallback`, the description when nothing is selected.
 fn page_spot<'a>(state: &'a State, about: &Subject, fallback: bool) -> Result<Spot<'a>, String> {
     let p = state.screen().page().ok_or_else(String::new)?;
     let Some(crate::ui::page::Link::Quote { id, .. }) = p.selected_link() else {
-        if fallback {
+        if fallback && p.selected.is_none() {
             return description(state, about);
         }
         let next = state.first_key(Action::Down);
@@ -769,7 +769,10 @@ pub fn on_picker_key(state: &mut State, key: KeyEvent, rows: Rows) -> Cmds {
                 return Cmds::new();
             };
             if let (Pick::Toggle(name, on), Choosing::Many { chosen, .. }) = (&pick, c) {
-                chosen.insert(name.clone(), *on);
+                // Toggling back leaves the name to GitHub, even across a refresh.
+                if chosen.remove(name).is_none() {
+                    chosen.insert(name.clone(), *on);
+                }
                 return Cmds::new();
             }
             return send_pick(state, pick);

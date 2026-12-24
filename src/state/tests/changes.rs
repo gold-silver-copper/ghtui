@@ -598,3 +598,19 @@ fn a_late_pull_request_does_not_turn_search_into_a_merge() {
     let changes = fixtures::changes(&cmds);
     assert!(changes.is_empty(), "search sent {changes:?}");
 }
+
+#[test]
+fn a_refresh_of_the_same_inbox_keeps_the_question_open() {
+    let mut s = with_notifications();
+    s.clock = || NOW + 600;
+    press(&mut s, "r");
+    act(&mut s, Action::MarkAllRead);
+    let key = DataKey::Notifications(String::new());
+    fetched(&mut s, key, Data::from(fixtures::notifications()));
+    assert!(matches!(s.overlay, Some(Overlay::Ask(_))), "it closed");
+    let cmds = press(&mut s, "<Enter>");
+    let (Change::MarkAllRead { last_read_at, .. }, _) = fixtures::sent_change(&cmds) else {
+        panic!("{cmds:?}");
+    };
+    assert_eq!(last_read_at, "2026-10-03T12:00:00Z");
+}
