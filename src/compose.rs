@@ -83,6 +83,11 @@ pub struct Compose {
 
 impl Compose {
     pub fn new(theme: &Theme, target: Target, text: &str) -> Self {
+        // A quoted reply starts a new paragraph after the quote.
+        let text = match target {
+            Target::Conversation { .. } | Target::Commit { .. } => text,
+            _ => text.trim_end_matches('\n'),
+        };
         let mut input = editor(theme, text);
         if matches!(target, Target::NewDiscussion(_)) {
             for to in crate::forms::TITLE {
@@ -126,7 +131,7 @@ pub(crate) const NO_ATTACHMENTS: &str = "GitHub's API can't attach a file to a c
 pub(crate) fn editor(theme: &Theme, text: &str) -> TextArea<'static> {
     let mut input = crate::nav::new_input(theme, Bg::ContainerHigh);
     input.set_wrap_mode(ratatui_textarea::WrapMode::WordOrGlyph);
-    input.insert_str(text.trim_end_matches('\n'));
+    input.insert_str(text);
     input
 }
 
