@@ -712,7 +712,14 @@ pub fn rows(state: &State, pick: &Pick, q: &str) -> Rows {
     }
 }
 
-fn base_rows(state: &State, pr: &PrRef, id: &NodeId, from: &str, head: Option<&str>, q: &str) -> Rows {
+fn base_rows(
+    state: &State,
+    pr: &PrRef,
+    id: &NodeId,
+    from: &str,
+    head: Option<&str>,
+    q: &str,
+) -> Rows {
     let key = DataKey::Refs(pr.repo.clone());
     let refs = or_return!(listed::<crate::api::browse::Refs, _>(
         state,
@@ -1063,6 +1070,7 @@ fn move_sub_issue(
 #[must_use]
 pub fn confirmed(state: &mut State, change: &Change, about: &Subject) -> Option<Cmds> {
     let Change::Manage(m) = change else { return None };
+    let Some(Overlay::Ask(ask)) = &state.overlay else { return None };
     let work: work::Work = match (m, about) {
         (Manage::CloseAsDuplicate { issue, of: None }, Subject::Issue(repo, number)) => {
             let pick = Pick::Duplicate {
@@ -1075,11 +1083,13 @@ pub fn confirmed(state: &mut State, change: &Change, about: &Subject) -> Option<
             return Some(state.open_picker(crate::picker::Kind::Manage(pick)));
         }
         (Manage::Revert { pr: id }, Subject::Pr(pr)) => Revert {
+            ask: ask.id,
             pr: pr.clone(),
             id: id.clone(),
         }
         .into(),
         (Manage::Transfer { issue, to, .. }, Subject::Issue(from, number)) => Transfer {
+            ask: ask.id,
             from: IssueAt {
                 repo: from.clone(),
                 number: *number,
@@ -1162,6 +1172,7 @@ pub fn start(state: &mut State, s: &Starting, text: &str) -> Cmds {
 /// does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Revert {
+    pub ask: u64,
     pub pr: PrRef,
     pub id: NodeId,
 }
@@ -1169,6 +1180,7 @@ pub struct Revert {
 /// Moving an issue to another repository of its owner's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transfer {
+    pub ask: u64,
     pub from: IssueAt,
     pub issue: NodeId,
     pub to: NodeId,
@@ -1194,10 +1206,12 @@ impl Job for Revert {
 
     fn done(self, state: &mut State, result: Result<u64, Failure>) -> Cmds {
         let number = or_return!(result, |why| {
-            refused(state, format!("GitHub refused the revert: {why}"))
+            refused(state, self.ask, format!("GitHub refused the revert: {why}"))
         });
-        close_confirm(state);
         state.info(format!("Opened #{number}, which reverts {}", self.pr));
+        if !close_confirm(state, self.ask) {
+            return Cmds::new();
+        }
         let made = PrRef {
             repo: self.pr.repo,
             number,
@@ -1216,14 +1230,17 @@ impl Job for Transfer {
 
     fn done(self, state: &mut State, result: Result<IssueAt, Failure>) -> Cmds {
         let to = or_return!(result, |why| {
-            refused(state, format!("GitHub refused the transfer: {why}"))
+            refused(
+                state,
+                self.ask,
+                format!("GitHub refused the transfer: {why}"),
+            )
         });
         let from = self.from;
-        close_confirm(state);
         state.info(format!("Moved {from} to {to}"));
         let here = Route::issue(from.repo, from.number);
         let there = Route::issue(to.repo, to.number);
-        if state.route() == Some(&here) {
+        if close_confirm(state, self.ask) && state.route() == Some(&here) {
             state.replace(there, true, None)
         } else {
             Cmds::new()
@@ -1262,17 +1279,18 @@ impl Job for Start {
     }
 }
 
-fn close_confirm(state: &mut State) {
-    if let Some(Overlay::Ask(_)) = state.overlay {
+fn close_confirm(state: &mut State, id: u64) -> bool {
+    if matches!(&state.overlay, Some(Overlay::Ask(c)) if c.id == id) {
         state.overlay = None;
     }
+    state.overlay.is_none()
 }
 
 /// Says why GitHub refused, in the confirmation that asked when it's
 /// still open.
-fn refused(state: &mut State, text: String) -> Cmds {
+fn refused(state: &mut State, id: u64, text: String) -> Cmds {
     match &mut state.overlay {
-        Some(Overlay::Ask(c)) if c.sent.sending() => c.sent.fail(text),
+        Some(Overlay::Ask(c)) if c.id == id => c.sent.fail(text),
         _ => state.error(text),
     }
     Cmds::new()

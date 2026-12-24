@@ -177,6 +177,7 @@ fn a_revert_opens_the_pull_request_github_makes() {
     assert_eq!(overlay!(s, Ask).title, "Revert #12?");
     let cmds = press(&mut s, "<Enter>");
     let revert = Revert {
+        ask: overlay!(s, Ask).id,
         pr: pr(),
         id: NodeId::new("PR_12"),
     };
@@ -473,10 +474,7 @@ fn a_new_discussion_starts_from_its_categorys_form() {
     );
 }
 
-/// A transfer's question closed while it's sent: its refusal isn't the
-/// next question's.
-#[test]
-fn a_refused_transfer_leaves_another_question_alone() {
+fn transfer_then_close() -> (State, Transfer) {
     let mut s = issue_with(|_| {});
     from_menu(&mut s, "transfer");
     let targets = vec![Target {
@@ -490,6 +488,12 @@ fn a_refused_transfer_leaves_another_question_alone() {
     press(&mut s, "<Esc>x<Enter>");
     assert!(overlay!(s, Ask).title.starts_with("Close"));
     assert!(overlay!(s, Ask).sent.sending());
+    (s, transfer)
+}
+
+#[test]
+fn a_refused_transfer_leaves_another_question_alone() {
+    let (mut s, transfer) = transfer_then_close();
     fixtures::done(&mut s, transfer, Err(fixtures::failure("denied")));
     assert_eq!(overlay!(s, Ask).sent.error(), None);
     assert!(
@@ -536,4 +540,43 @@ fn not_now_closes_the_offer_to_check_out() {
     let cmds = press(&mut s, "<Down><Enter>");
     assert_eq!(fixtures::jobs::<crate::clone::Checkout>(&cmds), []);
     assert!(s.overlay.is_none(), "it's still asking");
+}
+
+#[test]
+fn a_successful_transfer_leaves_another_question_alone() {
+    let (mut s, transfer) = transfer_then_close();
+    let moved = IssueAt {
+        repo: RepoId::new("gold-silver-copper", "elsewhere"),
+        number: 1,
+    };
+    fixtures::done(&mut s, transfer, Ok(moved));
+    assert!(overlay!(s, Ask).title.starts_with("Close"));
+    assert!(overlay!(s, Ask).sent.sending());
+}
+
+fn revert_twice() -> (State, Revert) {
+    let mut s = pr_with(|d| d.state = PrState::Merged);
+    from_menu(&mut s, "revert");
+    let first = fixtures::sent::<Revert>(&press(&mut s, "<Enter>"));
+    press(&mut s, "<Esc>");
+    from_menu(&mut s, "revert");
+    press(&mut s, "<Enter>");
+    assert!(overlay!(s, Ask).sent.sending());
+    (s, first)
+}
+
+#[test]
+fn a_refused_revert_leaves_another_question_alone() {
+    let (mut s, first) = revert_twice();
+    fixtures::done(&mut s, first, Err(fixtures::failure("denied")));
+    assert!(overlay!(s, Ask).sent.sending());
+    assert_eq!(overlay!(s, Ask).sent.error(), None);
+}
+
+#[test]
+fn a_successful_revert_leaves_another_question_alone() {
+    let (mut s, first) = revert_twice();
+    fixtures::done(&mut s, first, Ok(20));
+    assert!(overlay!(s, Ask).sent.sending());
+    assert_eq!(s.route(), Some(&Route::pr(pr())));
 }
