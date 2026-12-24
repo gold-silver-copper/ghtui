@@ -614,4 +614,29 @@ mod tests {
         );
         assert_eq!(new_blocks, ["fifty-five"]);
     }
+
+    #[tokio::test]
+    async fn since_review_finds_reviewed_blocks_on_a_merged_pr() {
+        let tmp = tempfile::tempdir().unwrap();
+        let o = tmp.path();
+        origin(o).await;
+        let base = commit(o, &[("a.txt", "a\n")], "base").await;
+        git(o, &["checkout", "-q", "-b", "feature"]).await;
+        let reviewed = commit(o, &[("b.txt", "b\n")], "v1").await;
+        commit(o, &[("c.txt", "c\n")], "v2").await;
+        git(o, &["update-ref", "refs/pull/7/head", "feature"]).await;
+        git(o, &["checkout", "-q", "main"]).await;
+        git(o, &["merge", "-q", "--no-ff", "-m", "Merge #7", "feature"]).await;
+
+        let (_cache, repo) = cache_clone(o).await;
+        let base_oid = Oid::parse(&base).unwrap();
+        repo.fetch_pr(7, "main", Some(&base_oid), &|_| {})
+            .await
+            .unwrap();
+        let reader = repo.blob_reader().unwrap();
+        let seen = since_review_hashes(&repo, &reader, 7, &reviewed)
+            .await
+            .unwrap();
+        assert_eq!(seen.len(), 1, "reviewed b.txt block should be in seen set");
+    }
 }
