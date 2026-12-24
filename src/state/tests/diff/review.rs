@@ -546,3 +546,23 @@ fn a_match_shows_with_its_thread() {
         "{top} {cursor} {thread_end} {height}"
     );
 }
+
+#[test]
+fn a_draft_from_another_commit_is_not_submitted_on_the_new_head() {
+    let mut draft = fixtures::draft(1, 14, "nit");
+    draft.commit = "a".repeat(40);
+    let (mut s, _) = on_draft(vec![draft], 1);
+    press(&mut s, "<C-s>");
+    let cmds = press(&mut s, "<C-s>");
+    let stale_line_on_new_head = cmds.iter().any(|cmd| {
+        matches!(
+            cmd,
+            Cmd::Work(crate::work::Work::SubmitReview(sub))
+                if sub.drafts.iter().any(|d| d.line == Some(14) && *sub.head != d.commit)
+        )
+    });
+    assert!(
+        !stale_line_on_new_head,
+        "submitted a line draft from another commit against the new head: {cmds:?}"
+    );
+}
