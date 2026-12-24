@@ -546,3 +546,23 @@ fn a_match_shows_with_its_thread() {
         "{top} {cursor} {thread_end} {height}"
     );
 }
+
+/// The saved review can arrive while an early draft is edited again.
+#[test]
+fn a_saved_review_read_while_a_draft_is_edited_keeps_both() {
+    let (mut s, pr) = unread_diff_state(120);
+    to_line(&mut s, "origin");
+    press(&mut s, "cnew<C-s>");
+    press(&mut s, "<Enter>!");
+    assert_eq!(overlay!(s, Compose).text(), "new!");
+    let saved = ReviewState {
+        pending: vec![fixtures::draft(1, 5, "prior")],
+        ..ReviewState::default()
+    };
+    diff_msg(&mut s, &pr, DiffMsg::ReviewLoaded(Ok(saved)));
+    press(&mut s, "<C-s>");
+    let pending = &s.diffs[&DiffOf::Pr(pr)].inputs().review.pending;
+    let mut drafts: Vec<_> = pending.iter().map(|d| (d.line, d.body.as_str())).collect();
+    drafts.sort_unstable();
+    assert_eq!(drafts, [(Some(5), "prior"), (Some(14), "new!")]);
+}
