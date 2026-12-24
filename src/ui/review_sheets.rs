@@ -356,7 +356,7 @@ impl Widget for ConfirmSheet<'_> {
         let choices = self.choices.iter().enumerate();
         let mut line = buttons(ctx, choices.map(|(i, label)| (label, i == self.selected)));
         // If they don't all fit, show the chosen one and its place.
-        if line.width().saturating_sub(2) > usize::from(inner.width)
+        if text::spans_width(&line.spans).saturating_sub(2) > usize::from(inner.width)
             && let Some(label) = self.choices.get(self.selected)
         {
             line = buttons(ctx, [(label, true)]);
