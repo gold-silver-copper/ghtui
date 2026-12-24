@@ -515,9 +515,9 @@ impl DiffState {
     /// Lists the job's files. The doc shows the inputs from the start, so
     /// whatever arrived before the files (GitHub's patches, say) applies.
     pub fn set_files(&mut self, files: DiffFiles) {
+        self.refs = Some(files.refs);
         self.doc = Doc::new(files.files, &files.generated, self.doc_inputs());
         self.tree = tree_rows(&self.doc);
-        self.refs = Some(files.refs);
         self.progress = (!self.doc.is_empty()).then(|| "Computing diffs".into());
     }
 

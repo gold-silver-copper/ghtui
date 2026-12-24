@@ -616,6 +616,27 @@ fn a_draft_from_another_commit_is_not_submitted_on_the_new_head() {
 }
 
 #[test]
+fn changing_heads_marks_existing_line_drafts_but_not_file_or_legacy_drafts() {
+    let mut file = fixtures::draft(2, 0, "file");
+    file.line = None;
+    let mut legacy = fixtures::draft(3, 5, "legacy");
+    legacy.commit.clear();
+    let (mut s, pr) = on_draft(vec![fixtures::draft(1, 14, "nit"), file, legacy], 1);
+    let of = DiffOf::Pr(pr.clone());
+    s.diffs.get_mut(&of).unwrap().restart(None);
+    let job = s.diffs[&of].job;
+    diff_msg(&mut s, &pr, fixtures::no_files(job, &"a".repeat(40)));
+    let anns = s.diffs[&of].doc.annotations();
+    assert_eq!(anns.len(), 3);
+    for ann in anns {
+        assert_eq!(
+            ann.comments[0].author.contains("older commit"),
+            ann.key == AnnotationKey::Draft(1)
+        );
+    }
+}
+
+#[test]
 fn late_commit_listing_keeps_an_open_comment() {
     let (mut s, pr) = diff_state(120);
     to_line(&mut s, "origin");
